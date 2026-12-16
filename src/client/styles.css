@@ -1,0 +1,10 @@
+@import 'tailwindcss';
+@import 'konsta/react/theme.css';
+
+@source './';
+
+html,
+body,
+#root {
+  height: 100%;
+}

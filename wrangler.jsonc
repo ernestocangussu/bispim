@@ -1,0 +1,32 @@
+// Worker com Static Assets (app React) e API Hono no mesmo endereço.
+// RP_ID, ORIGIN e BETTER_AUTH_SECRET NÃO ficam aqui:
+// - desenvolvimento: arquivo .dev.vars (modelo em dev.vars.example);
+// - produção: `wrangler secret put RP_ID`, `ORIGIN` e `BETTER_AUTH_SECRET`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "app",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bispim",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Workers Logs: mostra a CPU de cada requisição (critério de 10 ms).
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "dev": {
+    "port": 8787
+  }
+}

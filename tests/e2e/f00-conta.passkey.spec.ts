@@ -1,0 +1,464 @@
+import { randomBytes } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  abrir,
+  aspas,
+  autenticadorVirtual,
+  cancelarPrompts,
+  contarPrompts,
+  contarUsuariosComNome,
+  credenciais,
+  credencialDeOutroSite,
+  criarConta,
+  DIA_MS,
+  me,
+  nomeUnico,
+  prompts,
+  sair,
+  sql,
+  TEM_BANCO,
+} from './helpers';
+
+// F00 no Chromium com autenticador virtual. Cada teste usa um contexto novo (sem cookies)
+// e um autenticador próprio, então os testes são independentes entre si.
+
+test.describe('Interface da tela /', () => {
+  test('sem sessão: campo-nome, criar-conta, entrar e status "Sem sessão"; sem sair', async ({ page }) => {
+    await abrir(page);
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    await expect(page.getByTestId('campo-nome')).toBeVisible();
+    await expect(page.getByTestId('criar-conta')).toBeVisible();
+    await expect(page.getByTestId('entrar')).toBeVisible();
+    await expect(page.getByTestId('sair')).toHaveCount(0);
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+  });
+
+  test('com sessão: sair visível; campo-nome, criar-conta e entrar escondidos', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    await expect(page.getByTestId('sair')).toBeVisible();
+    await expect(page.getByTestId('campo-nome')).toBeHidden();
+    await expect(page.getByTestId('criar-conta')).toBeHidden();
+    await expect(page.getByTestId('entrar')).toBeHidden();
+  });
+
+  test('a sessão sobrevive a recarregar a página', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    await page.reload();
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+  });
+});
+
+test.describe('C1–C5: conta com passkey', () => {
+  test('C1: nome "Ana" + criar-conta + passkey aceito → "Conectado como Ana" e /api/me 200 com nome Ana', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    await criarConta(page, 'Ana');
+    const r = await me(page);
+    expect(r.status).toBe(200);
+    expect(r.corpo).toEqual({ id: expect.any(String), nome: 'Ana' });
+    expect(await credenciais(a)).toHaveLength(1);
+  });
+
+  for (const [rotulo, nome] of [
+    ['vazio', ''],
+    ['só espaços', '     '],
+    ['com 41 caracteres', 'A'.repeat(41)],
+    ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41)],
+  ] as const) {
+    test(`C2: nome ${rotulo} → erro aparece, nenhum prompt abre e nenhum usuário é criado`, async ({ page, context }) => {
+      await contarPrompts(context);
+      const a = await autenticadorVirtual(page);
+      const antes = TEM_BANCO ? await contarUsuariosComNome(nome) : 0;
+      await abrir(page);
+      const chamadasAuth: string[] = [];
+      page.on('request', (req) => {
+        if (new URL(req.url()).pathname.startsWith('/api/auth/')) chamadasAuth.push(req.url());
+      });
+      await page.getByTestId('campo-nome').fill(nome);
+      await page.getByTestId('criar-conta').click();
+      await expect(page.getByTestId('erro')).toBeVisible();
+      await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+      expect(await prompts(page)).toBe(0);
+      expect(await credenciais(a)).toHaveLength(0);
+      expect(chamadasAuth).toEqual([]);
+      expect((await me(page)).status).toBe(401);
+      if (TEM_BANCO) expect(await contarUsuariosComNome(nome)).toBe(antes);
+    });
+  }
+
+  test('C2 (limite): nome com exatamente 40 caracteres é aceito', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = 'B'.repeat(40);
+    await criarConta(page, nome);
+    expect((await me(page)).corpo).toMatchObject({ nome });
+  });
+
+  test('C2 (limite por grafemas): nome com 40 bandeiras "🇧🇷" é aceito (cada uma vale 1)', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = '🇧🇷'.repeat(40);
+    await criarConta(page, nome);
+    const r = await me(page);
+    expect(r.status).toBe(200);
+    expect(r.corpo).toMatchObject({ nome });
+    expect(await credenciais(a)).toHaveLength(1);
+  });
+
+  test.describe('C2 no servidor: cliente contornado (API do plugin de passkey chamada direto)', () => {
+    // O nome vai no parâmetro `context` de GET /api/auth/passkey/generate-register-options.
+    // A recusa pode vir já nas opções ou na verificação: o teste completa a cerimônia se preciso.
+    const registrarPelaApi = (page: Page, nome: string) =>
+      page.evaluate(async (nome) => {
+        const passos: { passo: string; status: number; corpo: string }[] = [];
+        const q = new URLSearchParams({ context: nome });
+        const r1 = await fetch(`/api/auth/passkey/generate-register-options?${q}`, { credentials: 'include' });
+        const t1 = await r1.text();
+        passos.push({ passo: 'generate-register-options', status: r1.status, corpo: t1.slice(0, 300) });
+        if (!r1.ok) return passos;
+        const PKC = PublicKeyCredential as unknown as {
+          parseCreationOptionsFromJSON(o: unknown): PublicKeyCredentialCreationOptions;
+        };
+        const cred = (await navigator.credentials.create({
+          publicKey: PKC.parseCreationOptionsFromJSON(JSON.parse(t1)),
+        })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
+        const r2 = await fetch('/api/auth/passkey/verify-registration', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ response: cred.toJSON(), createSession: true }),
+        });
+        passos.push({ passo: 'verify-registration', status: r2.status, corpo: (await r2.text()).slice(0, 300) });
+        return passos;
+      }, nome);
+
+    test('C2 (controle): com nome válido no context, a API cria a conta', async ({ page }) => {
+      await autenticadorVirtual(page);
+      await abrir(page);
+      const nome = nomeUnico('Ana');
+      const passos = await registrarPelaApi(page, nome);
+      for (const p of passos) expect(p.status, `${p.passo}: ${p.corpo}`).toBe(200);
+      expect(passos).toHaveLength(2);
+      expect((await me(page)).corpo).toMatchObject({ nome });
+      if (TEM_BANCO) expect(await contarUsuariosComNome(nome)).toBe(1);
+    });
+
+    const marca = () => `X${randomBytes(3).toString('hex')}`;
+    for (const [rotulo, gerar] of [
+      ['vazio', () => ''],
+      ['só espaços', () => '     '],
+      ['com 41 caracteres', () => marca().padEnd(41, 'Z')],
+      ['com 41 bandeiras "🇧🇷"', () => marca() + '🇧🇷'.repeat(34)],
+    ] as const) {
+      test(`C2: nome ${rotulo} direto na API → resposta 4xx e nenhum usuário criado`, async ({ page, context }) => {
+        await autenticadorVirtual(page);
+        await abrir(page);
+        const nome = gerar();
+        // Para "vazio" e "só espaços" a marca não existe: compara a contagem antes e depois.
+        const prefixo = nome.trim() === '' ? null : nome.slice(0, 7);
+        const contar = async () =>
+          prefixo === null
+            ? (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE trim(name) = ''`))[0]!.n
+            : (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE name LIKE ${aspas(prefixo + '%')}`))[0]!.n;
+        const antes = TEM_BANCO ? await contar() : 0;
+        const passos = await registrarPelaApi(page, nome);
+        const ultimo = passos.at(-1)!;
+        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeGreaterThanOrEqual(400);
+        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeLessThan(500);
+        expect((await me(page)).status).toBe(401);
+        expect((await context.cookies()).filter((c) => /session_token/.test(c.name))).toEqual([]);
+        if (TEM_BANCO) expect(await contar()).toBe(antes);
+      });
+    }
+  });
+
+  test('C3: depois de sair, entrar + o passkey criado → "Conectado como Ana" com o mesmo id', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    const antes = (await me(page)).corpo as { id: string };
+    await sair(page);
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+    const depois = await me(page);
+    expect(depois.status).toBe(200);
+    expect(depois.corpo).toEqual({ id: antes.id, nome: 'Ana' });
+  });
+
+  test('C4: sair → status "Sem sessão" e /api/me 401', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    await page.getByTestId('sair').click();
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    const r = await me(page);
+    expect(r.status).toBe(401);
+    expect(r.corpo).toEqual({ erro: 'sem_sessao' });
+    await page.reload();
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  });
+
+  test('C5: cancelar o prompt ao criar → erro "Cancelado", nenhum usuário nem sessão', async ({ page, context }) => {
+    await cancelarPrompts(context);
+    await abrir(page);
+    const nome = nomeUnico('Ana');
+    await page.getByTestId('campo-nome').fill(nome);
+    await page.getByTestId('criar-conta').click();
+    await expect(page.getByTestId('erro')).toHaveText('Cancelado');
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    expect((await me(page)).status).toBe(401);
+    expect((await context.cookies()).filter((c) => /session/.test(c.name))).toEqual([]);
+    if (TEM_BANCO) expect(await contarUsuariosComNome(nome)).toBe(0);
+  });
+
+  test('C5: cancelar o prompt ao entrar → erro "Cancelado" e nenhuma sessão', async ({ page, context }) => {
+    await cancelarPrompts(context);
+    await abrir(page);
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('erro')).toHaveText('Cancelado');
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    expect((await me(page)).status).toBe(401);
+    expect((await context.cookies()).filter((c) => /session/.test(c.name))).toEqual([]);
+  });
+
+  test('C5: cancelar pelo autenticador (verificação do usuário recusada) ao criar → erro "Cancelado", nenhum usuário', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await a.cdp.send('WebAuthn.setUserVerified', { authenticatorId: a.id, isUserVerified: false });
+    await abrir(page);
+    const nome = nomeUnico('Ana');
+    await page.getByTestId('campo-nome').fill(nome);
+    await page.getByTestId('criar-conta').click();
+    await expect(page.getByTestId('erro')).toHaveText('Cancelado');
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    expect((await me(page)).status).toBe(401);
+    if (TEM_BANCO) expect(await contarUsuariosComNome(nome)).toBe(0);
+  });
+});
+
+test.describe('C7: cookie de sessão no navegador', () => {
+  test('C7: ao criar conta, o cookie de sessão é HttpOnly, SameSite=Lax e dura 60 dias', async ({ page, context }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const agora = Date.now();
+    await criarConta(page, 'Ana');
+    const sessao = (await context.cookies()).filter((c) => /session/.test(c.name));
+    expect(sessao.length, 'nenhum cookie de sessão').toBeGreaterThan(0);
+    for (const c of sessao) {
+      expect(c.httpOnly, `${c.name} HttpOnly`).toBe(true);
+      expect(c.sameSite, `${c.name} SameSite`).toBe('Lax');
+    }
+    const token = sessao.find((c) => /session_token/.test(c.name)) ?? sessao[0]!;
+    const expiraMs = token.expires * 1000;
+    expect(Math.abs(expiraMs - (agora + 60 * DIA_MS)), `expira em ${new Date(expiraMs).toISOString()}`).toBeLessThan(DIA_MS / 24);
+  });
+
+  test('C7: usar o app renova a sessão (cookie e banco voltam a 60 dias)', async ({ page, context }) => {
+    test.skip(!TEM_BANCO, 'precisa do banco local');
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    const { id } = (await me(page)).corpo as { id: string };
+    // Envelhece a sessão no banco: criada há 59 dias, expira em 1 dia (unidade s ou ms detectada).
+    const [linha] = await sql<{ expires_at: number }>(`SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`);
+    const emMs = linha!.expires_at > 1e11;
+    const agora = Date.now();
+    const ts = (ms: number) => (emMs ? ms : Math.floor(ms / 1000));
+    await sql(
+      `UPDATE "session" SET expires_at = ${ts(agora + DIA_MS)}, updated_at = ${ts(agora - 59 * DIA_MS)}, created_at = ${ts(agora - 59 * DIA_MS)} WHERE user_id = ${aspas(id)}`,
+    );
+    // O cookie no navegador também está perto de expirar.
+    const cookies = await context.cookies();
+    await context.addCookies(
+      cookies.filter((c) => /session/.test(c.name)).map((c) => ({ ...c, expires: Math.floor((agora + DIA_MS) / 1000) })),
+    );
+    // Usar o app: abrir a tela de novo.
+    await page.reload();
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+    const [renovada] = await sql<{ expires_at: number }>(`SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`);
+    const novaMs = emMs ? renovada!.expires_at : renovada!.expires_at * 1000;
+    expect(novaMs).toBeGreaterThan(agora + 59 * DIA_MS);
+    const token = (await context.cookies()).find((c) => /session_token/.test(c.name));
+    expect(token).toBeDefined();
+    expect(token!.expires * 1000).toBeGreaterThan(agora + 59 * DIA_MS);
+  });
+});
+
+test.describe('C8: instalação (service worker)', () => {
+  test('C8: o service worker é registrado e guarda a tela inicial (abre sem internet)', async ({ page, context }) => {
+    await abrir(page);
+    const registrado = await page.evaluate(async () => {
+      const r = await Promise.race([
+        navigator.serviceWorker.ready.then(() => true),
+        new Promise<boolean>((ok) => setTimeout(() => ok(false), 10_000)),
+      ]);
+      return r;
+    });
+    expect(registrado, 'nenhum service worker ativo em 10 s').toBe(true);
+    // Garante que a página está sob controle do SW antes de ficar offline.
+    await page.reload();
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByTestId('status')).toBeVisible();
+    await context.setOffline(false);
+  });
+});
+
+test.describe('Casos de borda', () => {
+  test('B1: dois usuários no mesmo aparelho — cada um entra com o próprio passkey', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    const ana = (await me(page)).corpo as { id: string };
+    const [passkeyAna] = await credenciais(a);
+    await sair(page);
+    await criarConta(page, 'Bruno');
+    const bruno = (await me(page)).corpo as { id: string };
+    const passkeyBruno = (await credenciais(a)).find((c) => c.credentialId !== passkeyAna!.credentialId);
+    await sair(page);
+    expect(ana.id).not.toBe(bruno.id);
+    expect(passkeyBruno).toBeDefined();
+
+    // O autenticador virtual não tem seletor de conta: deixa no aparelho só o passkey de cada pessoa por vez.
+    for (const [nome, id, passkey] of [
+      ['Ana', ana.id, passkeyAna!],
+      ['Bruno', bruno.id, passkeyBruno!],
+    ] as const) {
+      await a.cdp.send('WebAuthn.clearCredentials', { authenticatorId: a.id });
+      await a.cdp.send('WebAuthn.addCredential', { authenticatorId: a.id, credential: passkey });
+      await page.getByTestId('entrar').click();
+      await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
+      expect(((await me(page)).corpo as { id: string }).id).toBe(id);
+      await sair(page);
+    }
+  });
+
+  test('B2: nomes repetidos são permitidos — duas contas "Ana" com ids diferentes', async ({ browser }) => {
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      await autenticadorVirtual(page);
+      await abrir(page);
+      await criarConta(page, 'Ana');
+      const r = await me(page);
+      expect(r.status).toBe(200);
+      ids.push((r.corpo as { id: string }).id);
+      await ctx.close();
+    }
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  test('B3: nome com acentos e emoji "João 🇧🇷" é salvo e exibido igual', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'João 🇧🇷');
+    expect((await me(page)).corpo).toMatchObject({ nome: 'João 🇧🇷' });
+    await sair(page);
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('status')).toHaveText('Conectado como João 🇧🇷');
+    expect((await me(page)).corpo).toMatchObject({ nome: 'João 🇧🇷' });
+  });
+
+  test('B4: sem internet ao tocar criar-conta → erro "Sem conexão" e nenhum usuário', async ({ page, context }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = nomeUnico('Ana');
+    await page.getByTestId('campo-nome').fill(nome);
+    await context.setOffline(true);
+    await page.getByTestId('criar-conta').click();
+    await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
+    await expect(page.getByTestId('status')).not.toHaveText(/Conectado/);
+    await context.setOffline(false);
+    expect((await me(page)).status).toBe(401);
+    if (TEM_BANCO) expect(await contarUsuariosComNome(nome)).toBe(0);
+  });
+
+  test('B4: sem internet ao tocar entrar → erro "Sem conexão"', async ({ page, context }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    await sair(page);
+    await context.setOffline(true);
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
+    await expect(page.getByTestId('status')).not.toHaveText(/Conectado/);
+    await context.setOffline(false);
+    expect((await me(page)).status).toBe(401);
+  });
+
+  test('B5: o passkey é criado com o RP ID do ambiente (localhost)', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    const [c] = await credenciais(a);
+    expect(c!.rpId).toBe('localhost');
+  });
+
+  test('B5: passkey de outro site não é usado para entrar', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await a.cdp.send('WebAuthn.addCredential', {
+      authenticatorId: a.id,
+      credential: credencialDeOutroSite('outro-site.example'),
+    });
+    await abrir(page);
+    await page.getByTestId('entrar').click();
+    // Dá tempo para qualquer tentativa terminar.
+    await page.waitForTimeout(3000);
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    expect((await me(page)).status).toBe(401);
+    const [c] = await credenciais(a);
+    expect(c!.signCount, 'o passkey de outro site foi usado').toBe(0);
+  });
+});
+
+test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada)', () => {
+  test.use({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+
+  test('C10: sair tem pelo menos 44 px de altura', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    const caixa = await page.getByTestId('sair').boundingBox();
+    expect(caixa!.height).toBeGreaterThanOrEqual(44);
+  });
+
+  test('C10: com área segura de iPhone (topo 59 px, base 34 px), nada fica embaixo da Dynamic Island nem do indicador de início', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, {
+        insets: { top: 59, bottom: 34, left: 0, right: 0 },
+      } as never);
+    } catch (e) {
+      test.skip(true, `Chromium sem Emulation.setSafeAreaInsetsOverride: ${String(e)}`);
+    }
+    await autenticadorVirtual(page);
+    await abrir(page);
+    // Registra se a emulação chegou ao CSS (sem viewport-fit=cover o env() continua 0 no Chromium).
+    const topo = await page.evaluate(() => {
+      const d = document.createElement('div');
+      d.style.paddingTop = 'env(safe-area-inset-top)';
+      document.body.append(d);
+      const v = getComputedStyle(d).paddingTop;
+      d.remove();
+      return v;
+    });
+    test.info().annotations.push({ type: 'env(safe-area-inset-top)', description: topo });
+    const verificar = async (ids: string[]) => {
+      for (const id of ids) {
+        const el = page.getByTestId(id);
+        if (!(await el.isVisible())) continue;
+        const b = (await el.boundingBox())!;
+        expect(b.y, `${id} começa embaixo da Dynamic Island`).toBeGreaterThanOrEqual(59);
+        expect(b.y + b.height, `${id} termina embaixo do indicador de início`).toBeLessThanOrEqual(852 - 34);
+      }
+    };
+    await verificar(['status', 'campo-nome', 'criar-conta', 'entrar']);
+    await criarConta(page, 'Ana');
+    await verificar(['status', 'sair']);
+  });
+});
