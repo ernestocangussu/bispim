@@ -7,6 +7,7 @@ import { passkey } from '@better-auth/passkey';
 import { drizzle } from 'drizzle-orm/d1';
 import { schema } from '../db/schema';
 import { validarNome } from '../shared/nome';
+import { textos } from '../shared/textos';
 
 const DIA = 60 * 60 * 24;
 
@@ -47,11 +48,11 @@ export function criarAuth(env: ConfigAuth) {
     plugins: [
       passkey({
         rpID: env.RP_ID,
-        rpName: 'Bispim',
+        rpName: textos.app.titulo,
         origin: env.ORIGIN,
         authenticatorSelection: {
           residentKey: 'required',
-          userVerification: 'preferred',
+          userVerification: 'required', // Face ID ou código do aparelho em todo cadastro e login
         },
         registration: {
           requireSession: false,
