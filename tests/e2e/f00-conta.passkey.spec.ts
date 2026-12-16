@@ -53,7 +53,9 @@ test.describe('Interface da tela /', () => {
 });
 
 test.describe('C1–C5: conta com passkey', () => {
-  test('C1: nome "Ana" + criar-conta + passkey aceito → "Conectado como Ana" e /api/me 200 com nome Ana', async ({ page }) => {
+  test('C1: nome "Ana" + criar-conta + passkey aceito → "Conectado como Ana" e /api/me 200 com nome Ana', async ({
+    page,
+  }) => {
     const a = await autenticadorVirtual(page);
     await abrir(page);
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
@@ -70,7 +72,10 @@ test.describe('C1–C5: conta com passkey', () => {
     ['com 41 caracteres', 'A'.repeat(41)],
     ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41)],
   ] as const) {
-    test(`C2: nome ${rotulo} → erro aparece, nenhum prompt abre e nenhum usuário é criado`, async ({ page, context }) => {
+    test(`C2: nome ${rotulo} → erro aparece, nenhum prompt abre e nenhum usuário é criado`, async ({
+      page,
+      context,
+    }) => {
       await contarPrompts(context);
       const a = await autenticadorVirtual(page);
       const antes = TEM_BANCO ? await contarUsuariosComNome(nome) : 0;
@@ -164,7 +169,8 @@ test.describe('C1–C5: conta com passkey', () => {
         const contar = async () =>
           prefixo === null
             ? (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE trim(name) = ''`))[0]!.n
-            : (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE name LIKE ${aspas(prefixo + '%')}`))[0]!.n;
+            : (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE name LIKE ${aspas(prefixo + '%')}`))[0]!
+                .n;
         const antes = TEM_BANCO ? await contar() : 0;
         const passos = await registrarPelaApi(page, nome);
         const ultimo = passos.at(-1)!;
@@ -226,7 +232,9 @@ test.describe('C1–C5: conta com passkey', () => {
     expect((await context.cookies()).filter((c) => /session/.test(c.name))).toEqual([]);
   });
 
-  test('C5: cancelar pelo autenticador (verificação do usuário recusada) ao criar → erro "Cancelado", nenhum usuário', async ({ page }) => {
+  test('C5: cancelar pelo autenticador (verificação do usuário recusada) ao criar → erro "Cancelado", nenhum usuário', async ({
+    page,
+  }) => {
     const a = await autenticadorVirtual(page);
     await a.cdp.send('WebAuthn.setUserVerified', { authenticatorId: a.id, isUserVerified: false });
     await abrir(page);
@@ -254,7 +262,9 @@ test.describe('C7: cookie de sessão no navegador', () => {
     }
     const token = sessao.find((c) => /session_token/.test(c.name)) ?? sessao[0]!;
     const expiraMs = token.expires * 1000;
-    expect(Math.abs(expiraMs - (agora + 60 * DIA_MS)), `expira em ${new Date(expiraMs).toISOString()}`).toBeLessThan(DIA_MS / 24);
+    expect(Math.abs(expiraMs - (agora + 60 * DIA_MS)), `expira em ${new Date(expiraMs).toISOString()}`).toBeLessThan(
+      DIA_MS / 24,
+    );
   });
 
   test('C7: usar o app renova a sessão (cookie e banco voltam a 60 dias)', async ({ page, context }) => {
@@ -274,12 +284,16 @@ test.describe('C7: cookie de sessão no navegador', () => {
     // O cookie no navegador também está perto de expirar.
     const cookies = await context.cookies();
     await context.addCookies(
-      cookies.filter((c) => /session/.test(c.name)).map((c) => ({ ...c, expires: Math.floor((agora + DIA_MS) / 1000) })),
+      cookies
+        .filter((c) => /session/.test(c.name))
+        .map((c) => ({ ...c, expires: Math.floor((agora + DIA_MS) / 1000) })),
     );
     // Usar o app: abrir a tela de novo.
     await page.reload();
     await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
-    const [renovada] = await sql<{ expires_at: number }>(`SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`);
+    const [renovada] = await sql<{ expires_at: number }>(
+      `SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`,
+    );
     const novaMs = emMs ? renovada!.expires_at : renovada!.expires_at * 1000;
     expect(novaMs).toBeGreaterThan(agora + 59 * DIA_MS);
     const token = (await context.cookies()).find((c) => /session_token/.test(c.name));
@@ -427,12 +441,17 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
     expect(caixa!.height).toBeGreaterThanOrEqual(44);
   });
 
-  test('C10: com área segura de iPhone (topo 59 px, base 34 px), nada fica embaixo da Dynamic Island nem do indicador de início', async ({ page }) => {
+  test('C10: com área segura de iPhone (topo 59 px, base 34 px), nada fica embaixo da Dynamic Island nem do indicador de início', async ({
+    page,
+  }) => {
     const cdp = await page.context().newCDPSession(page);
     try {
-      await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, {
-        insets: { top: 59, bottom: 34, left: 0, right: 0 },
-      } as never);
+      await cdp.send(
+        'Emulation.setSafeAreaInsetsOverride' as never,
+        {
+          insets: { top: 59, bottom: 34, left: 0, right: 0 },
+        } as never,
+      );
     } catch (e) {
       test.skip(true, `Chromium sem Emulation.setSafeAreaInsetsOverride: ${String(e)}`);
     }
@@ -460,5 +479,114 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
     await verificar(['status', 'campo-nome', 'criar-conta', 'entrar']);
     await criarConta(page, 'Ana');
     await verificar(['status', 'sair']);
+  });
+});
+
+test.describe('UV: verificação do usuário obrigatória (userVerification "required")', () => {
+  test('UV: login com autenticador que não verifica o usuário → erro "Cancelado", "Sem sessão" e nenhuma sessão', async ({
+    page,
+    context,
+  }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    await criarConta(page, 'Ana');
+    await sair(page);
+    const [antes] = await credenciais(a);
+    await a.cdp.send('WebAuthn.setUserVerified', { authenticatorId: a.id, isUserVerified: false });
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('erro')).toHaveText('Cancelado');
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    expect((await me(page)).status).toBe(401);
+    expect((await context.cookies()).filter((c) => /session_token/.test(c.name))).toEqual([]);
+    const [depois] = await credenciais(a);
+    expect(depois!.signCount, 'o passkey assinou sem verificação do usuário').toBe(antes!.signCount);
+  });
+
+  test('UV: as opções de login do servidor pedem userVerification "required"', async ({ page }) => {
+    await abrir(page);
+    const r = await page.request.get('/api/auth/passkey/generate-authenticate-options');
+    expect(r.status()).toBe(200);
+    expect(await r.json()).toMatchObject({ userVerification: 'required' });
+  });
+
+  test('UV: as opções de login que a tela pede ao tocar entrar trazem userVerification "required"', async ({
+    page,
+  }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const resposta = page.waitForResponse((r) =>
+      new URL(r.url()).pathname.endsWith('/passkey/generate-authenticate-options'),
+    );
+    await page.getByTestId('entrar').click();
+    const r = await resposta;
+    expect(r.status()).toBe(200);
+    expect(await r.json()).toMatchObject({ userVerification: 'required' });
+  });
+
+  test('UV: as opções de cadastro do servidor pedem userVerification "required"', async ({ page }) => {
+    await abrir(page);
+    const q = new URLSearchParams({ context: nomeUnico('Ana') });
+    const r = await page.request.get(`/api/auth/passkey/generate-register-options?${q}`);
+    expect(r.status()).toBe(200);
+    const corpo = (await r.json()) as { authenticatorSelection?: { userVerification?: string } };
+    expect(corpo.authenticatorSelection?.userVerification).toBe('required');
+  });
+
+  test.describe('UV no servidor: cliente contornado (asserção sem a flag UV enviada direto)', () => {
+    // O navegador já recusa a cerimônia quando userVerification é "required". Aqui o cliente é contornado:
+    // no caso negativo as opções são trocadas para "discouraged" e a asserção vai direto para a verificação do plugin.
+    const entrarPelaApi = (page: Page, uv: 'manter' | 'discouraged') =>
+      page.evaluate(async (uv) => {
+        const passos: { passo: string; status: number; corpo: string }[] = [];
+        const r1 = await fetch('/api/auth/passkey/generate-authenticate-options', { credentials: 'include' });
+        const t1 = await r1.text();
+        passos.push({ passo: 'generate-authenticate-options', status: r1.status, corpo: t1.slice(0, 300) });
+        if (!r1.ok) return passos;
+        const PKC = PublicKeyCredential as unknown as {
+          parseRequestOptionsFromJSON(o: unknown): PublicKeyCredentialRequestOptions;
+        };
+        const opcoes = JSON.parse(t1) as Record<string, unknown>;
+        if (uv === 'discouraged') opcoes.userVerification = 'discouraged';
+        const cred = (await navigator.credentials.get({
+          publicKey: PKC.parseRequestOptionsFromJSON(opcoes),
+        })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
+        const r2 = await fetch('/api/auth/passkey/verify-authentication', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ response: cred.toJSON() }),
+        });
+        passos.push({ passo: 'verify-authentication', status: r2.status, corpo: (await r2.text()).slice(0, 300) });
+        return passos;
+      }, uv);
+
+    test('UV (controle): opções originais e autenticador verificando o usuário → a API aceita a asserção e cria a sessão', async ({
+      page,
+    }) => {
+      await autenticadorVirtual(page);
+      await abrir(page);
+      await criarConta(page, 'Ana');
+      const { id } = (await me(page)).corpo as { id: string };
+      await sair(page);
+      const passos = await entrarPelaApi(page, 'manter');
+      for (const p of passos) expect(p.status, `${p.passo}: ${p.corpo}`).toBe(200);
+      expect(passos).toHaveLength(2);
+      expect((await me(page)).corpo).toMatchObject({ id });
+    });
+
+    test('UV: asserção sem verificação do usuário → a API recusa (4xx) e nenhuma sessão', async ({ page, context }) => {
+      const a = await autenticadorVirtual(page);
+      await abrir(page);
+      await criarConta(page, 'Ana');
+      await sair(page);
+      await a.cdp.send('WebAuthn.setUserVerified', { authenticatorId: a.id, isUserVerified: false });
+      const passos = await entrarPelaApi(page, 'discouraged');
+      const ultimo = passos.at(-1)!;
+      expect(ultimo.passo, `passos: ${JSON.stringify(passos)}`).toBe('verify-authentication');
+      expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeGreaterThanOrEqual(400);
+      expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeLessThan(500);
+      expect((await me(page)).status).toBe(401);
+      expect((await context.cookies()).filter((c) => /session_token/.test(c.name))).toEqual([]);
+    });
   });
 });

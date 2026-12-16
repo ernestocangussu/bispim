@@ -62,9 +62,7 @@ export async function criarSessaoForjada(opcoes: {
   const sessionId = crypto.randomUUID();
   const token = crypto.randomUUID().replaceAll('-', '');
   const agora = Date.now();
-  await env.DB.prepare(
-    'INSERT INTO "user" (id, name, email_verified, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
-  )
+  await env.DB.prepare('INSERT INTO "user" (id, name, email_verified, created_at, updated_at) VALUES (?, ?, 0, ?, ?)')
     .bind(userId, opcoes.nome, ts(agora), ts(agora))
     .run();
   await env.DB.prepare(
@@ -90,9 +88,7 @@ async function descobrirUnidade(): Promise<'ms' | 's'> {
   const userId = crypto.randomUUID();
   const token = crypto.randomUUID().replaceAll('-', '');
   const agoraS = Math.floor(Date.now() / 1000);
-  await env.DB.prepare(
-    'INSERT INTO "user" (id, name, email_verified, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
-  )
+  await env.DB.prepare('INSERT INTO "user" (id, name, email_verified, created_at, updated_at) VALUES (?, ?, 0, ?, ?)')
     .bind(userId, 'Sonda', agoraS, agoraS)
     .run();
   await env.DB.prepare(

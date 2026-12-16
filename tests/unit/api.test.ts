@@ -18,7 +18,10 @@ describe('Interface: GET /api/me', () => {
   });
 
   it('com cookie de sessão inválido responde 401 {"erro":"sem_sessao"}', async () => {
-    const res = await get('/api/me', 'better-auth.session_token=invalido.assinatura; __Secure-better-auth.session_token=invalido.assinatura');
+    const res = await get(
+      '/api/me',
+      'better-auth.session_token=invalido.assinatura; __Secure-better-auth.session_token=invalido.assinatura',
+    );
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ erro: 'sem_sessao' });
   });

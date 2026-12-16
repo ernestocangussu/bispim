@@ -11,12 +11,14 @@
     "cf-typegen": "wrangler types",
     "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
     "lint": "eslint .",
-    "check": "npm run typecheck && npm run lint",
+    "check": "npm run typecheck && npm run lint && npm run format:check",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vite build && vitest run",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "e2e:server": "vite build && rm -rf .wrangler/e2e-state && wrangler d1 migrations apply bispim --local --persist-to .wrangler/e2e-state && wrangler dev --persist-to .wrangler/e2e-state --port 8787 --var RP_ID:localhost --var ORIGIN:http://localhost:8787 --var BETTER_AUTH_SECRET:segredo-de-teste-e2e-com-mais-de-32-caracteres"
+    "e2e:server": "vite build && rm -rf .wrangler/e2e-state && wrangler d1 migrations apply bispim --local --persist-to .wrangler/e2e-state && wrangler dev --persist-to .wrangler/e2e-state --port 8787 --var RP_ID:localhost --var ORIGIN:http://localhost:8787 --var BETTER_AUTH_SECRET:segredo-de-teste-e2e-com-mais-de-32-caracteres",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.12.0",
@@ -30,6 +32,7 @@
     "drizzle-kit": "0.31.11",
     "eslint": "10.17.0",
     "globals": "17.15.0",
+    "prettier": "3.10.3",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",

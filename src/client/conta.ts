@@ -13,9 +13,6 @@ export interface Usuario {
   nome: string;
 }
 
-export const MENSAGEM_CANCELADO = textos.erros.cancelado;
-export const MENSAGEM_SEM_CONEXAO = textos.erros.semConexao;
-
 /** Erro com mensagem pronta para a tela. */
 export class ErroConta extends Error {}
 
@@ -26,12 +23,12 @@ function semConexao(): boolean {
 }
 
 async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
-  if (semConexao()) throw new ErroConta(MENSAGEM_SEM_CONEXAO);
+  if (semConexao()) throw new ErroConta(textos.erros.semConexao);
   try {
     return await fetch(caminho, { credentials: 'same-origin', ...init });
   } catch {
     // fetch só rejeita por falha de rede.
-    throw new ErroConta(MENSAGEM_SEM_CONEXAO);
+    throw new ErroConta(textos.erros.semConexao);
   }
 }
 
@@ -60,7 +57,7 @@ function postJson(caminho: string, corpo: unknown): Promise<Response> {
 
 /** Cancelar o prompt (ou deixá-lo expirar) chega como NotAllowedError ou AbortError. */
 function erroDaCerimonia(erro: unknown): ErroConta {
-  if (semConexao()) return new ErroConta(MENSAGEM_SEM_CONEXAO);
+  if (semConexao()) return new ErroConta(textos.erros.semConexao);
   const nome = erro instanceof Error ? erro.name : '';
   const causa = erro instanceof WebAuthnError && erro.cause instanceof Error ? erro.cause.name : '';
   if (
@@ -70,7 +67,7 @@ function erroDaCerimonia(erro: unknown): ErroConta {
     causa === 'AbortError' ||
     (erro instanceof WebAuthnError && erro.code === 'ERROR_CEREMONY_ABORTED')
   ) {
-    return new ErroConta(MENSAGEM_CANCELADO);
+    return new ErroConta(textos.erros.cancelado);
   }
   if (erro instanceof WebAuthnError && erro.code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED') {
     return new ErroConta(textos.erros.passkeyJaCadastrado);

@@ -86,10 +86,7 @@ export const passkey = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp_ms' }),
     aaguid: text('aaguid'),
   },
-  (t) => [
-    index('passkey_user_id_idx').on(t.userId),
-    uniqueIndex('passkey_credential_id_idx').on(t.credentialID),
-  ],
+  (t) => [index('passkey_user_id_idx').on(t.userId), uniqueIndex('passkey_credential_id_idx').on(t.credentialID)],
 );
 
 export const schema = { user, session, account, verification, passkey };

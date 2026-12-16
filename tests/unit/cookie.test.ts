@@ -47,7 +47,9 @@ describe(`C7: cookie de sessão (${EM_PRODUCAO ? 'produção' : 'desenvolvimento
   it.runIf(EM_PRODUCAO)('C7: em produção (https) todo cookie de sessão é Secure', async () => {
     const { res } = await renovar();
     expect(res.status).toBe(200);
-    const sessao = setCookies(res).map(lerCookie).filter((c) => /session/.test(c.nome));
+    const sessao = setCookies(res)
+      .map(lerCookie)
+      .filter((c) => /session/.test(c.nome));
     expect(sessao.length, `Set-Cookie recebidos: ${JSON.stringify(setCookies(res))}`).toBeGreaterThan(0);
     for (const c of sessao) expect(c.atributos.get('secure'), c.nome).toBe(true);
   });
