@@ -1,0 +1,39 @@
+# Dependências e build
+node_modules/
+dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+
+# Cloudflare local (banco local, cache, segredos de desenvolvimento)
+.wrangler/
+.dev.vars
+.dev.vars.*
+
+# Segredos e variáveis de ambiente
+.env
+.env.*
+*.pem
+*.key
+
+# Exportações e backups do banco (contêm dados de usuários).
+# As migrações (.sql) entram no repositório; exportações vão em backups/.
+*.sqlite
+*.sqlite3
+*.db
+backups/
+
+# Planejamento privado: vive fora do repositório, listado aqui por garantia
+plan.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+specs/
+docs/
+
+# Sistema e editor
+.DS_Store
+*.log
+.idea/
+.vscode/
