@@ -42,7 +42,7 @@ export const ESTADOS: { nome: string; controles: string[]; abrir(page: Page): Pr
 const CONTROLES = 'button, input, select, textarea, a[href], [role="button"]';
 
 /** Rola tudo o que rola (a página e áreas internas) para a fração dada. */
-const rolar = (page: Page, fracao: number) =>
+export const rolar = (page: Page, fracao: number) =>
   page.evaluate((f) => {
     for (const e of [document.scrollingElement!, ...document.querySelectorAll('*')])
       if (e.scrollHeight > e.clientHeight) e.scrollTop = (e.scrollHeight - e.clientHeight) * f;

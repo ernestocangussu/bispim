@@ -33,7 +33,7 @@
       "migrations_dir": "migrations",
     },
   ],
-  // Limite de tentativas em /api/auth/* (src/worker/index.ts), por IP.
+  // Limite de tentativas em /api/auth/* e /api/recuperacao/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
   "ratelimits": [
     {

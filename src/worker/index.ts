@@ -1,7 +1,8 @@
 // Worker: API em /api/*; o resto (app React, manifest, service worker) vem dos Static Assets.
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { env } from 'cloudflare:workers';
 import { criarAuth, type Auth } from './auth';
+import { criarRotasRecuperacao } from './rotas-recuperacao';
 
 let auth: Auth | undefined;
 
@@ -39,8 +40,9 @@ app.get('/api/me', async (c) => {
   return c.json({ id: sessao.user.id, nome: sessao.user.name });
 });
 
-// Limite de tentativas (Workers Rate Limiting): 30 requisições a cada 60 s por IP em /api/auth/*,
-// exceto sair (sign-out): sem cookie de sessão válido, não consulta o banco; com ele, só encerra a própria sessão (C12).
+// Limite de tentativas (Workers Rate Limiting): 30 requisições a cada 60 s por IP, somando /api/auth/* e
+// /api/recuperacao/*, exceto sair (sign-out): sem cookie de sessão válido, não consulta o banco; com ele, só
+// encerra a própria sessão (C12).
 // O contador é por local da Cloudflare, não global: é freio contra abuso, não garantia exata.
 // Em produção a Cloudflare sempre preenche CF-Connecting-IP e recusa quem tentar mandar o seu (403).
 // No `wrangler dev` o cabeçalho pode faltar; aí todas as requisições caem numa chave fixa.
@@ -51,13 +53,23 @@ const ROTAS_SEM_LIMITE = new Set(['POST /api/auth/sign-out']);
 /** Método e caminho como chegaram, sem decodificar: "GET /api/auth/..." */
 const rotaDe = (req: Request) => `${req.method} ${new URL(req.url).pathname}`;
 
-app.use('/api/auth/*', async (c, next) => {
+const limitar: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   if (ROTAS_SEM_LIMITE.has(rotaDe(c.req.raw))) return next();
   const ip = c.req.header('cf-connecting-ip') || CHAVE_SEM_IP;
   const { success } = await c.env.LIMITE_AUTH.limit({ key: ip });
   if (!success) return c.json({ erro: 'muitas_tentativas' }, 429);
   await next();
+};
+
+app.use('/api/auth/*', limitar);
+
+// Recuperação de conta (F15). Nenhuma resposta fica em cache, nem as de erro.
+app.use('/api/recuperacao/*', async (c, next) => {
+  await next();
+  c.header('cache-control', 'no-store');
 });
+app.use('/api/recuperacao/*', limitar);
+app.route('/api/recuperacao', criarRotasRecuperacao(obterAuth));
 
 // O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
 // as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).

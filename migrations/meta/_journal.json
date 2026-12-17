@@ -15,6 +15,13 @@
       "when": 1797447275731,
       "tag": "0001_convite",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797513378674,
+      "tag": "0002_recuperacao",
+      "breakpoints": true
     }
   ]
 }

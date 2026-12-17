@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { appendFile, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 /**
@@ -67,6 +68,13 @@ export interface Cenario {
   sujaCopiaEm?: Etapa;
   /** A etapa grava o marcador `parada` e fica parada até receber um sinal ("worktree remove": um segundo antes de remover). */
   paraEm?: Etapa;
+  /**
+   * SQL que cria o banco da oficina (base/banco.sqlite). Com ele, o wrangler falso executa de verdade, nesse arquivo, o
+   * SQL de `d1 execute` e responde como `--json`. Sem ele, `execute` só é registrado.
+   */
+  banco?: string;
+  /** Entrada padrão do comando; sem ela, fica vazia. */
+  entrada?: string;
   /** Na etapa parada, o sinal vira saída 0 (como uma ferramenta que trata o Ctrl+C). */
   sinalViraSucesso?: boolean;
 }
@@ -99,6 +107,8 @@ export interface Resultado {
   mexeu: boolean;
   /** Commit da main na oficina. */
   sha: string;
+  /** Lê o banco da oficina depois do comando (só com `banco` no cenário). */
+  consultar<T = Record<string, unknown>>(sql: string): T[];
 }
 
 const FALSA = String.raw`
@@ -182,6 +192,28 @@ if (etapa.startsWith('npm run build')) {
   fs.mkdirSync(pasta, { recursive: true });
   fs.writeFileSync(path.join(pasta, 'index.html'), fs.readFileSync('src/app.txt', 'utf8'));
 }
+if (etapa === 'execute' && c.banco !== undefined) {
+  const valor = (nome) => {
+    const i = args.findIndex((a) => a === nome || a.startsWith(nome + '='));
+    return i < 0 ? undefined : args[i] === nome ? args[i + 1] : args[i].slice(nome.length + 1);
+  };
+  const arquivo = valor('--file');
+  let resto = arquivo ? fs.readFileSync(arquivo, 'utf8') : valor('--command');
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(base, 'banco.sqlite'));
+  const saida = [];
+  try {
+    while (resto.trim()) {
+      const st = db.prepare(resto);
+      resto = resto.slice(resto.indexOf(st.sourceSQL) + st.sourceSQL.length).replace(/^\s*;/, '');
+      const results = st.columns().length ? st.all() : (st.run(), []);
+      saida.push({ results, success: true, meta: { duration: 0 } });
+    }
+  } catch (e) {
+    falhar('D1_ERROR: ' + e.message);
+  }
+  fs.writeSync(1, JSON.stringify(saida, null, 2) + '\n');
+}
 if (etapa === 'time-travel') fs.writeSync(1, "The current bookmark is '${MARCADOR}'\n");
 if (c.paraEm === etapa && etapa !== 'worktree remove') {
   parar();
@@ -248,6 +280,8 @@ export function obterModelo(): Promise<Modelo> {
     const projeto = path.join(base, 'projeto');
     for (const p of ['src', 'public']) await mkdir(path.join(projeto, p), { recursive: true });
     await cp(path.join(RAIZ, 'scripts'), path.join(projeto, 'scripts'), { recursive: true });
+    // recuperar.ts importa de src/shared.
+    await cp(path.join(RAIZ, 'src/shared'), path.join(projeto, 'src/shared'), { recursive: true });
     for (const f of ['package.json', 'package-lock.json', 'wrangler.jsonc', '.gitignore'])
       await cp(path.join(RAIZ, f), path.join(projeto, f));
     await writeFile(path.join(projeto, 'src/app.txt'), 'versão aprovada');
@@ -351,7 +385,15 @@ printf 'git\\t%s\\t%s\\t%s\\n' "$(pwd -P)" "${hostis}" "$*" >> "${base}/chamadas
     else env[k] = v;
   }
 
-  const p = spawn(process.execPath, args, { cwd: projeto, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  if (c.banco !== undefined) {
+    const db = new DatabaseSync(path.join(base, 'banco.sqlite'));
+    db.exec(c.banco);
+    db.close();
+  }
+
+  const p = spawn(process.execPath, args, { cwd: projeto, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  // O comando pode terminar sem ler a entrada (EPIPE): não é erro do teste.
+  p.stdin!.on('error', () => {}).end(c.entrada ?? '');
   processos.add(p);
   let stdout = '';
   let stderr = '';
@@ -387,6 +429,14 @@ printf 'git\\t%s\\t%s\\t%s\\n' "$(pwd -P)" "${hostis}" "$*" >> "${base}/chamadas
             .filter((w) => w !== projeto),
       mexeu: existsSync(path.join(base, 'mexeu')),
       sha: m.sha,
+      consultar<T>(sql: string) {
+        const db = new DatabaseSync(path.join(base, 'banco.sqlite'), { readOnly: true });
+        try {
+          return db.prepare(sql).all() as T[];
+        } finally {
+          db.close();
+        }
+      },
     };
   });
 
