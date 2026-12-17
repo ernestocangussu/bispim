@@ -1,13 +1,18 @@
 // Worker com Static Assets (app React) e API Hono no mesmo endereço.
 // RP_ID, ORIGIN e BETTER_AUTH_SECRET NÃO ficam aqui:
 // - desenvolvimento: arquivo .dev.vars (modelo em dev.vars.example);
-// - produção: `wrangler secret put RP_ID`, `ORIGIN` e `BETTER_AUTH_SECRET`.
+// - produção: `wrangler secret put <NOME> --env=""`, para os três;
+// - ambiente de teste: `wrangler secret put <NOME> --env teste`, com valores próprios.
+// A raiz deste arquivo é a produção; `env.teste` é o ambiente de teste. Publique só por
+// `npm run deploy` e `npm run deploy:teste`, que conferem antes o que vai para o ar (scripts/publicar.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "app",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
@@ -38,5 +43,36 @@
   },
   "dev": {
     "port": 8787,
+  },
+  "env": {
+    // Ambiente de teste. O Wrangler não herda d1_databases, ratelimits, vars nem segredos: tudo o que
+    // separa este ambiente da produção é declarado aqui. O resto (main, compatibilidade, logs) é herdado.
+    "teste": {
+      "name": "app-teste",
+      "workers_dev": true,
+      "preview_urls": false,
+      "assets": {
+        "directory": "./dist/client-teste",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/api/*"],
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "bispim-teste",
+          "database_id": "09b29dde-ea02-4dde-a977-413aff20d19e",
+          "migrations_dir": "migrations",
+        },
+      ],
+      // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
+      "ratelimits": [
+        {
+          "name": "LIMITE_AUTH",
+          "namespace_id": "1002",
+          "simple": { "limit": 30, "period": 60 },
+        },
+      ],
+    },
   },
 }

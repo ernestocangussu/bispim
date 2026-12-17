@@ -9,7 +9,6 @@ import {
   aspas,
   autenticadorVirtual,
   cancelarPrompts,
-  contarConvites,
   contarUsuariosComNome,
   contexto,
   contextoNovo,
@@ -532,43 +531,7 @@ test.describe('C11: comando convite', () => {
     expect(a.token).not.toBe(b.token);
   });
 
-  test('C11: --remote sem BISPIM_ORIGEM falha (código ≠ 0), não imprime link e não grava convite', async () => {
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      CI: '1',
-      // Trava de segurança: credencial inválida, para que um erro no comando não chegue ao D1 de produção.
-      CLOUDFLARE_API_TOKEN: 'token-invalido-de-teste',
-      CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000000',
-    };
-    delete env.BISPIM_ORIGEM;
-    // O banco dos testes (e2e-state) recebe convites de outros testes em paralelo; por isso a conferência
-    // "nada gravado localmente" é feita no banco local padrão (.wrangler/state), onde iria parar uma
-    // escrita local do comando, que não recebe --persist-to. Nenhum outro teste usa esse banco.
-    const antes = await contarConvites(null);
-    let codigo = 0;
-    let saida: string;
-    let erro = '';
-    let travou = false;
-    try {
-      const r = await exec('npm', ['run', '-s', 'convite', '--', '--remote'], {
-        env,
-        timeout: 30_000,
-        killSignal: 'SIGKILL',
-      });
-      saida = r.stdout;
-    } catch (e) {
-      const x = e as { code?: number; stdout?: string; stderr?: string; killed?: boolean };
-      travou = !!x.killed;
-      codigo = typeof x.code === 'number' ? x.code : -1;
-      saida = x.stdout ?? '';
-      erro = x.stderr ?? '';
-    }
-    test.info().annotations.push({ type: 'stderr', description: erro.slice(0, 500) });
-    expect(travou, 'o comando não terminou em 30 s').toBe(false);
-    expect(codigo, `stdout: ${saida}`).not.toBe(0);
-    expect(saida).not.toMatch(/convite=/);
-    expect(await contarConvites(null)).toBe(antes);
-  });
+  // `--remote` sem BISPIM_ORIGEM está em tests/scripts/i01-convite.test.ts, com um wrangler falso.
 });
 
 const statusAuth = (page: Page) =>

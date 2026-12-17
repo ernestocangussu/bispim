@@ -3,7 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "drizzle.config.ts", "scripts"]
+  "include": ["vite.config.ts", "playwright.config.ts", "drizzle.config.ts", "scripts", "tests/scripts"]
 }

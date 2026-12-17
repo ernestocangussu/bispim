@@ -37,3 +37,9 @@ export const textos = {
     naoAceito: 'O nome tem caracteres que não são aceitos.',
   },
 } as const;
+
+// Textos só do build do ambiente de teste. Ficam fora de `textos` para o build de produção não os incluir.
+export const textosAmbienteTeste = {
+  titulo: 'Bispim Teste',
+  faixa: 'Ambiente de teste',
+} as const;
