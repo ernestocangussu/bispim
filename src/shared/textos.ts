@@ -20,6 +20,7 @@ export const textos = {
   erros: {
     generico: 'Não foi possível concluir. Tente de novo.',
     cancelado: 'Cancelado',
+    jaConectado: 'Você já está conectado. Saia para criar outra conta.',
     semConexao: 'Sem conexão',
     passkeyJaCadastrado: 'Este passkey já está cadastrado.',
     passkeyNaoFuncionou: 'O passkey não funcionou neste aparelho.',

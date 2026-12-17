@@ -1,7 +1,7 @@
 // Better Auth: só passkey. E-mail e senha ficam desligados porque o hash de senha
 // estoura os 10 ms de CPU do plano gratuito.
 import { betterAuth } from 'better-auth';
-import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { passkey } from '@better-auth/passkey';
 import { drizzle } from 'drizzle-orm/d1';
@@ -24,6 +24,27 @@ const ROTA_VERIFICAR_CADASTRO = '/passkey/verify-registration';
 
 function conviteInvalido(): APIError {
   return new APIError('FORBIDDEN', { message: textos.erros.conviteInvalido, code: 'CONVITE_INVALIDO' });
+}
+
+/**
+ * Corpo de verify-registration como o app o envia: só `response` e `createSession: true`. O plugin
+ * aceitaria também um `name` sem limite de tamanho, gravado junto do passkey, e criar conta sem sessão.
+ */
+function corpoDoCadastroValido(corpo: unknown): boolean {
+  if (typeof corpo !== 'object' || corpo === null) return false;
+  const { response, createSession, ...extras } = corpo as Record<string, unknown>;
+  if (createSession !== true || Object.keys(extras).length > 0) return false;
+  const transports = (response as { response?: { transports?: unknown } } | undefined)?.response?.transports;
+  return (
+    transports === undefined ||
+    (Array.isArray(transports) &&
+      transports.length <= 10 &&
+      transports.every((t) => typeof t === 'string' && t.length <= 20))
+  );
+}
+
+function jaConectado(): APIError {
+  return new APIError('FORBIDDEN', { message: textos.erros.jaConectado, code: 'JA_CONECTADO' });
 }
 
 export interface ConfigAuth {
@@ -66,12 +87,21 @@ export function criarAuth(env: ConfigAuth) {
       defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
     },
     hooks: {
+      // F00, C12: com sessão válida, o plugin cadastraria outro passkey na conta sem pedir confirmação.
       // C10: o plugin de passkey grava o `context` da query, como veio, na tabela `verification`.
       // Antes disso, o servidor troca o token do convite pelo id (consultado pelo hash) e
       // monta um `context` novo só com {nome, conviteId}. Nada do que o cliente mandar além de
       // `nome` e `convite` passa adiante; um `conviteId` vindo do cliente é descartado.
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== ROTA_OPCOES_CADASTRO) return;
+        if (ctx.path !== ROTA_OPCOES_CADASTRO && ctx.path !== ROTA_VERIFICAR_CADASTRO) return;
+        // Sem renovar: esta leitura só decide se há sessão.
+        if (await getSessionFromCtx(ctx, { disableRefresh: true, disableCookieCache: true })) throw jaConectado();
+        if (ctx.path === ROTA_VERIFICAR_CADASTRO) {
+          if (!corpoDoCadastroValido(ctx.body)) {
+            throw new APIError('BAD_REQUEST', { message: textos.erros.generico, code: 'CORPO_INVALIDO' });
+          }
+          return;
+        }
         const query = (ctx.query ?? {}) as Record<string, unknown>;
         const dados = lerContexto(query.context);
         const conviteId = dados ? await idDoConviteDisponivel(env.DB, dados.convite) : null;
@@ -109,7 +139,7 @@ export function criarAuth(env: ConfigAuth) {
           // o hook `before` já o trocou por {"nome", "conviteId"} (convite disponível) ou
           // {"nome", "conviteId": null}. Aqui nada é gravado: o usuário nasce, e o convite é
           // consumido, depois que o passkey é verificado (afterVerification).
-          // Com sessão, o plugin não chama resolveUser: o convite é ignorado.
+          // Com sessão, o hook `before` já recusou o pedido.
           resolveUser: async ({ context }) => {
             const dados = lerContextoServidor(context);
             if (!dados?.conviteId) throw conviteInvalido();
@@ -125,9 +155,8 @@ export function criarAuth(env: ConfigAuth) {
           },
           // `context` aqui é o que o servidor guardou ao gerar as opções (já sem o token).
           afterVerification: async ({ ctx, user, context }) => {
-            // Passkey novo para quem já tem conta (com sessão): não usa convite.
-            const existente = await ctx.context.internalAdapter.findUserById(user.id);
-            if (existente) return { userId: existente.id };
+            // O id nasce em resolveUser; se já existe, não é um cadastro novo (C12 da F00).
+            if (await ctx.context.internalAdapter.findUserById(user.id)) throw jaConectado();
             const conviteId = lerContextoServidor(context)?.conviteId;
             const nome = user.displayName || user.name; // já validado em resolveUser
             const criado = conviteId ? await criarUsuarioComConvite(env.DB, conviteId, { id: user.id, nome }) : false;

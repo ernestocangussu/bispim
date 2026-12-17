@@ -46,17 +46,33 @@ app.get('/api/me', async (c) => {
 // No `wrangler dev` o cabeçalho pode faltar; aí todas as requisições caem numa chave fixa.
 const CHAVE_SEM_IP = 'sem-ip';
 
-const ROTAS_SEM_LIMITE = new Set(['/api/auth/sign-out']);
+const ROTAS_SEM_LIMITE = new Set(['POST /api/auth/sign-out']);
+
+/** Método e caminho como chegaram, sem decodificar: "GET /api/auth/..." */
+const rotaDe = (req: Request) => `${req.method} ${new URL(req.url).pathname}`;
 
 app.use('/api/auth/*', async (c, next) => {
-  if (ROTAS_SEM_LIMITE.has(c.req.path)) return next();
+  if (ROTAS_SEM_LIMITE.has(rotaDe(c.req.raw))) return next();
   const ip = c.req.header('cf-connecting-ip') || CHAVE_SEM_IP;
   const { success } = await c.env.LIMITE_AUTH.limit({ key: ip });
   if (!success) return c.json({ erro: 'muitas_tentativas' }, 429);
   await next();
 });
 
-app.on(['GET', 'POST'], '/api/auth/*', (c) => obterAuth().handler(c.req.raw));
+// O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
+// as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).
+const ROTAS_DE_CONTA = new Set([
+  'GET /api/auth/passkey/generate-register-options',
+  'POST /api/auth/passkey/verify-registration',
+  'GET /api/auth/passkey/generate-authenticate-options',
+  'POST /api/auth/passkey/verify-authentication',
+  'POST /api/auth/sign-out',
+]);
+
+app.all('/api/auth/*', (c) => {
+  if (!ROTAS_DE_CONTA.has(rotaDe(c.req.raw))) return c.json({ erro: 'nao_encontrado' }, 404);
+  return obterAuth().handler(c.req.raw);
+});
 
 app.all('/api/*', (c) => c.json({ erro: 'nao_encontrado' }, 404));
 

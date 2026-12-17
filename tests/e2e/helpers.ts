@@ -14,7 +14,7 @@ import {
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
-import { test as base, expect, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
+import { test as base, expect, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 
 const exec = promisify(execFile);
 
@@ -504,3 +504,41 @@ export function credencialDeOutroSite(rpId: string) {
     signCount: 0,
   };
 }
+
+/** Contexto do navegador separado (outro aparelho), com IP próprio. */
+export async function contextoNovo(browser: Browser): Promise<{ ctx: BrowserContext; page: Page }> {
+  const ctx = await browser.newContext({ extraHTTPHeaders: { 'CF-Connecting-IP': ipAleatorio() } });
+  return { ctx, page: await ctx.newPage() };
+}
+
+/** Passo 1 da cerimônia pela API: opções com o context dado e criação da credencial (guardada na página). */
+export const prepararCadastro = (page: Page, context: string) =>
+  page.evaluate(async (context) => {
+    const q = new URLSearchParams({ context });
+    const r1 = await fetch(`/api/auth/passkey/generate-register-options?${q}`, { credentials: 'include' });
+    const t1 = await r1.text();
+    if (!r1.ok) return { status: r1.status, corpo: t1.slice(0, 300) };
+    const PKC = PublicKeyCredential as unknown as {
+      parseCreationOptionsFromJSON(o: unknown): PublicKeyCredentialCreationOptions;
+    };
+    const cred = (await navigator.credentials.create({
+      publicKey: PKC.parseCreationOptionsFromJSON(JSON.parse(t1)),
+    })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
+    (window as unknown as { __cred: unknown }).__cred = cred.toJSON();
+    return { status: r1.status, corpo: '' };
+  }, context);
+
+/** Passo 2 da cerimônia pela API: verificação do cadastro com a credencial guardada. */
+export const verificarCadastro = (page: Page) =>
+  page.evaluate(async () => {
+    const r2 = await fetch('/api/auth/passkey/verify-registration', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ response: (window as unknown as { __cred: unknown }).__cred, createSession: true }),
+    });
+    return { status: r2.status, corpo: (await r2.text()).slice(0, 300) };
+  });
+
+/** `context` do cadastro (F02): JSON com nome e convite. */
+export const contexto = (nome: string, convite: string) => JSON.stringify({ nome, convite });

@@ -13,7 +13,7 @@
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "convite": "node scripts/convite.ts",
     "cf-typegen": "wrangler types",
-    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json && tsc -p tsconfig.tests-e2e.json && tsc -p tsconfig.tests-unit.json",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm run format:check",
     "test": "npm run test:unit && npm run test:e2e",

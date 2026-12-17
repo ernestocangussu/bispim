@@ -3,7 +3,7 @@ import { App as KonstaApp, Block, BlockTitle, Button, List, ListInput, Page } fr
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { buscarUsuario, criarConta, entrar, ErroConta, sair, type Usuario } from './conta';
+import { buscarUsuario, criarConta, entrar, ErroConta, ErroJaConectado, sair, type Usuario } from './conta';
 
 type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; usuario: Usuario | null };
 
@@ -56,6 +56,11 @@ export function App() {
       setEstado({ tipo: 'pronto', usuario: await buscarUsuario() });
     } catch (e) {
       setErro(mensagemDe(e));
+      // A tela estava desatualizada: mostra a sessão que existe, com o botão de sair.
+      if (e instanceof ErroJaConectado) {
+        const usuario = await buscarUsuario().catch(() => null);
+        if (usuario) setEstado({ tipo: 'pronto', usuario });
+      }
     } finally {
       setOcupado(false);
     }

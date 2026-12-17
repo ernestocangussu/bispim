@@ -17,6 +17,9 @@ export interface Usuario {
 /** Erro com mensagem pronta para a tela. */
 export class ErroConta extends Error {}
 
+/** O servidor já tem sessão para este navegador (ex.: a pessoa entrou em outra aba). */
+export class ErroJaConectado extends ErroConta {}
+
 const AUTH = '/api/auth';
 
 function semConexao(): boolean {
@@ -40,6 +43,7 @@ async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
 async function json<T>(resposta: Response): Promise<T> {
   if (resposta.ok) return (await resposta.json()) as T;
   let mensagem: string = textos.erros.generico;
+  let jaConectado = false;
   try {
     const corpo = (await resposta.json()) as {
       message?: unknown;
@@ -47,9 +51,11 @@ async function json<T>(resposta: Response): Promise<T> {
     };
     if (corpo.code === 'NOME_INVALIDO' && typeof corpo.message === 'string') mensagem = corpo.message;
     if (corpo.code === 'CONVITE_INVALIDO') mensagem = textos.erros.conviteInvalido;
+    if (corpo.code === 'JA_CONECTADO') jaConectado = true;
   } catch {
     // corpo não é JSON
   }
+  if (jaConectado) throw new ErroJaConectado(textos.erros.jaConectado);
   throw new ErroConta(mensagem);
 }
 

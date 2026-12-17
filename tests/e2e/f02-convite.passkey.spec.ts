@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
   abrir,
   abrirComConvite,
@@ -11,6 +11,8 @@ import {
   cancelarPrompts,
   contarConvites,
   contarUsuariosComNome,
+  contexto,
+  contextoNovo,
   convitePorToken,
   criarConta,
   estourarLimite,
@@ -26,11 +28,13 @@ import {
   NOME_FALHA_SESSAO,
   ESCREVE_BANCO,
   PERSIST,
+  prepararCadastro,
   sair,
   sql,
   TEM_BANCO,
   test,
   trocarIp,
+  verificarCadastro,
   type Convite,
 } from './helpers';
 
@@ -50,11 +54,6 @@ const temConviteNaUrl = (page: Page) => new URL(page.url()).searchParams.has('co
 /** Token desconhecido com o formato certo: 32 bytes aleatórios em base64url (43 caracteres). */
 const tokenDesconhecido = () => randomBytes(32).toString('base64url');
 
-async function contextoNovo(browser: Browser): Promise<{ ctx: BrowserContext; page: Page }> {
-  const ctx = await browser.newContext({ extraHTTPHeaders: { 'CF-Connecting-IP': ipAleatorio() } });
-  return { ctx, page: await ctx.newPage() };
-}
-
 /** Tenta criar conta pela tela já aberta e espera o erro. */
 async function tentarCriarComErro(page: Page, nome: string, erro: string) {
   await expect(page.getByTestId('status')).toHaveText('Sem sessão');
@@ -64,37 +63,6 @@ async function tentarCriarComErro(page: Page, nome: string, erro: string) {
   await expect(page.getByTestId('status')).toHaveText('Sem sessão');
   expect((await me(page)).status).toBe(401);
 }
-
-/** Passo 1 da cerimônia pela API: opções com o context dado e criação da credencial (guardada na página). */
-const prepararCadastro = (page: Page, context: string) =>
-  page.evaluate(async (context) => {
-    const q = new URLSearchParams({ context });
-    const r1 = await fetch(`/api/auth/passkey/generate-register-options?${q}`, { credentials: 'include' });
-    const t1 = await r1.text();
-    if (!r1.ok) return { status: r1.status, corpo: t1.slice(0, 300) };
-    const PKC = PublicKeyCredential as unknown as {
-      parseCreationOptionsFromJSON(o: unknown): PublicKeyCredentialCreationOptions;
-    };
-    const cred = (await navigator.credentials.create({
-      publicKey: PKC.parseCreationOptionsFromJSON(JSON.parse(t1)),
-    })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
-    (window as unknown as { __cred: unknown }).__cred = cred.toJSON();
-    return { status: r1.status, corpo: '' };
-  }, context);
-
-/** Passo 2 da cerimônia pela API: verificação do cadastro com a credencial guardada. */
-const verificarCadastro = (page: Page) =>
-  page.evaluate(async () => {
-    const r2 = await fetch('/api/auth/passkey/verify-registration', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ response: (window as unknown as { __cred: unknown }).__cred, createSession: true }),
-    });
-    return { status: r2.status, corpo: (await r2.text()).slice(0, 300) };
-  });
-
-const contexto = (nome: string, convite: string) => JSON.stringify({ nome, convite });
 
 test.describe('Interface: tela / com convite', () => {
   test('com ?convite= e sem sessão: campo-nome, criar-conta e entrar visíveis', async ({ page }) => {
