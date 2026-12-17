@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Aparelho, cookiesDeSessao, type Resposta } from './aparelho';
+import { Aparelho, cookiesDeSessao, type Passkey, type Resposta } from './aparelho';
 import { base64url, consulta, criarConvite, DIA_MS, EM_PRODUCAO, lerCookie, ORIGEM, retrato } from './helpers';
 
 // F15 (recuperação de conta) pela API, com passkeys de verdade (aparelho.ts) e o relógio do servidor controlado.
@@ -767,6 +767,957 @@ describe('C9: falha ao gravar em qualquer passo', () => {
     expect(await credenciaisDe(id)).toContain(a.passkeys[0]!.id);
     expect((await linhasDe(id)).map((l) => l.tipo)).toEqual(['codigo']);
   });
+});
+
+describe('Login com o passkey de uma recuperação que não terminou (P47)', () => {
+  const RECUSAR = (quando: string) => `${quando} BEGIN SELECT RAISE(ABORT, 'falha simulada (P47)'); END`;
+  const datar = (credencial: string, haMs: number) =>
+    env.DB.prepare('UPDATE passkey SET created_at = ? WHERE credential_id = ?')
+      .bind(Date.now() - haMs, credencial)
+      .run();
+
+  /** Conta com passkey de uma hora atrás, código e um passkey novo que sobrou: o batch e o desfazer falharam. */
+  async function comSobra() {
+    const p = await pessoa('Ana');
+    await datar(p.a.passkeys[0]!.id, 60 * MIN);
+    const novo = await new Aparelho().preparar(p.codigo);
+    const r = await comGatilho(RECUSAR(`BEFORE DELETE ON passkey WHEN OLD.user_id = '${p.id}'`), () =>
+      novo.verificar(),
+    );
+    recusou(r, 500, 'ERRO_INTERNO');
+    const [antigo, sobra] = [p.a.passkeys[0]!, novo.passkeys[0]!];
+    expect((await credenciaisDe(p.id)).sort(), 'o passkey novo precisa ter sobrado').toEqual(
+      [antigo.id, sobra.id].sort(),
+    );
+    return { ...p, novo, antigo, sobra };
+  }
+
+  it('C9/P47: a sobra recente não entra (401, sem cookie, sessões iguais); o antigo entra; repetir a recuperação apaga a sobra', async () => {
+    const { id, codigo, antigo, sobra } = await comSobra();
+    const { session } = await foto();
+    const x = new Aparelho();
+    recusou(await x.entrar(sobra), 401, 'PASSKEY_NOT_FOUND');
+    expect((await x.eu()).status).toBe(401);
+    expect((await foto()).session).toEqual(session);
+    const y = new Aparelho();
+    expect((await y.entrar(antigo)).status).toBe(200);
+    expect((await y.eu()).id).toBe(id);
+
+    const z = new Aparelho();
+    expect((await z.recuperar(codigo)).status).toBe(200);
+    expect(await credenciaisDe(id)).toEqual([z.passkeys[0]!.id]);
+    expect((await new Aparelho().entrar(z.passkeys[0])).status).toBe(200);
+  });
+
+  // Sem prazo: nem com o código usado ainda valendo, e mais velho que o passkey que ele criou.
+  for (const [rotulo, ha] of [
+    ['3 minutos', 3 * MIN],
+    ['1 dia', DIA_MS],
+  ] as const)
+    it(`P47: a sobra com created_at de ${rotulo} atrás → não entra; o antigo entra`, async () => {
+      const { id, antigo, sobra } = await comSobra();
+      await datar(antigo.id, ha + 60 * MIN);
+      await datar(sobra.id, ha);
+      await env.DB.prepare('UPDATE recuperacao SET criado_em = ? WHERE user_id = ?')
+        .bind(Date.now() - ha - MIN, id)
+        .run();
+      await naoEntra(sobra, rotulo);
+      await entra(antigo, id, rotulo);
+    });
+
+  /** `passkey` não abre sessão: 401, sem cookie, e as sessões ficam iguais. */
+  async function naoEntra(passkey: Passkey, rotulo: string) {
+    const { session } = await foto();
+    const x = new Aparelho();
+    recusou(await x.entrar(passkey), 401, 'PASSKEY_NOT_FOUND', rotulo);
+    expect((await x.eu()).status, rotulo).toBe(401);
+    expect((await foto()).session, rotulo).toEqual(session);
+  }
+  async function entra(passkey: Passkey, id: string, rotulo: string) {
+    const x = new Aparelho();
+    const r = await x.entrar(passkey);
+    expect(r.status, `${rotulo}: ${r.texto}`).toBe(200);
+    expect((await x.eu()).id, rotulo).toBe(id);
+  }
+  const PRAZOS = [
+    ['na hora', 0],
+    ['3 minutos depois', 3 * MIN],
+    ['1 dia depois', DIA_MS],
+  ] as const;
+
+  /**
+   * O dono conclui a recuperação, e o passkey de quem perdeu é gravado depois, sem ser desfeito. A linha é de um passkey
+   * de verdade, criado pelo servidor numa falha dupla; a recuperação do dono a apaga, e o teste a grava de novo.
+   */
+  async function comPerdedor(antesDeGravar?: (dono: Aparelho, id: string) => Promise<unknown>) {
+    const { id, codigo, sobra } = await comSobra();
+    const linha = (await env.DB.prepare('SELECT * FROM passkey WHERE credential_id = ?')
+      .bind(sobra.id)
+      .first<Record<string, string | number | null>>())!;
+    const dono = new Aparelho();
+    expect((await dono.recuperar(codigo)).status).toBe(200);
+    expect(await credenciaisDe(id)).toEqual([dono.passkeys[0]!.id]);
+    await antesDeGravar?.(dono, id);
+    const { criado } = (await env.DB.prepare('SELECT MAX(created_at) AS criado FROM passkey WHERE user_id = ?')
+      .bind(id)
+      .first<{ criado: number }>())!;
+    // 1 ms depois do código novo também, se houver: a ordem não depende da velocidade do teste.
+    linha.created_at = Math.max(Date.now(), criado) + 1;
+    const colunas = Object.keys(linha);
+    await env.DB.prepare(
+      `INSERT INTO passkey (${colunas.map((c) => `"${c}"`).join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`,
+    )
+      .bind(...Object.values(linha))
+      .run();
+    expect(await credenciaisDe(id)).toHaveLength(2);
+    return { id, dono, doDono: dono.passkeys[0]!, perdedor: sobra };
+  }
+
+  for (const [rotulo, ms] of PRAZOS) {
+    it(`P47: o dono já recuperou, e o passkey de quem perdeu ficou gravado depois → não entra ${rotulo}; o dono entra`, async () => {
+      const { id, doDono, perdedor } = await comPerdedor();
+      await daquiA(ms, async () => {
+        await naoEntra(perdedor, rotulo);
+        await entra(doDono, id, rotulo);
+      });
+    });
+
+    it(`P47: idem, e o dono gera um código novo depois → quem perdeu não entra ${rotulo}; o dono entra`, async () => {
+      const { id, dono, doDono, perdedor } = await comPerdedor();
+      await new Promise((ok) => setTimeout(ok, 5));
+      await dono.gerarCodigo(id);
+      await daquiA(ms, async () => {
+        await naoEntra(perdedor, rotulo);
+        await entra(doDono, id, rotulo);
+      });
+    });
+
+    it(`P47: falha dupla sem vencedor, e o código é trocado → a sobra não entra ${rotulo}; o antigo entra`, async () => {
+      const { a, id, antigo, sobra } = await comSobra();
+      await new Promise((ok) => setTimeout(ok, 5));
+      await a.gerarCodigo(id);
+      await daquiA(ms, async () => {
+        await naoEntra(sobra, rotulo);
+        await entra(antigo, id, rotulo);
+      });
+    });
+  }
+
+  // "O código usado" deixou de existir, mas a conta tem outro código ou link mais velho que o passkey.
+  it('P47: o dono recupera e gera um código ANTES de o passkey de quem perdeu ser gravado → não entra 3 minutos depois', async () => {
+    const { id, doDono, perdedor } = await comPerdedor((dono, id) => dono.gerarCodigo(id));
+    await daquiA(3 * MIN, async () => {
+      await naoEntra(perdedor, 'código novo mais velho que o passkey');
+      await entra(doDono, id, 'dono');
+    });
+  });
+
+  it('P47: falha dupla com o código, que é trocado, e a conta tem um link anterior → a sobra não entra 3 minutos depois', async () => {
+    const { a, id, antigo, sobra } = await comSobra();
+    await gravarLink(id);
+    await env.DB.prepare("UPDATE recuperacao SET criado_em = ? WHERE user_id = ? AND tipo = 'link'")
+      .bind(Date.now() - 30 * MIN, id)
+      .run();
+    await a.gerarCodigo(id);
+    await daquiA(3 * MIN, async () => {
+      await naoEntra(sobra, 'link anterior');
+      await entra(antigo, id, 'antigo');
+    });
+  });
+
+  /** Espera consultando: no workerd, uma requisição não pode esperar uma promessa resolvida por outra. */
+  async function ate(condicao: () => boolean, oque: string) {
+    for (let i = 0; !condicao(); i++) {
+      if (i > 2_500) throw new Error(`não aconteceu em 5 s: ${oque}`);
+      await new Promise((ok) => setTimeout(ok, 2));
+    }
+  }
+
+  /**
+   * Segura os `n` primeiros batches do servidor, que roda no mesmo isolado: pela spec, a recuperação vale num batch e o
+   * login confere noutro. Assim o teste escolhe a ordem, em vez de torcer pela corrida.
+   */
+  function segurarBatches(n: number) {
+    const proto = Object.getPrototypeOf(env.DB) as D1Database;
+    const original = proto.batch;
+    const passos = Array.from({ length: n }, () => ({ chegou: false, solto: false }));
+    let i = 0;
+    const espia = vi.spyOn(proto, 'batch').mockImplementation(async function (this: D1Database, comandos) {
+      const p = passos[i++];
+      if (p) {
+        p.chegou = true;
+        await ate(() => p.solto, 'o teste soltar o batch');
+      }
+      return original.call(this, comandos) as never;
+    });
+    return {
+      chegar: (k: number) => ate(() => passos[k]!.chegou, `batch ${k + 1}`),
+      soltar: (k: number) => {
+        if (passos[k]) passos[k].solto = true;
+      },
+      fim: () => {
+        for (const p of passos) p.solto = true;
+        espia.mockRestore();
+      },
+    };
+  }
+
+  for (const desfeita of [true, false])
+    for (const ordem of ['login inteiro antes do batch', 'conferência do login depois do fim'] as const)
+      it(`P47: login com o passkey novo durante a recuperação (${ordem}), que depois ${desfeita ? 'é desfeita' : 'conclui'} → nenhuma sessão ${desfeita ? 'do passkey novo' : 'de passkey apagado'} fica`, async () => {
+        const { a, id, codigo } = await pessoa('Ana');
+        await datar(a.passkeys[0]!.id, 60 * MIN);
+        const novo = await new Aparelho().preparar(codigo);
+        const { session, passkey } = await foto();
+        const x = new Aparelho();
+        const cedo = ordem === 'login inteiro antes do batch';
+        const s = segurarBatches(cedo ? 1 : 2);
+        const rodar = async () => {
+          try {
+            const recuperacao = novo.verificar();
+            await s.chegar(0);
+            expect(await credenciaisDe(id), 'controle: o passkey novo já está gravado').toContain(novo.passkeys[0]!.id);
+            const login = x.entrar(novo.passkeys[0]);
+            if (cedo) await login;
+            else {
+              await s.chegar(1);
+              expect(await contarSessoes(id), 'controle: antiga, da recuperação e do login').toBe(3);
+            }
+            s.soltar(0);
+            const r = await recuperacao;
+            s.soltar(1);
+            return { r, l: await login };
+          } finally {
+            s.fim();
+          }
+        };
+        const { r, l } = desfeita
+          ? await comGatilho(
+              RECUSAR(`BEFORE UPDATE ON "user" WHEN NEW.id = '${id}' AND NEW.recuperada_em IS NOT NULL`),
+              rodar,
+            )
+          : await rodar();
+        recusou(l, 401, 'PASSKEY_NOT_FOUND', 'login');
+        if (desfeita) {
+          recusou(r, 500, 'ERRO_INTERNO', 'recuperação');
+          const depois = await foto();
+          expect({ session: depois.session, passkey: depois.passkey }).toEqual({ session, passkey });
+          expect((await a.eu()).id).toBe(id);
+        } else {
+          expect(r.status, r.texto).toBe(200);
+          expect((await novo.eu()).id).toBe(id);
+          expect(await contarSessoes(id)).toBe(1);
+          expect(await credenciaisDe(id)).toEqual([novo.passkeys[0]!.id]);
+        }
+        expect((await x.eu()).status).toBe(401);
+      });
+
+  it('P47, sem regressão: depois de recuperar com o código e, em seguida, com o link, o passkey novo entra na hora', async () => {
+    const { id, codigo } = await pessoa('Ana');
+    let usado = codigo;
+    for (const proximo of ['link', 'código', 'nenhum']) {
+      const novo = new Aparelho();
+      expect((await novo.recuperar(usado)).status, `antes de: ${proximo}`).toBe(200);
+      const x = new Aparelho();
+      const r = await x.entrar(novo.passkeys[0]);
+      expect(r.status, `${proximo}: ${r.texto}`).toBe(200);
+      expect((await x.eu()).id).toBe(id);
+      usado = proximo === 'link' ? await gravarLink(id) : await x.gerarCodigo(id);
+    }
+  });
+
+  it('P47, sem regressão: conta recém-criada por convite entra na hora', async () => {
+    const a = new Aparelho();
+    const id = await a.criarConta('Ana');
+    const x = new Aparelho();
+    const r = await x.entrar(a.passkeys[0]);
+    expect(r.status, r.texto).toBe(200);
+    expect((await x.eu()).id).toBe(id);
+  });
+
+  const excluidos = (r: Resposta) => (r.json!.excludeCredentials as { id: string }[]).map((c) => c.id).sort();
+
+  it('P47: sobra com mais de 10 segundos → apagada ao pedir as opções; o antigo e as outras contas ficam iguais; o mesmo aparelho conclui', async () => {
+    const outra = await comSobra();
+    const { a, novo, id, codigo, antigo, sobra } = await comSobra();
+    await daquiA(11_000, async () => {
+      const antes = await foto();
+      const outras = await fotoSem(id);
+      expect((await novo.consultar(codigo)).status).toBe(200);
+      expect(await foto(), 'só consultar não apaga').toEqual(antes);
+      const o = await novo.opcoes();
+      expect(o.status, o.texto).toBe(200);
+      // O aparelho tem a sobra: se ela estivesse aqui, ele recusaria criar outro passkey.
+      expect(excluidos(o)).toEqual([antigo.id]);
+      const depois = await foto();
+      expect(depois.passkey).toEqual(
+        (antes.passkey as { credential_id: string }[]).filter((p) => p.credential_id !== sobra.id),
+      );
+      expect([depois.user, depois.recuperacao]).toEqual([antes.user, antes.recuperacao]);
+      expect(await fotoSem(id)).toEqual(outras);
+      expect(await credenciaisDe(outra.id), 'a sobra de outra conta não é desta recuperação').toHaveLength(2);
+      expect((await a.eu()).id).toBe(id);
+      await entra(antigo, id, 'antigo, antes de concluir');
+
+      const r = await novo.verificar();
+      expect(r.status, r.texto).toBe(200);
+      expect((await novo.eu()).id).toBe(id);
+      expect(await credenciaisDe(id)).toEqual([novo.passkeys.at(-1)!.id]);
+      await entra(novo.passkeys.at(-1)!, id, 'novo');
+    });
+  });
+
+  it('P47: sobra com 8 segundos → o pedido de opções não a apaga, e ela continua em excludeCredentials', async () => {
+    const { id, codigo, antigo, sobra } = await comSobra();
+    await daquiA(8_000, async () => {
+      const { passkey } = await foto();
+      const x = new Aparelho();
+      await x.consultar(codigo);
+      expect(excluidos(await x.opcoes())).toEqual([antigo.id, sobra.id].sort());
+      expect((await foto()).passkey).toEqual(passkey);
+      expect((await x.verificar()).status).toBe(200);
+      expect(await credenciaisDe(id)).toEqual([x.passkeys[0]!.id]);
+    });
+  });
+
+  it('P47: o passkey de quem perdeu sai na recuperação seguinte; o do dono fica', async () => {
+    const { id, dono, doDono } = await comPerdedor();
+    const codigo = await dono.gerarCodigo(id);
+    await daquiA(MIN, async () => {
+      const x = new Aparelho();
+      await x.consultar(codigo);
+      expect(excluidos(await x.opcoes())).toEqual([doDono.id]);
+      expect(await credenciaisDe(id)).toEqual([doDono.id]);
+      await entra(doDono, id, 'dono');
+    });
+  });
+
+  it('P47: sem cookie, com cookie adulterado ou vencido, código trocado, link vencido, sessão aberta ou convite → nada é apagado', async () => {
+    const { a, id, codigo } = await comSobra();
+    const link = await gravarLink(id, undefined, Date.now() + 60 * MIN);
+    const comCookie = async (c: string) => {
+      const x = new Aparelho();
+      expect((await x.consultar(c)).status).toBe(200);
+      return x;
+    };
+    const [velho, doCodigo, doLink, adulterado, conectado, convidado] = [
+      await comCookie(codigo),
+      await comCookie(codigo),
+      new Aparelho(),
+      await comCookie(codigo),
+      await comCookie(codigo),
+      await comCookie(codigo),
+    ];
+    const c = adulterado.cookies.get(COOKIE)!;
+    adulterado.cookies.set(COOKIE, {
+      ...c,
+      valor: c.valor.slice(0, -4) + (c.valor.endsWith('AAAA') ? 'BBBB' : 'AAAA'),
+    });
+    for (const [n, v] of a.cookies) conectado.cookies.set(n, v);
+    const convite = await criarConvite();
+    const antes = await foto();
+    await daquiA(MIN, async () => {
+      recusou(await new Aparelho().opcoes(), 403, 'CODIGO_INVALIDO', 'sem cookie');
+      recusou(await adulterado.opcoes(), 403, 'CODIGO_INVALIDO', 'adulterado');
+      recusou(await conectado.opcoes(), 403, 'JA_CONECTADO', 'com sessão');
+      exigir(await new Aparelho().consultar(codigoAleatorio()), 404, { erro: 'codigo_invalido' });
+      expect((await convidado.opcoesCom(consulta('Bruno', convite))).status, 'convite').toBe(200);
+    });
+    await daquiA(11 * MIN, async () => recusou(await velho.opcoes(), 403, 'CODIGO_INVALIDO', 'cookie vencido'));
+    await daquiA(55 * MIN, async () => expect((await doLink.consultar(link)).status).toBe(200));
+    await daquiA(61 * MIN, async () => recusou(await doLink.opcoes(), 403, 'CODIGO_INVALIDO', 'link vencido'));
+    expect(await foto()).toEqual(antes);
+    await a.gerarCodigo(id);
+    const { passkey } = await foto();
+    await daquiA(MIN, async () => recusou(await doCodigo.opcoes(), 403, 'CODIGO_INVALIDO', 'código trocado'));
+    expect((await foto()).passkey).toEqual(passkey);
+  });
+
+  for (const [rotulo, ms] of PRAZOS)
+    it(`P47: conta com um só passkey não o perde ao pedir opções ${rotulo}`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      await daquiA(ms, async () => {
+        const antes = await foto();
+        const x = new Aparelho();
+        for (let i = 0; i < 3; i++) {
+          await x.consultar(codigo);
+          expect(excluidos(await x.opcoes())).toEqual([a.passkeys[0]!.id]);
+        }
+        expect(await foto()).toEqual(antes);
+        await entra(a.passkeys[0]!, id, rotulo);
+      });
+    });
+
+  for (const segue of [false, true])
+    it(`C7/P47: uma recuperação parada há mais de 10 segundos antes do batch, e outra pede as opções${segue ? ' e conclui' : ''} → a conta nunca fica sem passkey que entre`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const parada = await new Aparelho().preparar(codigo);
+      const s = segurarBatches(1);
+      try {
+        const verificacao = parada.verificar();
+        await s.chegar(0);
+        expect(await credenciaisDe(id), 'controle: o passkey novo já está gravado').toHaveLength(2);
+        const y = new Aparelho();
+        const segunda = await daquiA(11_000, async () => {
+          await y.preparar(codigo);
+          return segue ? y.verificar() : null;
+        });
+        s.soltar(0);
+        const r = await verificacao;
+        const restam = await credenciaisDe(id);
+        const resumo = `parada ${r.status}, segunda ${segunda?.status}, passkeys ${restam.length}`;
+        expect(restam.length, resumo).toBe(1);
+        const doAparelho = [...a.passkeys, ...parada.passkeys, ...y.passkeys].find((p) => p.id === restam[0])!;
+        await entra(doAparelho, id, resumo);
+        // Quem recebeu 200 é quem ficou com a conta.
+        expect([r, segunda].filter((x) => x?.status === 200).length, resumo).toBeLessThanOrEqual(1);
+        if (r.status === 200) expect((await parada.eu()).id).toBe(id);
+        else expect(cookiesDeSessao(r), resumo).toEqual([]);
+        if (segunda) {
+          expect(segunda.status, resumo).toBe(200);
+          recusou(r, 403, 'CODIGO_INVALIDO', 'a parada, com o código já usado');
+        }
+      } finally {
+        s.fim();
+      }
+    });
+
+  /** O que acontece com um batch: grava e responde; falha sem gravar; ou grava, e só a resposta se perde. */
+  type Modo = 'normal' | 'falha' | 'perde a resposta';
+  interface Ator {
+    nome: string;
+    aparelho: Aparelho;
+    pedir: () => Promise<Resposta>;
+    /** Onde a requisição está segura; null enquanto corre. */
+    parado: 'passkey' | 'batch' | 'limpeza' | null;
+    solto: Modo | null;
+    /** Um item por batch executado: se alterou alguma linha. */
+    batches: boolean[];
+    resposta: Resposta | null;
+    fim: Promise<void> | null;
+  }
+
+  /**
+   * Conduz recuperações simultâneas passo a passo. Cada requisição para antes de gravar o passkey e antes de cada batch,
+   * e só uma corre por vez: quem chega a uma parada é, com certeza, a requisição liberada (sem isso, é erro).
+   * `terceiro` só pede as opções de cadastro, e para antes de apagar as sobras.
+   */
+  function conduzir(aparelhos: Record<string, Aparelho>, terceiro?: Aparelho) {
+    const proto = Object.getPrototypeOf(env.DB) as D1Database;
+    const { batch, prepare } = proto;
+    const novoAtor = (nome: string, aparelho: Aparelho, pedir: Ator['pedir']): Ator => ({
+      nome,
+      aparelho,
+      pedir,
+      parado: null,
+      solto: null,
+      batches: [],
+      resposta: null,
+      fim: null,
+    });
+    const atores = Object.entries(aparelhos).map(([nome, x]) => novoAtor(nome, x, () => x.verificar()));
+    const limpador = terceiro ? novoAtor('limpeza', terceiro, () => terceiro.opcoes()) : null;
+    let correndo: Ator | null = null;
+    let encerrado = false;
+    async function parar(onde: 'passkey' | 'batch' | 'limpeza') {
+      const ator = correndo;
+      // Só depois de um controle falhar: deixa a requisição acabar, para não atrapalhar o teste seguinte.
+      if (encerrado) return { ator, modo: 'normal' as const };
+      if (!ator) throw new Error(`${onde} sem nenhuma requisição liberada`);
+      ator.parado = onde;
+      await ate(() => ator.solto !== null || encerrado, `soltar ${ator.nome} (${onde})`);
+      const modo = ator.solto ?? 'normal';
+      ator.solto = null;
+      return { ator, modo };
+    }
+    const segurar = (st: D1PreparedStatement, onde: 'passkey' | 'limpeza'): D1PreparedStatement => {
+      const depois =
+        (metodo: 'run' | 'all' | 'raw' | 'first') =>
+        async (...args: unknown[]) => {
+          await parar(onde);
+          return (st[metodo] as (...a: unknown[]) => Promise<unknown>)(...args);
+        };
+      return {
+        bind: (...v: unknown[]) => segurar(st.bind(...v), onde),
+        run: depois('run'),
+        all: depois('all'),
+        raw: depois('raw'),
+        first: depois('first'),
+      } as unknown as D1PreparedStatement;
+    };
+    const espias = [
+      vi.spyOn(proto, 'prepare').mockImplementation(function (this: D1Database, sql) {
+        const st = prepare.call(this, sql);
+        if (/^\s*insert\s+into\s+"?passkey"?/i.test(sql)) return segurar(st, 'passkey');
+        // Só o do terceiro: os das recuperações vão dentro de um batch.
+        if (correndo && correndo === limpador && /^\s*delete\s+from\s+"?passkey"?/i.test(sql))
+          return segurar(st, 'limpeza');
+        return st;
+      }),
+      vi.spyOn(proto, 'batch').mockImplementation(async function (this: D1Database, comandos) {
+        const { ator, modo } = await parar('batch');
+        if (modo === 'falha') {
+          ator?.batches.push(false);
+          throw new Error('falha simulada: o batch não gravou');
+        }
+        const r = await batch.call(this, comandos);
+        ator?.batches.push(r.some((x) => x.meta.changes > 0));
+        if (modo === 'perde a resposta') throw new Error('falha simulada: o batch gravou e a resposta se perdeu');
+        return r as never;
+      }),
+    ];
+    return {
+      atores,
+      limpador,
+      /** Solta a requisição até a próxima parada dela, ou até a resposta. */
+      async avancar(ator: Ator, modo: Modo = 'normal') {
+        if (ator.resposta) throw new Error(`${ator.nome} já terminou`);
+        correndo = ator;
+        ator.parado = null;
+        if (ator.fim) ator.solto = modo;
+        else
+          ator.fim = ator.pedir().then((r) => {
+            ator.resposta = r;
+          });
+        await ate(() => ator.parado !== null || ator.resposta !== null, `${ator.nome} parar ou responder`);
+        correndo = null;
+      },
+      async fim() {
+        encerrado = true;
+        await Promise.allSettled([...atores, limpador].map((x) => x?.fim));
+        for (const e of espias) e.mockRestore();
+      },
+    };
+  }
+
+  // O servidor já conferiu o código dos dois antes de qualquer gravação. A ordem de chegada varia porque a data do passkey
+  // é definida antes de ele ser gravado: o do perdedor pode ter data anterior e ser gravado depois.
+  for (const primeiro of ['dono', 'perdedor'] as const)
+    it(`C7/C9/P49: o batch do dono vale, a resposta se perde, e o passkey do perdedor é gravado antes do desfazer (${primeiro} chega primeiro) → o dono fica com a conta`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const doDono = await new Aparelho().preparar(codigo);
+      const doPerdedor = await new Aparelho().preparar(codigo);
+      const c = conduzir({ dono: doDono, perdedor: doPerdedor });
+      const [dono, perdedor] = c.atores as [Ator, Ator];
+      const antigo = a.passkeys[0]!.id;
+      try {
+        for (const x of primeiro === 'dono' ? [dono, perdedor] : [perdedor, dono]) {
+          await c.avancar(x);
+          expect(x.parado, `controle: ${x.nome} antes de gravar o passkey`).toBe('passkey');
+        }
+        expect(await credenciaisDe(id), 'controle: nada gravado').toEqual([antigo]);
+
+        await c.avancar(dono);
+        expect(dono.parado, 'controle: dono antes do primeiro batch').toBe('batch');
+        expect((await credenciaisDe(id)).sort(), 'controle: antigo e do dono').toEqual(
+          [antigo, doDono.passkeys[0]!.id].sort(),
+        );
+        await c.avancar(dono, 'perde a resposta');
+        expect([dono.parado, dono.batches], 'controle: batch aplicado, dono antes do desfazer').toEqual([
+          'batch',
+          [true],
+        ]);
+        expect(await credenciaisDe(id), 'controle: o batch valeu').toEqual([doDono.passkeys[0]!.id]);
+        expect(await linhasDe(id), 'controle: código gasto').toEqual([]);
+
+        await c.avancar(perdedor);
+        expect([perdedor.parado, perdedor.batches], 'controle: perdedor antes do primeiro batch').toEqual([
+          'batch',
+          [],
+        ]);
+        expect((await credenciaisDe(id)).sort(), 'controle: do dono e do perdedor').toEqual(
+          [doDono.passkeys[0]!.id, doPerdedor.passkeys[0]!.id].sort(),
+        );
+
+        await c.avancar(dono);
+        expect(dono.resposta, 'controle: o dono termina com o perdedor ainda parado').not.toBeNull();
+        expect(await credenciaisDe(id), 'o desfazer do dono não apaga o passkey dele').toContain(
+          doDono.passkeys[0]!.id,
+        );
+        while (!perdedor.resposta) await c.avancar(perdedor);
+        expect(perdedor.batches[0], 'controle: o batch do perdedor não valeu').toBe(false);
+        expect(perdedor.batches.length, 'controle: o perdedor passou pelo desfazer').toBe(2);
+      } finally {
+        await c.fim();
+      }
+      expect(dono.resposta!.status, dono.resposta!.texto).toBe(200);
+      expect((await doDono.eu()).id).toBe(id);
+      recusou(perdedor.resposta!, 403, 'CODIGO_INVALIDO', 'perdedor');
+      expect((await doPerdedor.eu()).status).toBe(401);
+      expect(await credenciaisDe(id)).toEqual([doDono.passkeys[0]!.id]);
+      await naoEntra(doPerdedor.passkeys[0]!, 'perdedor');
+      await naoEntra(a.passkeys[0]!, 'antigo');
+      await entra(doDono.passkeys[0]!, id, 'dono');
+    });
+
+  // O desfazer também é um batch, e também pode gravar e perder a resposta. Se o batch respondeu, o servidor já sabe que o
+  // código não vale: 403. Se o batch falhou, ou a resposta dele se perdeu: 500.
+  for (const modo of ['normal', 'falha', 'perde a resposta'] as const)
+    it(`C9/P49: quem perdeu desfaz, e a resposta do desfazer se perde (batch: ${modo}) → ${modo === 'normal' ? 403 : 500} sem cookie, nada dele fica, e o dono fica com a conta`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const doDono = await new Aparelho().preparar(codigo);
+      const doPerdedor = await new Aparelho().preparar(codigo);
+      const c = conduzir({ dono: doDono, perdedor: doPerdedor });
+      const [dono, perdedor] = c.atores as [Ator, Ator];
+      try {
+        await c.avancar(dono);
+        await c.avancar(perdedor);
+        await c.avancar(dono);
+        await c.avancar(dono);
+        expect([dono.resposta?.status, dono.batches], 'controle: o dono concluiu').toEqual([200, [true]]);
+        await c.avancar(perdedor);
+        expect((await credenciaisDe(id)).sort(), 'controle: do dono e do perdedor').toEqual(
+          [doDono.passkeys[0]!.id, doPerdedor.passkeys[0]!.id].sort(),
+        );
+        await c.avancar(perdedor, modo);
+        await c.avancar(perdedor, 'perde a resposta');
+        expect(perdedor.batches, 'controle: o batch não valeu, e o desfazer gravou').toEqual([false, true]);
+        expect(perdedor.resposta, 'controle: sem outra tentativa').not.toBeNull();
+      } finally {
+        await c.fim();
+      }
+      if (modo === 'normal') recusou(perdedor.resposta!, 403, 'CODIGO_INVALIDO', 'perdedor');
+      else recusou(perdedor.resposta!, 500, 'ERRO_INTERNO', 'perdedor');
+      expect((await doPerdedor.eu()).status).toBe(401);
+      expect(await credenciaisDe(id)).toEqual([doDono.passkeys[0]!.id]);
+      expect(await contarSessoes(id)).toBe(1);
+      expect((await doDono.eu()).id).toBe(id);
+      await naoEntra(doPerdedor.passkeys[0]!, 'perdedor');
+      await naoEntra(a.passkeys[0]!, 'antigo');
+      await entra(doDono.passkeys[0]!, id, 'dono');
+    });
+
+  for (const comPerdedor of [false, true])
+    it(`C9/P49: o batch do dono vale, e as respostas do batch e do desfazer se perdem${comPerdedor ? ', com o passkey do perdedor gravado entre os dois' : ''} → 500 sem cookie, e o passkey do dono entra`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const doDono = await new Aparelho().preparar(codigo);
+      const doPerdedor = await new Aparelho().preparar(codigo);
+      const c = conduzir({ dono: doDono, perdedor: doPerdedor });
+      const [dono, perdedor] = c.atores as [Ator, Ator];
+      try {
+        await c.avancar(dono);
+        await c.avancar(perdedor);
+        await c.avancar(dono);
+        await c.avancar(dono, 'perde a resposta');
+        if (comPerdedor) await c.avancar(perdedor);
+        expect(await credenciaisDe(id), 'controle: passkeys antes do desfazer').toHaveLength(comPerdedor ? 2 : 1);
+        await c.avancar(dono, 'perde a resposta');
+        expect(dono.batches, 'controle: o batch valeu, e o desfazer não alterou nada').toEqual([true, false]);
+        expect(dono.resposta, 'controle: sem outra tentativa').not.toBeNull();
+        while (!perdedor.resposta) await c.avancar(perdedor);
+      } finally {
+        await c.fim();
+      }
+      recusou(dono.resposta!, 500, 'ERRO_INTERNO', 'dono');
+      expect((await doDono.eu()).status).toBe(401);
+      recusou(perdedor.resposta!, 403, 'CODIGO_INVALIDO', 'perdedor');
+      expect((await doPerdedor.eu()).status).toBe(401);
+      expect(await credenciaisDe(id)).toEqual([doDono.passkeys[0]!.id]);
+      await naoEntra(doPerdedor.passkeys[0]!, 'perdedor');
+      await naoEntra(a.passkeys[0]!, 'antigo');
+      await entra(doDono.passkeys[0]!, id, 'dono');
+    });
+
+  /** Um passo de um cenário: A (0) ou B (1) avança, ou a limpeza de sobras (2) acontece. */
+  type Passo = [quem: 0 | 1 | 2, modo: Modo];
+
+  /** Contas preparadas em lotes, antes de segurar qualquer requisição: só para o teste ser mais rápido. */
+  async function preparada() {
+    const { a, id, codigo } = await pessoa('Ana');
+    const terceiro = new Aparelho();
+    const [A, B] = await Promise.all([
+      new Aparelho().preparar(codigo),
+      new Aparelho().preparar(codigo),
+      terceiro.consultar(codigo),
+    ]);
+    return { a, id, A, B, terceiro };
+  }
+  const prontas: Awaited<ReturnType<typeof preparada>>[] = [];
+
+  /** As linhas da pessoa em todas as tabelas que a recuperação toca. */
+  const linhasDaPessoa = (id: string) =>
+    Promise.all(
+      ['"user" WHERE id', 'passkey WHERE user_id', '"session" WHERE user_id', 'recuperacao WHERE user_id'].map(
+        async (t) => (await env.DB.prepare(`SELECT * FROM ${t} = ? ORDER BY rowid`).bind(id).all()).results,
+      ),
+    );
+
+  /**
+   * Roda um cenário: repete o prefixo e segue pela primeira opção até os dois responderem; as outras opções vão para
+   * `adiar`. Confere os invariantes e devolve o resumo; qualquer defeito vira erro com o nome do cenário.
+   */
+  async function rodarCenario(
+    prefixo: Passo[],
+    adiar: (p: Passo[]) => void,
+    { limpeza = false, umCaminho = false, vistos }: { limpeza?: boolean; umCaminho?: boolean; vistos?: Set<string> },
+  ) {
+    if (!prontas.length) prontas.push(...(await Promise.all(Array.from({ length: 8 }, preparada))));
+    const { a, id, A, B, terceiro } = prontas.pop()!;
+    const c = conduzir({ A, B }, limpeza ? terceiro : undefined);
+    const { atores, limpador } = c;
+    const feitos: Passo[] = [];
+    const nomes: string[] = [];
+    const modos = new Map<Ator, Modo[]>(atores.map((x) => [x, []]));
+    const aplicadas: Ator[] = [];
+    /** Quem chegou ao batch sem o próprio passkey, apagado pela limpeza, com o código ainda valendo. */
+    const semPasskey = new Set<Ator>();
+    const antigo = a.passkeys[0]!.id;
+    const credencial = (x: Ator) => x.aparelho.passkeys[0]!.id;
+    try {
+      try {
+        // Os dois já passaram pela conferência do código, e nenhum gravou. O da limpeza também já conferiu.
+        for (const x of atores) {
+          await c.avancar(x);
+          expect(x.parado, 'controle: parado antes de gravar o passkey').toBe('passkey');
+        }
+        if (limpador) {
+          await daquiA(11_000, () => c.avancar(limpador));
+          expect(limpador.parado, 'controle: parado antes de apagar sobras').toBe('limpeza');
+        }
+        for (;;) {
+          const codigoVale = (await linhasDe(id)).length > 0;
+          const naConta = await credenciaisDe(id);
+          /** O batch vale se o código ainda vale e o passkey novo continua na conta. */
+          const valeria = (x: Ator) => codigoVale && naConta.includes(credencial(x));
+          const ops = atores.flatMap((x, i): Passo[] => {
+            if (x.resposta) return [];
+            let ms: Modo[] = ['normal'];
+            if (x.parado === 'batch' && x.batches.length === 0) {
+              ms = ['normal', 'falha', 'perde a resposta'];
+              // Batch que não altera nada: perder a resposta é, para o banco e para o servidor, igual a falhar.
+              if (limpeza && !valeria(x)) ms.pop();
+            } else if (x.parado === 'batch' && x.batches.length === 1) ms = ['normal', 'falha'];
+            return ms.map((m) => [i as 0 | 1, m]);
+          });
+          const p = prefixo[feitos.length] ?? ops[0];
+          if (!p) break;
+          if (feitos.length >= prefixo.length && !umCaminho) for (const o of ops.slice(1)) adiar([...feitos, o]);
+          feitos.push(p);
+          if (p[0] === 2) {
+            nomes.push('limpeza');
+            const antes = await linhasDaPessoa(id);
+            await c.avancar(limpador!);
+            const [user, passkey, session, recuperacao] = await linhasDaPessoa(id);
+            expect([user, session, recuperacao], 'a limpeza só mexe em passkeys').toEqual([
+              antes[0],
+              antes[2],
+              antes[3],
+            ]);
+            // Só o mais antigo fica: o de quem concluiu, ou o antigo. As sobras têm todas mais de 10 segundos.
+            const fica = aplicadas[0] ? credencial(aplicadas[0]) : antigo;
+            expect(passkey, 'passkeys depois da limpeza').toEqual(
+              (antes[1] as { credential_id: string }[]).filter((l) => l.credential_id === fica),
+            );
+            expect(passkey, 'passkeys depois da limpeza').toHaveLength(1);
+            const r = limpador!.resposta;
+            if (codigoVale) {
+              expect(r?.status, r?.texto).toBe(200);
+              expect(excluidos(r!), 'excludeCredentials').toEqual([fica]);
+            }
+            continue;
+          }
+          const x = atores[p[0]]!;
+          const n = x.batches.length;
+          const passo =
+            x.parado === 'passkey' ? 'grava o passkey' : n === 0 ? 'batch' : n === 1 ? 'desfazer' : `batch ${n + 1}`;
+          nomes.push(`${x.nome} ${passo}${passo === 'grava o passkey' ? '' : `: ${p[1]}`}`);
+          const deveValer = passo === 'batch' && p[1] !== 'falha' && valeria(x);
+          if (passo === 'batch' && codigoVale && !valeria(x)) semPasskey.add(x);
+          await c.avancar(x, p[1]);
+          if (passo !== 'grava o passkey') modos.get(x)!.push(p[1]);
+          const sumiu = codigoVale && (await linhasDe(id)).length === 0;
+          expect(sumiu, 'o código some no batch que vale, e só nele').toBe(deveValer);
+          if (passo === 'batch') expect(x.batches[0], 'o batch só altera linhas quando vale').toBe(deveValer);
+          if (sumiu) aplicadas.push(x);
+
+          if (!vistos) continue;
+          // Onde pedir as opções não pode apagar nada: código gasto, ou nenhuma sobra. Uma vez por estado distinto.
+          const gasto = (await linhasDe(id)).length === 0;
+          if (!gasto && (await credenciaisDe(id)).length > 1) continue;
+          const estado = JSON.stringify([gasto, atores.map((y) => [y.parado, y.resposta?.status, modos.get(y)])]);
+          if (vistos.has(estado)) continue;
+          vistos.add(estado);
+          nomes.push('(opções)');
+          const antes = await linhasDaPessoa(id);
+          const r = await daquiA(11_000, () => terceiro.opcoes());
+          if (gasto) recusou(r, 403, 'CODIGO_INVALIDO', 'opções com o código gasto');
+          else expect(r.status, `opções sem sobra: ${r.texto}`).toBe(200);
+          expect(await linhasDaPessoa(id), 'pedir as opções não muda nada').toEqual(antes);
+          nomes.pop();
+        }
+      } finally {
+        await c.fim();
+      }
+
+      expect(aplicadas.length, 'recuperações aplicadas').toBeLessThanOrEqual(1);
+      const restam = await credenciaisDe(id);
+      for (const x of atores) {
+        const r = x.resposta!;
+        const valeu = aplicadas.includes(x);
+        const [batch, desfazer] = modos.get(x)!;
+        const quem = `${x.nome} (${r.status} ${r.texto.slice(0, 80)})`;
+        // Passo 3 da spec.
+        if (valeu && (batch === 'normal' || desfazer === 'normal')) {
+          expect(r.status, `${quem}: concluiu`).toBe(200);
+          expect(cookiesDeSessao(r), `${quem}: 200 sem cookie de sessão`).not.toEqual([]);
+          expect((await x.aparelho.eu()).id, `${quem}: sessão entregue não vale`).toBe(id);
+        } else {
+          if (valeu || batch !== 'normal') recusou(r, 500, 'ERRO_INTERNO', quem);
+          else recusou(r, 403, 'CODIGO_INVALIDO', quem);
+          expect((await x.aparelho.eu()).status, `${quem}: erro com sessão`).toBe(401);
+        }
+        if (!valeu && desfazer === 'normal')
+          expect(restam, `${quem}: passkey desfeito continua na conta`).not.toContain(credencial(x));
+      }
+      expect((await a.eu()).status, 'sessão antiga').toBe(aplicadas.length ? 401 : 200);
+      const logins = await Promise.all(
+        Object.entries({ antigo: a, A, B }).map(async ([nome, { passkeys }]) => {
+          const y = new Aparelho();
+          const r = await y.entrar(passkeys[0]);
+          return { nome, r, eu: await y.eu() };
+        }),
+      );
+      for (const { nome, r, eu } of logins)
+        if (r.status === 200) expect(eu.id, `login de ${nome}`).toBe(id);
+        else recusou(r, 401, 'PASSKEY_NOT_FOUND', `login de ${nome}`);
+      expect(
+        logins.filter((l) => l.r.status === 200).map((l) => l.nome),
+        'passkeys que abrem sessão',
+      ).toEqual([aplicadas[0]?.nome ?? 'antigo']);
+    } catch (e) {
+      throw new Error(`[${nomes.join(' > ')}] ${(e as Error).message}`, { cause: e });
+    }
+    return {
+      cenario: nomes.join(' > '),
+      dono: aplicadas[0]?.nome ?? 'ninguem',
+      respostaPerdida: aplicadas.some((x) => modos.get(x)![0] === 'perde a resposta'),
+      desfazerFalhou: [...modos.values()].some((m) => m[1] === 'falha'),
+      semPasskey: semPasskey.size > 0,
+    };
+  }
+  type Resumo = Awaited<ReturnType<typeof rodarCenario>>;
+
+  /**
+   * Busca em profundidade a partir dos prefixos. Só há opção onde a requisição parou de verdade, então duas entradas
+   * nunca dão a mesma sequência. Junta os defeitos de todos os cenários, para a falha mostrar o conjunto.
+   */
+  async function percorrer(prefixos: Passo[][], opcoes: Parameters<typeof rodarCenario>[2]): Promise<Resumo[]> {
+    // As falhas simuladas são centenas, e o servidor registra cada uma.
+    const console_ = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const pilha = [...prefixos];
+    const resumos: Resumo[] = [];
+    const falhas: string[] = [];
+    try {
+      while (pilha.length)
+        try {
+          resumos.push(await rodarCenario(pilha.pop()!, (p) => pilha.push(p), opcoes));
+        } catch (e) {
+          falhas.push((e as Error).message);
+        }
+    } finally {
+      console_.mockRestore();
+    }
+    expect(falhas, `${falhas.length} cenários com defeito`).toEqual([]);
+    expect(new Set(resumos.map((r) => r.cenario)).size, 'controle: cenário repetido').toBe(resumos.length);
+    return resumos;
+  }
+  const controle = (resumos: Resumo[], casos: Record<string, (r: Resumo) => boolean>) => {
+    for (const [caso, f] of Object.entries(casos))
+      expect(resumos.filter(f).length, `controle: cenários de "${caso}"`).toBeGreaterThan(0);
+  };
+
+  // Cada projeto percorre metade, conforme quem grava o passkey primeiro; os dois rodam em `npm run test:unit`, então
+  // juntos passam por todas as ordens, na metade do tempo.
+  it('C7/C9/P49: em todas as ordens de duas recuperações com o mesmo código, com e sem falhas, só um passkey abre sessão: o de quem concluiu, ou o antigo', async () => {
+    const vistos = new Set<string>();
+    const resumos = await percorrer([[[EM_PRODUCAO ? 1 : 0, 'normal']]], { vistos });
+    controle(resumos, {
+      'A conclui': (r) => r.dono === 'A',
+      'B conclui': (r) => r.dono === 'B',
+      'ninguém conclui': (r) => r.dono === 'ninguem',
+      'desfazer falha': (r) => r.desfazerFalhou,
+      P49: (r) => /(\w) batch: perde a resposta > (?!\1)\w grava o passkey > \1 desfazer: normal/.test(r.cenario),
+    });
+    expect(
+      [...vistos].filter((e) => e.startsWith('[true')).length,
+      'controle: opções com o código gasto',
+    ).toBeGreaterThan(10);
+  }, 180_000);
+
+  interface Ponto {
+    passos: Passo[];
+    alguemNaoGravou: boolean;
+    comSobra: boolean;
+  }
+  /**
+   * Um caminho até cada estado em que a limpeza pode cair, sem rodar nada. Dois estados são o mesmo se o código, e a
+   * posição, os erros recebidos e o passkey de cada requisição são iguais, sem importar quem é A e quem é B: a limpeza
+   * deixa o banco igual nos dois, então o que vem depois também é igual.
+   */
+  function ateALimpeza(): Ponto[] {
+    interface R {
+      em: 'passkey' | 'batch' | 'desfazer' | 'fim';
+      batch: '' | 'não valeu' | 'erro' | 'valeu' | 'valeu, sem resposta';
+      desfazerFalhou: boolean;
+      naConta: boolean;
+    }
+    const achados = new Map<string, Ponto>();
+    const andar = (rs: [R, R], codigo: boolean, passos: Passo[]) => {
+      if (rs.some((r) => r.naConta)) {
+        const valeu = (r: R) => r.batch.startsWith('valeu');
+        // De quem já respondeu sem concluir, só importa se deixou sobra.
+        const resumir = (r: R) => JSON.stringify(r.em === 'fim' && !valeu(r) ? ['fim', r.naConta] : r);
+        const chave = JSON.stringify([codigo, rs.map(resumir).sort()]);
+        if (!achados.has(chave))
+          achados.set(chave, {
+            passos,
+            alguemNaoGravou: rs.some((r) => r.em === 'passkey'),
+            comSobra: rs.some((r) => r.naConta && !valeu(r)),
+          });
+      }
+      for (const i of [0, 1] as const) {
+        const ir = (modo: Modo, novo: Partial<R>, valeu = false) => {
+          const prox = rs.map((r, j) => (j === i ? { ...r, ...novo } : valeu ? { ...r, naConta: false } : r)) as [R, R];
+          andar(prox, codigo && !valeu, [...passos, [i, modo]]);
+        };
+        const r = rs[i];
+        if (r.em === 'passkey') ir('normal', { em: 'batch', naConta: true });
+        else if (r.em === 'batch') {
+          ir('falha', { em: 'desfazer', batch: 'erro' });
+          if (codigo && r.naConta) {
+            ir('normal', { em: 'fim', batch: 'valeu' }, true);
+            ir('perde a resposta', { em: 'desfazer', batch: 'valeu, sem resposta' }, true);
+          } else ir('normal', { em: 'desfazer', batch: 'não valeu' });
+        } else if (r.em === 'desfazer') {
+          ir('normal', { em: 'fim', naConta: r.batch === 'valeu, sem resposta' });
+          ir('falha', { em: 'fim', desfazerFalhou: true });
+        }
+      }
+    };
+    const inicio: R = { em: 'passkey', batch: '', desfazerFalhou: false, naConta: false };
+    andar([inicio, inicio], true, []);
+    return [...achados.values()];
+  }
+
+  // O terceiro aparelho confere o código no começo e para antes de apagar. Solto com o código ainda valendo, dá no mesmo
+  // que pedir as opções ali; solto com o código já gasto, é a corrida entre a conferência e a limpeza.
+  // Também dividido entre os projetos: num, uma das duas ainda não gravou o passkey na hora da limpeza; no outro, as duas.
+  it('C7/C9/P47/P49: a limpeza de sobras em cada ponto de duas recuperações → só um passkey abre sessão: o de quem concluiu, ou o antigo', async () => {
+    const pontos = ateALimpeza().filter((p) => p.alguemNaoGravou !== EM_PRODUCAO);
+    const passos = (comSobra: boolean) =>
+      pontos.filter((p) => p.comSobra === comSobra).map((p): Passo[] => [...p.passos, [2, 'normal']]);
+    const resumos = await percorrer(passos(true), { limpeza: true });
+    // Só o passkey de quem concluiu está na conta, e a limpeza não muda nada: o que vem depois já está no teste anterior.
+    resumos.push(...(await percorrer(passos(false), { limpeza: true, umCaminho: true })));
+    expect(resumos.every((r) => r.cenario.includes('limpeza'))).toBe(true);
+    controle(resumos, {
+      'alguém conclui': (r) => r.dono !== 'ninguem',
+      'ninguém conclui': (r) => r.dono === 'ninguem',
+      'limpeza antes do batch de quem perdeu o passkey': (r) => r.semPasskey,
+      'limpeza entre o batch sem resposta e o desfazer': (r) =>
+        /(\w) batch: perde a resposta( > (?!\1)[^>]+)* > limpeza.* > \1 desfazer: normal/.test(r.cenario),
+    });
+  }, 180_000);
 });
 
 describe('C10: respostas idênticas e limite por IP', () => {

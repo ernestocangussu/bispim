@@ -71,6 +71,8 @@ export const verification = sqliteTable(
   (t) => [index('verification_identifier_idx').on(t.identifier)],
 );
 
+// A ordem de gravação (rowid) decide qual passkey vale durante uma recuperação (worker/recuperacao.ts).
+// Ao recriar ou importar esta tabela, copiar com ORDER BY rowid.
 export const passkey = sqliteTable(
   'passkey',
   {

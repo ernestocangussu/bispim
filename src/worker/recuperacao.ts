@@ -123,6 +123,23 @@ export async function contaARecuperar(
     .first();
 }
 
+/** Folga para uma recuperação em andamento terminar. Na prática leva menos de um segundo. */
+const IDADE_DA_SOBRA_MS = 10 * 1000;
+
+/**
+ * Apaga passkeys que sobraram de recuperações não concluídas: os que têm um mais antigo na conta. Eles não
+ * dão acesso (sessaoDoLoginVale), mas o aparelho que guarda um deles se recusaria a criar o passkey novo.
+ */
+export async function apagarSobras(db: D1Database, userId: string): Promise<void> {
+  await db
+    .prepare(
+      `DELETE FROM passkey WHERE user_id = ?1 AND created_at < ?2
+         AND EXISTS (SELECT 1 FROM passkey antigo WHERE antigo.user_id = ?1 AND antigo.rowid < passkey.rowid)`,
+    )
+    .bind(userId, Date.now() - IDADE_DA_SOBRA_MS)
+    .run();
+}
+
 export async function donoDoPasskey(db: D1Database, credentialId: string): Promise<string | null> {
   return db.prepare('SELECT user_id FROM passkey WHERE credential_id = ?1').bind(credentialId).first('user_id');
 }
@@ -132,16 +149,22 @@ export async function passkeyExiste(db: D1Database, credentialId: string): Promi
 }
 
 /**
- * Confere a sessão recém-criada por um login. Uma recuperação simultânea pode ter apagado o passkey usado
- * entre a conferência dele e a criação da sessão; nesse caso a sessão sai. Devolve false se ela não vale
- * mais, tenha sido apagada aqui ou pela própria recuperação.
+ * Confere a sessão recém-criada por um login. Ela sai em dois casos:
+ * - o passkey usado já não existe: uma recuperação simultânea o apagou;
+ * - o passkey usado é de uma recuperação que não valeu (em andamento, ou sobra de um desfazer que falhou).
+ *   Sinal: a conta tem um passkey mais antigo, porque concluir apaga os outros. Hoje nada mais cria um
+ *   segundo passkey; se o app passar a permitir, trocar por uma marca.
+ * Devolve false se a sessão não vale mais, tenha sido apagada aqui ou pela própria recuperação.
  */
 export async function sessaoDoLoginVale(db: D1Database, token: string, credentialId: string): Promise<boolean> {
   const [, sessao] = await db.batch([
     db
       .prepare(
         `DELETE FROM "session" WHERE token = ?1
-           AND NOT EXISTS (SELECT 1 FROM passkey WHERE credential_id = ?2 AND user_id = "session".user_id)`,
+           AND (NOT EXISTS (SELECT 1 FROM passkey WHERE credential_id = ?2 AND user_id = "session".user_id)
+             OR EXISTS (SELECT 1 FROM passkey novo JOIN passkey antigo
+               ON antigo.user_id = novo.user_id AND antigo.rowid < novo.rowid
+               WHERE novo.credential_id = ?2))`,
       )
       .bind(token, credentialId),
     db.prepare('SELECT 1 FROM "session" WHERE token = ?1').bind(token),
@@ -181,8 +204,9 @@ export async function concluirRecuperacao(
 
 /**
  * Apaga o passkey e a sessão que o plugin gravou numa recuperação que não valeu.
- * Se o batch foi gravado e só a resposta dele se perdeu, o passkey novo é o único da conta e a linha do
- * código já não existe: apagá-lo trancaria a pessoa para fora. Nesse caso nada é apagado e devolve false.
+ * Se o batch foi gravado e só a resposta dele se perdeu, a linha do código já não existe e o passkey novo é
+ * o mais antigo da conta: apagá-lo trancaria a pessoa para fora. Nesse caso nada é apagado e devolve false.
+ * Um passkey mais novo não conta: é de outra recuperação simultânea, que perdeu.
  */
 export async function desfazerRecuperacao(
   db: D1Database,
@@ -194,7 +218,7 @@ export async function desfazerRecuperacao(
       .prepare(
         `DELETE FROM passkey WHERE credential_id = ?1 AND user_id = ?2
            AND (EXISTS (SELECT 1 FROM recuperacao WHERE id = ?3)
-             OR EXISTS (SELECT 1 FROM passkey WHERE user_id = ?2 AND credential_id <> ?1))`,
+             OR EXISTS (SELECT 1 FROM passkey antigo WHERE antigo.user_id = ?2 AND antigo.rowid < passkey.rowid))`,
       )
       .bind(credentialId, userId, recuperacaoId),
     db

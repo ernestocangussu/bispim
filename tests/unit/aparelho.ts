@@ -148,7 +148,8 @@ export class Aparelho {
       [texto('attStmt'), mapa([])],
       [texto('authData'), binario(authData)],
     ]);
-    const passkey = { id, chave };
+    // Como no aparelho de verdade: o passkey já existe antes da resposta, e fica guardado mesmo se o servidor recusar.
+    this.passkeys.push({ id, chave });
     const r = await this.pedir('POST', '/api/auth/passkey/verify-registration', {
       response: {
         id,
@@ -163,8 +164,6 @@ export class Aparelho {
       },
       createSession: true,
     });
-    // Como no aparelho de verdade: o passkey fica guardado mesmo se o servidor recusar.
-    this.passkeys.push(passkey);
     return r;
   }
 

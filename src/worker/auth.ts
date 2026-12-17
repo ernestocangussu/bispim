@@ -18,6 +18,7 @@ import {
 } from './convite';
 import {
   apagarCookie,
+  apagarSobras,
   concluirRecuperacao,
   contaARecuperar,
   desfazerRecuperacao,
@@ -243,6 +244,7 @@ export function criarAuth(env: ConfigAuth) {
             if (recuperacaoId) {
               const conta = await contaARecuperar(env.DB, recuperacaoId);
               if (!conta) throw new APIError('FORBIDDEN', ERRO_CODIGO);
+              await apagarSobras(env.DB, conta.userId);
               return { id: conta.userId, name: conta.nome, displayName: conta.nome };
             }
             const dados = lerContextoServidor(context);
