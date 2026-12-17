@@ -375,6 +375,8 @@ test.describe('C13: cadastro só com o que o app envia', () => {
     semCreateSession?: boolean;
     /** Valor de response.response.transports; 'remover' tira o campo. */
     transports?: unknown;
+    /** Campos somados dentro de `response` e de `response.response`. */
+    extraNaCredencial?: Record<string, unknown>;
   }
 
   /** Envia a credencial guardada por prepararCadastro com o corpo alterado. */
@@ -386,6 +388,8 @@ test.describe('C13: cadastro só com o que o app envia', () => {
       };
       if (c.transports === 'remover') delete cred.response.transports;
       else if (c.transports !== undefined) cred.response.transports = c.transports;
+      Object.assign(cred, c.extraNaCredencial);
+      Object.assign(cred.response, c.extraNaCredencial);
       const dados: Record<string, unknown> = { response: cred, createSession: true, ...c.campos };
       if (c.semCreateSession) delete dados.createSession;
       const r = await fetch('/api/auth/passkey/verify-registration', {
@@ -409,6 +413,7 @@ test.describe('C13: cadastro só com o que o app envia', () => {
     ['createSession ausente', { semCreateSession: true }],
     ['createSession false', { campos: { createSession: false } }],
     ['createSession "true" (texto)', { campos: { createSession: 'true' } }],
+    ['transports null', { transports: null }],
     ['transports que não é lista', { transports: 'internal' }],
     ['transports com 11 itens', { transports: Array.from({ length: 11 }, () => 'internal') }],
     ['transports com item de 21 caracteres', { transports: ['internal', 't'.repeat(21)] }],
@@ -440,6 +445,24 @@ test.describe('C13: cadastro só com o que o app envia', () => {
       expect((await convitePorToken(c.token))!.usado_por).toBe(await idDe(page));
     });
   }
+
+  test('C13: campo extra dentro de response → ignorado: a conta é criada e nada dele é gravado', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const c = await gerarConvite();
+    const nome = nomeUnico('Ana');
+    const p1 = await prepararCadastro(page, contexto(nome, c.token));
+    expect(p1.status, p1.corpo).toBe(200);
+    const marca = nomeUnico('extra');
+    const r = await enviar(page, { extraNaCredencial: { name: marca, extra: marca } });
+    expect(r.status, r.corpo).toBe(200);
+    const id = await idDe(page);
+    expect((await me(page)).corpo).toEqual({ id, nome });
+    const dados = await dadosDaPessoa(id);
+    expect(dados.passkey).toHaveLength(1);
+    expect(JSON.stringify(dados)).not.toContain(marca);
+    expect((await convitePorToken(c.token))!.usado_por).toBe(id);
+  });
 
   for (const [rotulo, transports] of [
     ['sem transports', 'remover'],

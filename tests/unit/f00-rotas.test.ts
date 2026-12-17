@@ -2,7 +2,7 @@ import { env, SELF } from 'cloudflare:test';
 import { passkey } from '@better-auth/passkey';
 import { betterAuth } from 'better-auth';
 import { describe, expect, it } from 'vitest';
-import { criarSessaoForjada, DIA_MS, ORIGEM } from './helpers';
+import { base64url, consulta, criarConvite, criarSessaoForjada, DIA_MS, ip, ORIGEM, retrato } from './helpers';
 
 // F00, C11 (só 5 rotas de /api/auth/* abertas) e C12 (cadastro com sessão recusado), pela API.
 // Cada requisição usa um IP próprio (CF-Connecting-IP) por causa do limite de tentativas.
@@ -19,11 +19,6 @@ const chave = (metodo: string, caminho: string) => `${metodo} ${caminho}`;
 const CHAVES_PERMITIDAS = new Set(PERMITIDAS.map(([m, c]) => chave(m, c)));
 const METODOS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-function ip(): string {
-  const b = crypto.getRandomValues(new Uint8Array(3));
-  return `10.${b[0]}.${b[1]}.${b[2]! || 1}`;
-}
-
 /** O caminho é concatenado (não resolvido com new URL) para manter barras duplas no começo. */
 function pedir(metodo: string, caminho: string, opcoes: { cookie?: string; corpo?: unknown } = {}): Promise<Response> {
   const comCorpo = !['GET', 'HEAD', 'OPTIONS'].includes(metodo);
@@ -39,39 +34,6 @@ function pedir(metodo: string, caminho: string, opcoes: { cookie?: string; corpo
     ...(comCorpo ? { body: JSON.stringify(opcoes.corpo ?? {}) } : {}),
   });
 }
-
-/** Conteúdo inteiro das tabelas do app, para provar que nada mudou. */
-async function retrato(): Promise<Record<string, unknown[]>> {
-  const r: Record<string, unknown[]> = {};
-  for (const t of ['user', 'session', 'account', 'verification', 'passkey', 'convite'])
-    r[t] = (await env.DB.prepare(`SELECT * FROM "${t}" ORDER BY id`).all()).results;
-  return r;
-}
-
-const base64url = (b: Uint8Array) =>
-  btoa(String.fromCharCode(...b))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/, '');
-
-/**
- * Convite válido. A spec não fixa a codificação do hash SHA-256: grava uma linha para cada codificação
- * (hex, base64, base64url); só a que o app usa é encontrada.
- */
-async function criarConvite(): Promise<string> {
-  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
-  const hex = [...h].map((x) => x.toString(16).padStart(2, '0')).join('');
-  const agora = Date.now();
-  for (const hash of [hex, btoa(String.fromCharCode(...h)), base64url(h)])
-    await env.DB.prepare('INSERT INTO convite (id, token_hash, criado_em, expira_em) VALUES (?, ?, ?, ?)')
-      .bind(crypto.randomUUID(), hash, agora, agora + 7 * DIA_MS)
-      .run();
-  return token;
-}
-
-const consulta = (nome: string, convite: string) =>
-  `?${new URLSearchParams({ context: JSON.stringify({ nome, convite }) })}`;
 
 interface Pessoa {
   cookie: string;

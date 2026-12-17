@@ -103,3 +103,42 @@ async function descobrirUnidade(): Promise<'ms' | 's'> {
   unidadeCache = res.status === 200 ? 's' : 'ms';
   return unidadeCache;
 }
+
+/** IP próprio por requisição (CF-Connecting-IP), para não esbarrar no limite de tentativas. */
+export function ip(): string {
+  const b = crypto.getRandomValues(new Uint8Array(3));
+  return `10.${b[0]}.${b[1]}.${b[2]! || 1}`;
+}
+
+/** Conteúdo inteiro das tabelas do app, para provar que nada mudou. */
+export async function retrato(): Promise<Record<string, unknown[]>> {
+  const r: Record<string, unknown[]> = {};
+  for (const t of ['user', 'session', 'account', 'verification', 'passkey', 'convite'])
+    r[t] = (await env.DB.prepare(`SELECT * FROM "${t}" ORDER BY id`).all()).results;
+  return r;
+}
+
+export const base64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '');
+
+/**
+ * Convite válido. A spec não fixa a codificação do hash SHA-256: grava uma linha para cada codificação
+ * (hex, base64, base64url); só a que o app usa é encontrada.
+ */
+export async function criarConvite(): Promise<string> {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)));
+  const hex = [...h].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const agora = Date.now();
+  for (const hash of [hex, btoa(String.fromCharCode(...h)), base64url(h)])
+    await env.DB.prepare('INSERT INTO convite (id, token_hash, criado_em, expira_em) VALUES (?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), hash, agora, agora + 7 * DIA_MS)
+      .run();
+  return token;
+}
+
+export const consulta = (nome: string, convite: string) =>
+  `?${new URLSearchParams({ context: JSON.stringify({ nome, convite }) })}`;

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import {
+  type Convite,
   abrir,
   abrirComConvite,
   aspas,
@@ -8,6 +9,7 @@ import {
   cancelarPrompts,
   contarPrompts,
   contarUsuariosComNome,
+  convitePorToken,
   credenciais,
   credencialDeOutroSite,
   criarConta,
@@ -61,6 +63,13 @@ test.describe('Interface da tela /', () => {
   });
 });
 
+// C2 (P41): mensagens da tabela da spec. Caracteres invisíveis sempre como escapes.
+const DIGITE = 'Digite seu nome.';
+const LONGO = 'O nome pode ter no máximo 40 caracteres.';
+const NAO_ACEITO = 'O nome tem caracteres que não são aceitos.';
+/** Família de 4 pessoas: 1 caractere como o usuário vê, 11 unidades UTF-16. */
+const FAMILIA = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+
 test.describe('C1–C5: conta com passkey', () => {
   test('C1: nome "Ana" + criar-conta + passkey aceito → "Conectado como Ana" e /api/me 200 com nome Ana', async ({
     page,
@@ -75,13 +84,23 @@ test.describe('C1–C5: conta com passkey', () => {
     expect(await credenciais(a)).toHaveLength(1);
   });
 
-  for (const [rotulo, nome] of [
-    ['vazio', ''],
-    ['só espaços', '     '],
-    ['com 41 caracteres', 'A'.repeat(41)],
-    ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41)],
+  // O input de texto remove quebras de linha: a regra 4 usa tabulação e U+202E (as demais ficam na API).
+  for (const [rotulo, nome, mensagem] of [
+    ['vazio', '', DIGITE],
+    ['só espaços', '     ', DIGITE],
+    ['só U+200B (regra 2)', '\u200B', DIGITE],
+    ['só U+3164 (regra 2)', '\u3164', DIGITE],
+    ['só acentos soltos (regra 2)', '\u0301\u0303', DIGITE],
+    ['com 41 caracteres', 'A'.repeat(41), LONGO],
+    ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41), LONGO],
+    ['com 19 famílias (209 unidades, 19 caracteres)', FAMILIA.repeat(19), LONGO],
+    ['com tabulação no meio (regra 4)', 'Ana\tMaria', NAO_ACEITO],
+    ['com U+202E no meio (regra 4)', 'Ana\u202EMaria', NAO_ACEITO],
+    ['só U+202E (ordem: regra 2 antes da 4)', '\u202E', DIGITE],
+    ['com 201 U+200B (ordem: regra 2 antes da 3)', '\u200B'.repeat(201), DIGITE],
+    ['com 41 caracteres e tabulação (ordem: regra 3 antes da 4)', `${'A'.repeat(20)}\t${'A'.repeat(20)}`, LONGO],
   ] as const) {
-    test(`C2: nome ${rotulo} → erro aparece, nenhum prompt abre e nenhum usuário é criado`, async ({
+    test(`C2: nome ${rotulo} → erro "${mensagem}", nenhum prompt abre e nenhum usuário é criado`, async ({
       page,
       context,
     }) => {
@@ -94,8 +113,9 @@ test.describe('C1–C5: conta com passkey', () => {
         if (new URL(req.url()).pathname.startsWith('/api/auth/')) chamadasAuth.push(req.url());
       });
       await page.getByTestId('campo-nome').fill(nome);
+      expect(await page.getByTestId('campo-nome').inputValue(), 'o campo alterou o nome do teste').toBe(nome);
       await page.getByTestId('criar-conta').click();
-      await expect(page.getByTestId('erro')).toBeVisible();
+      await expect(page.getByTestId('erro')).toHaveText(mensagem);
       await expect(page.getByTestId('status')).toHaveText('Sem sessão');
       expect(await prompts(page)).toBe(0);
       expect(await credenciais(a)).toHaveLength(0);
@@ -124,12 +144,42 @@ test.describe('C1–C5: conta com passkey', () => {
     expect(await credenciais(a)).toHaveLength(1);
   });
 
+  test('C2 (limite de 200 unidades): nome com 18 famílias + "Zé" é salvo e devolvido idêntico', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = `${FAMILIA.repeat(18)}Zé`;
+    expect(nome).toHaveLength(200);
+    await criarConta(page, nome);
+    const r = await me(page);
+    expect(r.status).toBe(200);
+    expect(r.corpo).toEqual({ id: expect.any(String), nome });
+    expect(await credenciais(a)).toHaveLength(1);
+  });
+
+  test('C2: nome com acento decomposto é salvo e devolvido idêntico, sem normalizar', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = 'Joa\u0303o';
+    await criarConta(page, nome);
+    expect((await me(page)).corpo).toEqual({ id: expect.any(String), nome });
+  });
+
+  test('C2: os espaços das pontas saem antes da conferência, e o nome é salvo sem eles', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrirComConvite(page);
+    const nome = 'C'.repeat(40);
+    await page.getByTestId('campo-nome').fill(`   ${nome}   `);
+    await page.getByTestId('criar-conta').click();
+    await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
+    expect((await me(page)).corpo).toEqual({ id: expect.any(String), nome });
+  });
+
   test.describe('C2 no servidor: cliente contornado (API do plugin de passkey chamada direto)', () => {
     // O nome vai no parâmetro `context` de GET /api/auth/passkey/generate-register-options.
     // F02: o context é o JSON {"nome","convite"}; cada chamada usa um convite válido novo.
     // A recusa pode vir já nas opções ou na verificação: o teste completa a cerimônia se preciso.
-    const registrarPelaApi = async (page: Page, nome: string) => {
-      const { token } = await gerarConvite();
+    const registrarPelaApi = async (page: Page, nome: string, convite?: Convite) => {
+      const { token } = convite ?? (await gerarConvite());
       return page.evaluate(
         async ({ nome, token }) => {
           const passos: { passo: string; status: number; corpo: string }[] = [];
@@ -174,8 +224,14 @@ test.describe('C1–C5: conta com passkey', () => {
       ['só espaços', () => '     '],
       ['com 41 caracteres', () => marca().padEnd(41, 'Z')],
       ['com 41 bandeiras "🇧🇷"', () => marca() + '🇧🇷'.repeat(34)],
+      ['com mais de 200 unidades e menos de 40 caracteres', () => marca() + FAMILIA.repeat(18)],
+      ['com quebra de linha no meio', () => `${marca()}\nMaria`],
+      ['com U+202E no meio', () => `${marca()}\u202EMaria`],
     ] as const) {
-      test(`C2: nome ${rotulo} direto na API → resposta 4xx e nenhum usuário criado`, async ({ page, context }) => {
+      test(`C2: nome ${rotulo} direto na API → 400 NOME_INVALIDO, nenhum usuário e convite não gasto`, async ({
+        page,
+        context,
+      }) => {
         await autenticadorVirtual(page);
         await abrir(page);
         const nome = gerar();
@@ -187,13 +243,17 @@ test.describe('C1–C5: conta com passkey', () => {
             : (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE name LIKE ${aspas(prefixo + '%')}`))[0]!
                 .n;
         const antes = TEM_BANCO ? await contar() : 0;
-        const passos = await registrarPelaApi(page, nome);
+        const convite = await gerarConvite();
+        const passos = await registrarPelaApi(page, nome, convite);
         const ultimo = passos.at(-1)!;
-        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeGreaterThanOrEqual(400);
-        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeLessThan(500);
+        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBe(400);
+        expect(JSON.parse(ultimo.corpo)).toMatchObject({ code: 'NOME_INVALIDO' });
         expect((await me(page)).status).toBe(401);
         expect((await context.cookies()).filter((c) => /session_token/.test(c.name))).toEqual([]);
-        if (TEM_BANCO) expect(await contar()).toBe(antes);
+        if (TEM_BANCO) {
+          expect(await contar()).toBe(antes);
+          expect(await convitePorToken(convite.token)).toMatchObject({ usado_em: null, usado_por: null });
+        }
       });
     }
   });

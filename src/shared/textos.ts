@@ -34,5 +34,6 @@ export const textos = {
   nome: {
     vazio: 'Digite seu nome.',
     longoDemais: (max: number) => `O nome pode ter no máximo ${max} caracteres.`,
+    naoAceito: 'O nome tem caracteres que não são aceitos.',
   },
 } as const;
