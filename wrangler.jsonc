@@ -18,6 +18,7 @@
     {
       "binding": "DB",
       "database_name": "bispim",
+      "database_id": "1589d651-0e61-4c72-9cf6-516fc3e72329",
       "migrations_dir": "migrations",
     },
   ],
