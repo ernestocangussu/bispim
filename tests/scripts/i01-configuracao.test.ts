@@ -24,6 +24,7 @@ interface Ambiente {
   d1_databases: { binding: string; database_name: string; database_id: string; migrations_dir: string }[];
   ratelimits: { name: string; namespace_id: string; simple: unknown }[];
   vars?: Record<string, unknown>;
+  secrets?: { required?: string[] };
 }
 const config = ts.parseConfigFileTextToJson('wrangler.jsonc', ler('wrangler.jsonc')).config as Ambiente & {
   env: Record<string, Ambiente>;
@@ -64,6 +65,12 @@ describe('C3/C4/C6: ambientes separados no wrangler.jsonc', () => {
   it('C5/C12: RP_ID, ORIGIN e BETTER_AUTH_SECRET não estão em vars', () => {
     for (const a of [config, teste])
       for (const v of ['RP_ID', 'ORIGIN', 'BETTER_AUTH_SECRET']) expect(Object.keys(a.vars ?? {})).not.toContain(v);
+  });
+
+  it('C15: os dois ambientes exigem RP_ID, ORIGIN e BETTER_AUTH_SECRET para publicar', () => {
+    // Não é herdado pelo ambiente: precisa estar nos dois. Sem isso, um Worker sem segredos iria ao ar respondendo 500.
+    for (const a of [config, teste])
+      expect([...(a.secrets?.required ?? [])].sort()).toEqual(['BETTER_AUTH_SECRET', 'ORIGIN', 'RP_ID']);
   });
 
   for (const [nome, env, banco, hostil] of [

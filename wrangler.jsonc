@@ -3,6 +3,8 @@
 // - desenvolvimento: arquivo .dev.vars (modelo em dev.vars.example);
 // - produção: `wrangler secret put <NOME> --env=""`, para os três;
 // - ambiente de teste: `wrangler secret put <NOME> --env teste`, com valores próprios.
+// Worker que ainda não existe: os segredos vão junto com a primeira publicação, com `wrangler deploy --secrets-file`.
+// Gravados depois, há alguns segundos em que servidores ainda atendem com a versão sem eles.
 // A raiz deste arquivo é a produção; `env.teste` é o ambiente de teste. Publique só por
 // `npm run deploy` e `npm run deploy:teste`, que conferem antes o que vai para o ar (scripts/publicar.ts).
 {
@@ -13,6 +15,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
+  // Sem estes segredos no Worker, o `wrangler deploy` falha, em vez de publicar uma versão que responde 500.
+  "secrets": { "required": ["RP_ID", "ORIGIN", "BETTER_AUTH_SECRET"] },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
@@ -51,6 +55,7 @@
       "name": "app-teste",
       "workers_dev": true,
       "preview_urls": false,
+      "secrets": { "required": ["RP_ID", "ORIGIN", "BETTER_AUTH_SECRET"] },
       "assets": {
         "directory": "./dist/client-teste",
         "binding": "ASSETS",
