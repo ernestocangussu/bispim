@@ -353,20 +353,6 @@ export async function convitePorToken(token: string): Promise<LinhaConvite | und
   return linha;
 }
 
-/**
- * Conta os convites de um banco local. `persist` null = banco local padrão do wrangler (.wrangler/state),
- * onde iria parar uma escrita local sem --persist-to. Sem banco ou sem a tabela convite: "sem tabela".
- */
-export async function contarConvites(persist: string | null = PERSIST): Promise<number | 'sem tabela'> {
-  if (!arquivoDoBanco(persist)) return 'sem tabela';
-  try {
-    return (await sql<{ n: number }>('SELECT COUNT(*) AS n FROM convite', persist))[0]!.n;
-  } catch (e) {
-    if (/no such table/i.test(String(e))) return 'sem tabela';
-    throw e;
-  }
-}
-
 /** Abre a tela com um convite (novo, se não for passado). */
 export async function abrirComConvite(page: Page, convite?: Convite): Promise<Convite> {
   const c = convite ?? (await gerarConvite());

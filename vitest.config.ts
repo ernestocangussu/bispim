@@ -14,7 +14,8 @@ function projeto(nome: string, rpId: string, origin: string) {
   return {
     plugins: [
       cloudflareTest({
-        wrangler: { configPath: './wrangler.jsonc' },
+        // Ambiente vazio = produção (a raiz do wrangler.jsonc), mesmo com CLOUDFLARE_ENV definido.
+        wrangler: { configPath: './wrangler.jsonc', environment: '' },
         miniflare: {
           bindings: {
             RP_ID: rpId,
@@ -41,6 +42,8 @@ export default defineConfig({
       projeto('api-dev', 'localhost', 'http://localhost:8787'),
       // Produção simulada: origem https fictícia (o endereço real nunca entra no repositório).
       projeto('api-prod', 'app.exemplo.test', 'https://app.exemplo.test'),
+      // Comandos de scripts/ (funções puras e recusas), no Node: não existem no runtime dos Workers.
+      { test: { name: 'scripts', environment: 'node', include: ['tests/scripts/**/*.test.ts'] } },
     ],
   },
 });

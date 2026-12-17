@@ -8,10 +8,39 @@ import { defineConfig, devices } from '@playwright/test';
 // O WebKit do Playwright não simula passkey. Os fluxos com passkey (F00: C1–C5, C7, bordas)
 // rodam no projeto `chromium-passkey`, com autenticador virtual via CDP (WebAuthn).
 //
-// Servidor: sem BASE_URL, o Playwright sobe `npm run e2e:server`, que gera o build, apaga e
-// recria um banco D1 local só dos testes (.wrangler/e2e-state) e roda `wrangler dev` na 8787.
+// Servidores: sem BASE_URL, o Playwright sobe dois, cada um com build e banco D1 local próprios, recriados a cada vez:
+// - `npm run e2e:server`, na 8787: build de produção (dist/client, .wrangler/e2e-state). É o baseURL dos testes;
+// - `npm run e2e:server:teste`, na 8788: build do ambiente de teste (dist/client-teste, .wrangler/e2e-state-teste).
 // Com BASE_URL definido, usa o servidor indicado (e os testes que leem o banco são pulados).
-const baseURL = process.env.BASE_URL ?? 'http://localhost:8787';
+
+/**
+ * BASE_URL só pode apontar para esta máquina: a suíte num endereço publicado gastaria as cotas diárias
+ * divididas com a produção. Com outro endereço, o erro sai ao carregar a configuração, antes de qualquer teste.
+ */
+function baseUrlLocal(valor: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(valor);
+  } catch {
+    // Tratado abaixo, com a mesma mensagem.
+  }
+  const http = url?.protocol === 'http:' || url?.protocol === 'https:';
+  if (!url || !http || !['localhost', '127.0.0.1'].includes(url.hostname)) {
+    throw new Error('BASE_URL só aceita http(s) em localhost ou 127.0.0.1. Nenhum teste foi executado.');
+  }
+  return valor;
+}
+
+const baseURL = process.env.BASE_URL ? baseUrlLocal(process.env.BASE_URL) : 'http://localhost:8787';
+
+const servidor = (comando: string, porta: number) => ({
+  command: comando,
+  url: `http://localhost:${porta}/api/health`,
+  reuseExistingServer: false,
+  timeout: 180_000,
+  stdout: 'ignore' as const,
+  stderr: 'pipe' as const,
+});
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -20,6 +49,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // A repetição serve para guardar o rastro da falha; passar só na segunda tentativa deixa o CI vermelho.
+  failOnFlakyTests: !!process.env.CI,
   reporter: process.env.CI ? 'github' : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL,
@@ -29,14 +60,7 @@ export default defineConfig({
   },
   webServer: process.env.BASE_URL
     ? undefined
-    : {
-        command: 'npm run e2e:server',
-        url: 'http://localhost:8787/api/health',
-        reuseExistingServer: false,
-        timeout: 180_000,
-        stdout: 'ignore',
-        stderr: 'pipe',
-      },
+    : [servidor('npm run e2e:server', 8787), servidor('npm run e2e:server:teste', 8788)],
   projects: [
     // Ordem: preparo → (iPhone, desktop, chromium-passkey em paralelo) → chromium-passkey-banco (serial).
     // O wrangler dev não espera por travas do SQLite: uma escrita de fora no banco, durante outra

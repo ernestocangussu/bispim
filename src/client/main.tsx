@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { ComFaixaTeste } from './FaixaTeste';
 import { registrarServiceWorker } from './service-worker';
 import './styles.css';
 
@@ -9,7 +10,13 @@ if (!raiz) throw new Error('Elemento #root ausente.');
 
 createRoot(raiz).render(
   <StrictMode>
-    <App />
+    {__AMBIENTE_TESTE__ ? (
+      <ComFaixaTeste>
+        <App />
+      </ComFaixaTeste>
+    ) : (
+      <App />
+    )}
   </StrictMode>,
 );
 

@@ -1,6 +1,7 @@
 # Modelo para desenvolvimento local. Copie para .dev.vars (ignorado pelo git):
 #   cp dev.vars.example .dev.vars
-# Em produção, defina os três com `wrangler secret put <NOME>`; nunca neste repositório.
+# Em produção, defina os três com `wrangler secret put <NOME> --env=""`; no ambiente de teste, com `--env teste`
+# e valores próprios. Nunca neste repositório.
 RP_ID=localhost
 ORIGIN=http://localhost:8787
 # Gere com: openssl rand -base64 32
