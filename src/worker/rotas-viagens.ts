@@ -1,0 +1,155 @@
+// Rotas /api/viagens e /api/convites (F14). O limite por IP de /api/convites é aplicado em index.ts.
+import { Hono, type Context } from 'hono';
+import { PARAMETRO_CONVITE } from '../shared/convite';
+import { dataValida, validarNomeViagem } from '../shared/viagem';
+import type { Auth } from './auth';
+import { aceitarConvite, consultarConvite } from './convite';
+import { exigirOrigem, exigirSessao, lerCampos, lerSessao, lerTexto, semCache, type ComSessao } from './pedido';
+import {
+  abrirViagem,
+  cancelarConvite,
+  cancelarTodos,
+  convidar,
+  criarViagem,
+  editarViagem,
+  excluirViagem,
+  listarConvites,
+  listarViagens,
+  removerMembro,
+  transferirViagem,
+  type Edicao,
+  type Recusa,
+} from './viagens';
+
+const STATUS = {
+  nao_encontrado: 404,
+  sem_permissao: 403,
+  datas_invalidas: 400,
+  ha_outros_membros: 409,
+  criador_precisa_transferir: 409,
+  limite_de_convites: 409,
+  nao_e_membro_ativo: 409,
+  limite_de_viagens: 409,
+} as const satisfies Record<Recusa, number>;
+
+const recusar = (c: Context, erro: Recusa) => c.json({ erro }, STATUS[erro]);
+/** Corpo vazio se deu certo. */
+const semConteudo = (c: Context, recusa: Recusa | null) => (recusa ? recusar(c, recusa) : c.body(null, 204));
+
+type ErroDeDados = 'corpo_invalido' | 'nome_invalido' | 'datas_invalidas';
+
+/** Confere os campos presentes. A ordem das datas, aqui, só quando vêm as duas. */
+async function lerEdicao(req: Request, editaOpcao: boolean): Promise<Edicao | ErroDeDados> {
+  const campos = ['nome', 'dataInicio', 'dataFim', 'membrosConvidam'] as const;
+  const corpo = await lerCampos(req, editaOpcao ? campos : campos.slice(0, 3));
+  if (!corpo) return 'corpo_invalido';
+  const edicao: Edicao = {};
+  const { dataInicio, dataFim, membrosConvidam } = corpo;
+  if (corpo.nome !== undefined) {
+    const nome = validarNomeViagem(corpo.nome);
+    if (nome === null) return 'nome_invalido';
+    edicao.nome = nome;
+  }
+  if (dataInicio !== undefined) {
+    if (!dataValida(dataInicio)) return 'datas_invalidas';
+    edicao.dataInicio = dataInicio;
+  }
+  if (dataFim !== undefined) {
+    if (!dataValida(dataFim)) return 'datas_invalidas';
+    edicao.dataFim = dataFim;
+  }
+  if (edicao.dataInicio && edicao.dataFim && edicao.dataFim < edicao.dataInicio) return 'datas_invalidas';
+  if (membrosConvidam !== undefined) {
+    if (typeof membrosConvidam !== 'boolean') return 'corpo_invalido';
+    edicao.membrosConvidam = membrosConvidam;
+  }
+  return edicao;
+}
+
+export function criarRotasViagens(obterAuth: () => Auth) {
+  const rotas = new Hono<ComSessao>();
+  rotas.use('*', semCache, exigirOrigem, exigirSessao(obterAuth));
+
+  rotas.get('/', async (c) => c.json(await listarViagens(c.env.DB, c.get('userId'))));
+
+  rotas.post('/', async (c) => {
+    const dados = await lerEdicao(c.req.raw, false);
+    if (typeof dados === 'string') return c.json({ erro: dados }, 400);
+    const { nome, dataInicio, dataFim } = dados;
+    if (!nome) return c.json({ erro: 'nome_invalido' }, 400);
+    if (!dataInicio || !dataFim) return c.json({ erro: 'datas_invalidas' }, 400);
+    const id = await criarViagem(c.env.DB, c.get('userId'), { nome, dataInicio, dataFim });
+    return id ? c.json({ id }, 201) : recusar(c, 'limite_de_viagens');
+  });
+
+  rotas.get('/:id', async (c) => {
+    const viagem = await abrirViagem(c.env.DB, c.req.param('id'), c.get('userId'));
+    return viagem ? c.json(viagem) : recusar(c, 'nao_encontrado');
+  });
+
+  rotas.patch('/:id', async (c) => {
+    const edicao = await lerEdicao(c.req.raw, true);
+    if (typeof edicao === 'string') return c.json({ erro: edicao }, 400);
+    const recusa = await editarViagem(c.env.DB, c.req.param('id'), c.get('userId'), edicao);
+    return recusa ? recusar(c, recusa) : c.json({ ok: true });
+  });
+
+  rotas.delete('/:id', async (c) => semConteudo(c, await excluirViagem(c.env.DB, c.req.param('id'), c.get('userId'))));
+
+  rotas.post('/:id/convites', async (c) => {
+    const convite = await convidar(c.env.DB, c.req.param('id'), c.get('userId'));
+    if (typeof convite === 'string') return recusar(c, convite);
+    const link = new URL('/', c.env.ORIGIN);
+    link.searchParams.set(PARAMETRO_CONVITE, convite.token);
+    return c.json({ id: convite.id, link: link.toString(), expiraEm: convite.expiraEm }, 201);
+  });
+
+  rotas.get('/:id/convites', async (c) => {
+    const convites = await listarConvites(c.env.DB, c.req.param('id'), c.get('userId'));
+    return convites ? c.json(convites) : recusar(c, 'nao_encontrado');
+  });
+
+  rotas.delete('/:id/convites', async (c) =>
+    semConteudo(c, await cancelarTodos(c.env.DB, c.req.param('id'), c.get('userId'))),
+  );
+
+  rotas.delete('/:id/convites/:conviteId', async (c) =>
+    semConteudo(c, await cancelarConvite(c.env.DB, c.req.param('id'), c.get('userId'), c.req.param('conviteId'))),
+  );
+
+  rotas.delete('/:id/membros/:userId', async (c) =>
+    semConteudo(c, await removerMembro(c.env.DB, c.req.param('id'), c.get('userId'), c.req.param('userId'))),
+  );
+
+  rotas.post('/:id/transferir', async (c) => {
+    const alvoId = await lerTexto(c.req.raw, 'userId');
+    if (!alvoId) return c.json({ erro: 'corpo_invalido' }, 400);
+    const recusa = await transferirViagem(c.env.DB, c.req.param('id'), c.get('userId'), alvoId);
+    return recusa ? recusar(c, recusa) : c.json({ ok: true });
+  });
+
+  return rotas;
+}
+
+export function criarRotasConvites(obterAuth: () => Auth) {
+  const rotas = new Hono<ComSessao>();
+  rotas.use('*', exigirOrigem);
+
+  rotas.post('/consultar', async (c) => {
+    const token = await lerTexto(c.req.raw, 'token');
+    if (token === null) return c.json({ erro: 'corpo_invalido' }, 400);
+    const sessao = await lerSessao(obterAuth(), c.req.raw);
+    const convite = await consultarConvite(c.env.DB, token, sessao?.user.id ?? null);
+    return convite ? c.json(convite) : c.json({ erro: 'convite_invalido' }, 404);
+  });
+
+  rotas.post('/aceitar', exigirSessao(obterAuth), async (c) => {
+    const token = await lerTexto(c.req.raw, 'token');
+    if (token === null) return c.json({ erro: 'corpo_invalido' }, 400);
+    const entrada = await aceitarConvite(c.env.DB, token, c.get('userId'));
+    if ('viagemId' in entrada) return c.json(entrada);
+    return c.json(entrada, entrada.erro === 'convite_invalido' ? 404 : 409);
+  });
+
+  return rotas;
+}

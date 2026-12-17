@@ -376,9 +376,11 @@ test.describe('C12: por onde o código passa', () => {
       expect(await idDe(novo.page)).toBe(id);
 
       const todos = [...(await Promise.all(pedidosAna)), ...(await Promise.all(pedidos))];
+      // O app serve Referrer-Policy: no-referrer (F14, C26): nenhum Referer sai, nem só com a origem.
+      expect(todos.filter((p) => p.referer).map((p) => p.url)).toEqual([]);
       expect(
-        todos.some((p) => p.referer),
-        'controle: algum Referer foi visto',
+        todos.some((p) => p.cabecalhos.includes('user-agent')),
+        'controle: os cabeçalhos foram lidos',
       ).toBe(true);
       for (const p of todos) {
         expect(contem(p.url), p.url).toBe(false);

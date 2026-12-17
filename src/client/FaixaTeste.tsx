@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { textosAmbienteTeste } from '../shared/textos';
 
 // Só entra no build do ambiente de teste (ver main.tsx). Estilos no próprio elemento, e não em classes do
@@ -10,6 +10,17 @@ import { textosAmbienteTeste } from '../shared/textos';
  * (área da câmera) fica igual ao da produção.
  */
 export function ComFaixaTeste({ children }: { children: ReactNode }) {
+  // O Konsta dá ao app a altura mínima da tela inteira, o que o faria passar por baixo da faixa.
+  // Folha criada por script: a política de segurança (public/_headers) bloqueia <style> na página.
+  useLayoutEffect(() => {
+    const folha = new CSSStyleSheet();
+    folha.replaceSync('.k-app { min-height: 0; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((f) => f !== folha);
+    };
+  }, []);
+
   return (
     <div
       style={{
@@ -21,8 +32,6 @@ export function ComFaixaTeste({ children }: { children: ReactNode }) {
         background: '#f2f2f7',
       }}
     >
-      {/* O Konsta dá ao app a altura mínima da tela inteira, o que o faria passar por baixo da faixa. */}
-      <style>{'.k-app { min-height: 0; }'}</style>
       <div style={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>{children}</div>
       <p
         data-testid="faixa-teste"

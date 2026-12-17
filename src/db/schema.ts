@@ -93,16 +93,63 @@ export const passkey = sqliteTable(
   (t) => [index('passkey_user_id_idx').on(t.userId), uniqueIndex('passkey_credential_id_idx').on(t.credentialID)],
 );
 
-// Convite para criar conta (F02). Guarda só o hash SHA-256 do token, nunca o token.
+// Viagem (F14). As datas são locais (AAAA-MM-DD), sem fuso. `criador_id` é o único lugar que diz quem é o criador.
+export const viagem = sqliteTable(
+  'viagem',
+  {
+    id: text('id').primaryKey(),
+    nome: text('nome').notNull(),
+    dataInicio: text('data_inicio').notNull(),
+    dataFim: text('data_fim').notNull(),
+    criadorId: text('criador_id')
+      .notNull()
+      .references(() => user.id),
+    membrosConvidam: integer('membros_convidam', { mode: 'boolean' }).notNull().default(true),
+    criadoEm: integer('criado_em').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+  },
+  (t) => [index('viagem_criador_id_idx').on(t.criadorId)],
+);
+
+// Quem participa ou já participou. A linha nunca é apagada enquanto a viagem existe: é por ela que se sabe
+// que um convite já serviu para entrar, e que um ex-membro não volta com convite antigo.
+export const membro = sqliteTable(
+  'membro',
+  {
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id),
+    entrouEm: integer('entrou_em').notNull(),
+    saiuEm: integer('saiu_em'), // null = ativo
+  },
+  (t) => [primaryKey({ columns: [t.viagemId, t.userId] }), index('membro_user_id_idx').on(t.userId)],
+);
+
+// Convite para criar conta (F02) ou para entrar numa viagem (F14). Guarda só o hash SHA-256 do token, nunca o token.
 // Datas em milissegundos UTC.
-export const convite = sqliteTable('convite', {
-  id: text('id').primaryKey(),
-  tokenHash: text('token_hash').notNull().unique(),
-  criadoEm: integer('criado_em').notNull(),
-  expiraEm: integer('expira_em').notNull(),
-  usadoEm: integer('usado_em'),
-  usadoPor: text('usado_por').references(() => user.id, { onDelete: 'set null' }),
-});
+export const convite = sqliteTable(
+  'convite',
+  {
+    id: text('id').primaryKey(),
+    tokenHash: text('token_hash').notNull().unique(),
+    criadoEm: integer('criado_em').notNull(),
+    expiraEm: integer('expira_em').notNull(),
+    usadoEm: integer('usado_em'),
+    usadoPor: text('usado_por').references(() => user.id, { onDelete: 'set null' }),
+    // As duas são nulas no convite do terminal, que só cria conta.
+    viagemId: text('viagem_id').references(() => viagem.id, { onDelete: 'cascade' }),
+    criadoPor: text('criado_por').references(() => user.id),
+  },
+  (t) => [
+    index('convite_viagem_id_idx').on(t.viagemId),
+    // Apagar uma conta procura os convites dela (chaves estrangeiras).
+    index('convite_usado_por_idx').on(t.usadoPor),
+    index('convite_criado_por_idx').on(t.criadoPor),
+  ],
+);
 
 // Recuperação de conta (F15). Guarda só o hash SHA-256 do código. Usado = linha apagada.
 // Uma linha por pessoa e tipo: gerar outro código troca a linha, com `id` novo.
@@ -121,5 +168,5 @@ export const recuperacao = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.tipo] })],
 );
 
-// Tabelas que o Better Auth conhece. `convite` e `recuperacao` ficam de fora: o app as lê com SQL próprio.
+// Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

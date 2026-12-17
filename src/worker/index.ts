@@ -2,7 +2,10 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { env } from 'cloudflare:workers';
 import { criarAuth, type Auth } from './auth';
+import { semCache } from './pedido';
+import { criarRotasPessoas } from './rotas-pessoas';
 import { criarRotasRecuperacao } from './rotas-recuperacao';
+import { criarRotasConvites, criarRotasViagens } from './rotas-viagens';
 
 let auth: Auth | undefined;
 
@@ -23,6 +26,12 @@ try {
 
 const app = new Hono<{ Bindings: Env }>();
 
+// Os arquivos recebem os cabeçalhos de segurança de public/_headers, que não vale para as respostas do Worker.
+app.use('/api/*', async (c, next) => {
+  await next();
+  c.header('x-content-type-options', 'nosniff');
+});
+
 app.get('/api/health', (c) => c.json({ ok: true }));
 
 app.get('/api/me', async (c) => {
@@ -40,9 +49,9 @@ app.get('/api/me', async (c) => {
   return c.json({ id: sessao.user.id, nome: sessao.user.name });
 });
 
-// Limite de tentativas (Workers Rate Limiting): 30 requisições a cada 60 s por IP, somando /api/auth/* e
-// /api/recuperacao/*, exceto sair (sign-out): sem cookie de sessão válido, não consulta o banco; com ele, só
-// encerra a própria sessão (C12).
+// Limite de tentativas (Workers Rate Limiting): 30 requisições a cada 60 s por IP, somando /api/auth/*,
+// /api/recuperacao/* e /api/convites/*, exceto sair (sign-out): sem cookie de sessão válido, não consulta o banco;
+// com ele, só encerra a própria sessão (C12).
 // O contador é por local da Cloudflare, não global: é freio contra abuso, não garantia exata.
 // Em produção a Cloudflare sempre preenche CF-Connecting-IP e recusa quem tentar mandar o seu (403).
 // No `wrangler dev` o cabeçalho pode faltar; aí todas as requisições caem numa chave fixa.
@@ -64,12 +73,15 @@ const limitar: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
 app.use('/api/auth/*', limitar);
 
 // Recuperação de conta (F15). Nenhuma resposta fica em cache, nem as de erro.
-app.use('/api/recuperacao/*', async (c, next) => {
-  await next();
-  c.header('cache-control', 'no-store');
-});
+app.use('/api/recuperacao/*', semCache);
 app.use('/api/recuperacao/*', limitar);
 app.route('/api/recuperacao', criarRotasRecuperacao(obterAuth));
+
+// Viagens, membros, convites e nomes das pessoas (F14).
+app.use('/api/convites/*', semCache, limitar);
+app.route('/api/convites', criarRotasConvites(obterAuth));
+app.route('/api/viagens', criarRotasViagens(obterAuth));
+app.route('/api', criarRotasPessoas(obterAuth));
 
 // O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
 // as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).
