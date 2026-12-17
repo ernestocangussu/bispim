@@ -8,6 +8,7 @@
     "dev:client": "vite",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply bispim --local",
+    "convite": "node scripts/convite.ts",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
     "lint": "eslint .",
@@ -51,6 +52,6 @@
     "react-dom": "19.3.1"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   }
 }

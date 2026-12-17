@@ -6,6 +6,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
+import { montarContexto } from '../shared/convite';
 import { textos } from '../shared/textos';
 
 export interface Usuario {
@@ -24,12 +25,16 @@ function semConexao(): boolean {
 
 async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
   if (semConexao()) throw new ErroConta(textos.erros.semConexao);
+  let resposta: Response;
   try {
-    return await fetch(caminho, { credentials: 'same-origin', ...init });
+    resposta = await fetch(caminho, { credentials: 'same-origin', ...init });
   } catch {
     // fetch só rejeita por falha de rede.
     throw new ErroConta(textos.erros.semConexao);
   }
+  // Limite de tentativas em /api/auth/*.
+  if (resposta.status === 429) throw new ErroConta(textos.erros.muitasTentativas);
+  return resposta;
 }
 
 async function json<T>(resposta: Response): Promise<T> {
@@ -41,6 +46,7 @@ async function json<T>(resposta: Response): Promise<T> {
       code?: unknown;
     };
     if (corpo.code === 'NOME_INVALIDO' && typeof corpo.message === 'string') mensagem = corpo.message;
+    if (corpo.code === 'CONVITE_INVALIDO') mensagem = textos.erros.conviteInvalido;
   } catch {
     // corpo não é JSON
   }
@@ -82,9 +88,9 @@ export async function buscarUsuario(): Promise<Usuario | null> {
   return json<Usuario>(resposta);
 }
 
-/** Cria a conta só com passkey. O nome já deve estar validado. */
-export async function criarConta(nome: string): Promise<void> {
-  const parametros = new URLSearchParams({ context: nome });
+/** Cria a conta só com passkey e convite. O nome já deve estar validado. */
+export async function criarConta(nome: string, convite: string): Promise<void> {
+  const parametros = new URLSearchParams({ context: montarContexto(nome, convite) });
   const opcoes = await json<PublicKeyCredentialCreationOptionsJSON>(
     await chamar(`${AUTH}/passkey/generate-register-options?${parametros.toString()}`),
   );

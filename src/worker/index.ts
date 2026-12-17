@@ -39,6 +39,23 @@ app.get('/api/me', async (c) => {
   return c.json({ id: sessao.user.id, nome: sessao.user.name });
 });
 
+// Limite de tentativas (Workers Rate Limiting): 10 requisições a cada 60 s por IP em /api/auth/*,
+// exceto sair (sign-out), que não cria nada nem consulta dados (C12).
+// O contador é por local da Cloudflare, não global: é freio contra abuso, não garantia exata.
+// Em produção a Cloudflare sempre preenche CF-Connecting-IP (e sobrescreve o que o cliente mandar).
+// No `wrangler dev` o cabeçalho pode faltar; aí todas as requisições caem numa chave fixa.
+const CHAVE_SEM_IP = 'sem-ip';
+
+const ROTAS_SEM_LIMITE = new Set(['/api/auth/sign-out']);
+
+app.use('/api/auth/*', async (c, next) => {
+  if (ROTAS_SEM_LIMITE.has(c.req.path)) return next();
+  const ip = c.req.header('cf-connecting-ip') || CHAVE_SEM_IP;
+  const { success } = await c.env.LIMITE_AUTH.limit({ key: ip });
+  if (!success) return c.json({ erro: 'muitas_tentativas' }, 429);
+  await next();
+});
+
 app.on(['GET', 'POST'], '/api/auth/*', (c) => obterAuth().handler(c.req.raw));
 
 app.all('/api/*', (c) => c.json({ erro: 'nao_encontrado' }, 404));

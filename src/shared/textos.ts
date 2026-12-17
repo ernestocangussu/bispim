@@ -24,6 +24,11 @@ export const textos = {
     passkeyJaCadastrado: 'Este passkey já está cadastrado.',
     passkeyNaoFuncionou: 'O passkey não funcionou neste aparelho.',
     passkeyNaoReconhecido: 'Passkey não reconhecido.',
+    conviteInvalido: 'Convite inválido ou expirado.',
+    muitasTentativas: 'Muitas tentativas. Espere um minuto.',
+  },
+  convite: {
+    semConvite: 'Para criar uma conta, peça um convite.',
   },
   nome: {
     vazio: 'Digite seu nome.',
