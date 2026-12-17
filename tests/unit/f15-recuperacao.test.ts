@@ -1200,9 +1200,9 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
   /**
    * Conduz recuperações simultâneas passo a passo. Cada requisição para antes de gravar o passkey e antes de cada batch,
    * e só uma corre por vez: quem chega a uma parada é, com certeza, a requisição liberada (sem isso, é erro).
-   * `terceiro` só pede as opções de cadastro, e para antes de apagar as sobras.
+   * Os `terceiros` só pedem as opções de cadastro, e param antes de apagar as sobras.
    */
-  function conduzir(aparelhos: Record<string, Aparelho>, terceiro?: Aparelho) {
+  function conduzir(aparelhos: Record<string, Aparelho>, terceiros: Aparelho[] = []) {
     const proto = Object.getPrototypeOf(env.DB) as D1Database;
     const { batch, prepare } = proto;
     const novoAtor = (nome: string, aparelho: Aparelho, pedir: Ator['pedir']): Ator => ({
@@ -1216,7 +1216,7 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
       fim: null,
     });
     const atores = Object.entries(aparelhos).map(([nome, x]) => novoAtor(nome, x, () => x.verificar()));
-    const limpador = terceiro ? novoAtor('limpeza', terceiro, () => terceiro.opcoes()) : null;
+    const limpadores = terceiros.map((x) => novoAtor('limpeza', x, () => x.opcoes()));
     let correndo: Ator | null = null;
     let encerrado = false;
     async function parar(onde: 'passkey' | 'batch' | 'limpeza') {
@@ -1234,8 +1234,11 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
       const depois =
         (metodo: 'run' | 'all' | 'raw' | 'first') =>
         async (...args: unknown[]) => {
-          await parar(onde);
-          return (st[metodo] as (...a: unknown[]) => Promise<unknown>)(...args);
+          const { modo } = await parar(onde);
+          if (modo === 'falha') throw new Error(`falha simulada: ${onde} não gravou`);
+          const r = await (st[metodo] as (...a: unknown[]) => Promise<unknown>)(...args);
+          if (modo === 'perde a resposta') throw new Error(`falha simulada: ${onde} gravou e a resposta se perdeu`);
+          return r;
         };
       return {
         bind: (...v: unknown[]) => segurar(st.bind(...v), onde),
@@ -1249,8 +1252,8 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
       vi.spyOn(proto, 'prepare').mockImplementation(function (this: D1Database, sql) {
         const st = prepare.call(this, sql);
         if (/^\s*insert\s+into\s+"?passkey"?/i.test(sql)) return segurar(st, 'passkey');
-        // Só o do terceiro: os das recuperações vão dentro de um batch.
-        if (correndo && correndo === limpador && /^\s*delete\s+from\s+"?passkey"?/i.test(sql))
+        // Só o dos terceiros: os das recuperações vão dentro de um batch.
+        if (correndo && limpadores.includes(correndo) && /^\s*delete\s+from\s+"?passkey"?/i.test(sql))
           return segurar(st, 'limpeza');
         return st;
       }),
@@ -1268,7 +1271,7 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
     ];
     return {
       atores,
-      limpador,
+      limpadores,
       /** Solta a requisição até a próxima parada dela, ou até a resposta. */
       async avancar(ator: Ator, modo: Modo = 'normal') {
         if (ator.resposta) throw new Error(`${ator.nome} já terminou`);
@@ -1284,7 +1287,7 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
       },
       async fim() {
         encerrado = true;
-        await Promise.allSettled([...atores, limpador].map((x) => x?.fim));
+        await Promise.allSettled([...atores, ...limpadores].map((x) => x.fim));
         for (const e of espias) e.mockRestore();
       },
     };
@@ -1453,8 +1456,9 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
   ) {
     if (!prontas.length) prontas.push(...(await Promise.all(Array.from({ length: 8 }, preparada))));
     const { a, id, A, B, terceiro } = prontas.pop()!;
-    const c = conduzir({ A, B }, limpeza ? terceiro : undefined);
-    const { atores, limpador } = c;
+    const c = conduzir({ A, B }, limpeza ? [terceiro] : []);
+    const { atores } = c;
+    const limpador = c.limpadores[0];
     const feitos: Passo[] = [];
     const nomes: string[] = [];
     const modos = new Map<Ator, Modo[]>(atores.map((x) => [x, []]));
@@ -1718,6 +1722,280 @@ describe('Login com o passkey de uma recuperação que não terminou (P47)', () 
         /(\w) batch: perde a resposta( > (?!\1)[^>]+)* > limpeza.* > \1 desfazer: normal/.test(r.cenario),
     });
   }, 180_000);
+
+  /** Só o passkey de `quem` abre sessão; os outros recebem 401 sem cookie. */
+  async function soEntra(id: string, quem: string, aparelhos: Record<string, Aparelho>) {
+    for (const [nome, x] of Object.entries(aparelhos)) if (nome !== quem) await naoEntra(x.passkeys[0]!, nome);
+    await entra(aparelhos[quem]!.passkeys[0]!, id, quem);
+  }
+  /** Quem concluiu: 200, com a sessão entregue valendo. */
+  async function concluiu(x: Ator, id: string) {
+    expect(x.resposta!.status, `${x.nome}: ${x.resposta!.texto}`).toBe(200);
+    expect((await x.aparelho.eu()).id, `${x.nome}: sessão entregue`).toBe(id);
+  }
+  async function falhou(x: Ator, status: 403 | 500) {
+    recusou(x.resposta!, status, status === 403 ? 'CODIGO_INVALIDO' : 'ERRO_INTERNO', x.nome);
+    expect((await x.aparelho.eu()).status, `${x.nome}: sessão depois do erro`).toBe(401);
+  }
+  const idsDe = (...xs: Aparelho[]) => xs.map((x) => x.passkeys[0]!.id).sort();
+
+  for (const antes of [false, true])
+    it(`C7/C9/P52: três com o mesmo código; a que conclui perde a resposta, e as outras gravam o passkey antes do desfazer dela${antes ? ', uma delas antes do batch' : ''} → só o passkey dela entra`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const [A, B, C] = [
+        await new Aparelho().preparar(codigo),
+        await new Aparelho().preparar(codigo),
+        await new Aparelho().preparar(codigo),
+      ];
+      const c = conduzir({ A, B, C });
+      const [x, y, z] = c.atores as [Ator, Ator, Ator];
+      try {
+        for (const w of [x, y, z]) await c.avancar(w);
+        if (antes) await c.avancar(y);
+        await c.avancar(x);
+        await c.avancar(x, 'perde a resposta');
+        expect(x.batches, 'controle: o batch valeu').toEqual([true]);
+        expect(await credenciaisDe(id), 'controle: só o de quem concluiu').toEqual(idsDe(A));
+        if (!antes) await c.avancar(y);
+        await c.avancar(z);
+        expect((await credenciaisDe(id)).sort(), 'controle: antes do desfazer').toEqual(
+          antes ? idsDe(A, C) : idsDe(A, B, C),
+        );
+        await c.avancar(x);
+        expect(x.resposta, 'controle: terminou com as outras paradas').not.toBeNull();
+        // B só descobre que o código foi usado; C falha duas vezes e deixa sobra.
+        await c.avancar(y);
+        await c.avancar(y);
+        await c.avancar(z, 'falha');
+        await c.avancar(z, 'falha');
+        expect([y.batches[0], z.batches], 'controle: nenhuma outra valeu').toEqual([false, [false, false]]);
+      } finally {
+        await c.fim();
+      }
+      await concluiu(x, id);
+      await falhou(y, 403);
+      await falhou(z, 500);
+      expect((await credenciaisDe(id)).sort(), 'sobra só a de C').toEqual(idsDe(A, C));
+      expect((await a.eu()).status, 'sessão antiga').toBe(401);
+      await soEntra(id, 'A', { antigo: a, A, B, C });
+    });
+
+  it('C7/C9/P52: três com o mesmo código, e nenhuma conclui → o antigo e o código continuam valendo, e repetir resolve', async () => {
+    const { a, id, codigo } = await pessoa('Ana');
+    const [A, B, C] = [
+      await new Aparelho().preparar(codigo),
+      await new Aparelho().preparar(codigo),
+      await new Aparelho().preparar(codigo),
+    ];
+    const antes = await linhasDe(id);
+    const c = conduzir({ A, B, C });
+    const [x, y, z] = c.atores as [Ator, Ator, Ator];
+    try {
+      for (const w of [x, y, z]) await c.avancar(w);
+      for (const w of [x, y, z]) await c.avancar(w);
+      expect((await credenciaisDe(id)).sort(), 'controle: os quatro gravados').toEqual(idsDe(a, A, B, C));
+      for (const w of [x, y, z]) await c.avancar(w, 'falha');
+      await c.avancar(y, 'falha');
+      await c.avancar(x);
+      await c.avancar(z);
+    } finally {
+      await c.fim();
+    }
+    for (const w of [x, y, z]) await falhou(w, 500);
+    expect((await credenciaisDe(id)).sort(), 'sobra só a de B').toEqual(idsDe(a, B));
+    expect(await linhasDe(id), 'o código continua').toEqual(antes);
+    expect((await a.eu()).id, 'sessão antiga').toBe(id);
+    await soEntra(id, 'antigo', { antigo: a, A, B, C });
+
+    const novo = new Aparelho();
+    expect((await novo.recuperar(codigo)).status).toBe(200);
+    expect(await credenciaisDe(id)).toEqual(idsDe(novo));
+    await soEntra(id, 'novo', { antigo: a, A, B, C, novo });
+  });
+
+  for (const conclui of ['código', 'link'] as const)
+    it(`C7/C9/P52: código e link ao mesmo tempo; quem usa o ${conclui} conclui e perde a resposta, e o outro grava o passkey antes do desfazer → só um vale`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const link = await gravarLink(id);
+      const [usado, outro] = conclui === 'código' ? [codigo, link] : [link, codigo];
+      const A = await new Aparelho().preparar(usado);
+      const B = await new Aparelho().preparar(outro);
+      const c = conduzir({ A, B });
+      const [x, y] = c.atores as [Ator, Ator];
+      try {
+        await c.avancar(x);
+        await c.avancar(y);
+        await c.avancar(x);
+        await c.avancar(x, 'perde a resposta');
+        expect([x.batches, await linhasDe(id)], 'controle: valeu, e gastou o código e o link').toEqual([[true], []]);
+        await c.avancar(y);
+        expect((await credenciaisDe(id)).sort(), 'controle: antes do desfazer').toEqual(idsDe(A, B));
+        await c.avancar(x);
+        while (!y.resposta) await c.avancar(y);
+        expect(y.batches[0], 'controle: o outro não valeu').toBe(false);
+      } finally {
+        await c.fim();
+      }
+      await concluiu(x, id);
+      await falhou(y, 403);
+      expect(await credenciaisDe(id)).toEqual(idsDe(A));
+      await soEntra(id, 'A', { antigo: a, A, B });
+    });
+
+  // A ordem de gravação e a data podem divergir: a idade da limpeza é pela data.
+  for (const velha of ['gravada primeiro', 'gravada depois'] as const)
+    it(`C9/P52: uma sobra de 20 segundos (${velha}) e outra de 5 → a limpeza só apaga a velha; nenhuma entra; repetir conclui`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const A = await new Aparelho().preparar(codigo);
+      const B = await new Aparelho().preparar(codigo);
+      const c = conduzir({ A, B });
+      try {
+        for (const x of c.atores) {
+          await c.avancar(x);
+          await c.avancar(x);
+          await c.avancar(x, 'falha');
+          await c.avancar(x, 'falha');
+        }
+      } finally {
+        await c.fim();
+      }
+      expect((await credenciaisDe(id)).sort(), 'controle: duas sobras').toEqual(idsDe(a, A, B));
+      const [sai, fica] = velha === 'gravada primeiro' ? [A, B] : [B, A];
+      await datar(a.passkeys[0]!.id, 60 * MIN);
+      await datar(sai.passkeys[0]!.id, 20_000);
+      await datar(fica.passkeys[0]!.id, 5_000);
+      const novo = new Aparelho();
+      expect((await novo.consultar(codigo)).status).toBe(200);
+      const o = await novo.opcoes();
+      expect(o.status, o.texto).toBe(200);
+      expect(excluidos(o)).toEqual(idsDe(a, fica));
+      expect((await credenciaisDe(id)).sort()).toEqual(idsDe(a, fica));
+      await soEntra(id, 'antigo', { antigo: a, A, B });
+      expect((await novo.verificar()).status).toBe(200);
+      expect(await credenciaisDe(id)).toEqual(idsDe(novo));
+      await soEntra(id, 'novo', { antigo: a, A, B, novo });
+    });
+
+  for (const caso of ['antes e depois do batch que vale', 'as duas depois do batch que vale'] as const)
+    it(`C7/C9/P52: duas limpezas na mesma corrida, ${caso}, com resposta perdida → quem concluiu nunca perde o passkey`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const [A, B, L, M] = [
+        await new Aparelho().preparar(codigo),
+        await new Aparelho().preparar(codigo),
+        new Aparelho(),
+        new Aparelho(),
+      ];
+      for (const t of [L, M]) expect((await t.consultar(codigo)).status).toBe(200);
+      const c = conduzir({ A, B }, [L, M]);
+      const [x, y] = c.atores as [Ator, Ator];
+      const [l, m] = c.limpadores as [Ator, Ator];
+      try {
+        await c.avancar(x);
+        await c.avancar(y);
+        for (const t of [l, m]) {
+          await daquiA(11_000, () => c.avancar(t));
+          expect(t.parado, 'controle: parada antes de apagar').toBe('limpeza');
+        }
+        await c.avancar(y);
+        if (caso === 'antes e depois do batch que vale') {
+          await c.avancar(l);
+          expect(await credenciaisDe(id), 'a primeira limpeza apaga o de B').toEqual(idsDe(a));
+        }
+        await c.avancar(x);
+        await c.avancar(x, 'perde a resposta');
+        expect(x.batches, 'controle: o batch valeu').toEqual([true]);
+        if (!l.resposta) await c.avancar(l);
+        await c.avancar(m);
+        expect(await credenciaisDe(id), 'depois das duas limpezas').toEqual(idsDe(A));
+        await c.avancar(x);
+        while (!y.resposta) await c.avancar(y);
+        expect(y.batches[0], 'controle: B não valeu').toBe(false);
+      } finally {
+        await c.fim();
+      }
+      await concluiu(x, id);
+      await falhou(y, 403);
+      for (const t of [l, m]) expect(cookiesDeSessao(t.resposta!), 'limpeza com cookie de sessão').toEqual([]);
+      expect(await credenciaisDe(id)).toEqual(idsDe(A));
+      await soEntra(id, 'A', { antigo: a, A, B });
+    });
+
+  for (const modo of ['falha', 'perde a resposta'] as const) {
+    it(`C9/P52: a limpeza ${modo === 'falha' ? 'falha sem gravar' : 'grava e perde a resposta'} → nada indevido muda, nenhuma sessão sai, e repetir conclui`, async () => {
+      const { a, novo: B, id, codigo, antigo } = await comSobra();
+      const L = new Aparelho();
+      expect((await L.consultar(codigo)).status).toBe(200);
+      const antes = await linhasDaPessoa(id);
+      const c = conduzir({}, [L]);
+      const l = c.limpadores[0]!;
+      try {
+        await daquiA(11_000, () => c.avancar(l));
+        expect(l.parado, 'controle: parada antes de apagar').toBe('limpeza');
+        await c.avancar(l, modo);
+      } finally {
+        await c.fim();
+      }
+      expect(cookiesDeSessao(l.resposta!)).toEqual([]);
+      expect((await L.eu()).status).toBe(401);
+      const depois = await linhasDaPessoa(id);
+      expect([depois[0], depois[2], depois[3]], 'conta, sessões e código iguais').toEqual([
+        antes[0],
+        antes[2],
+        antes[3],
+      ]);
+      expect(depois[1], 'passkeys').toEqual(
+        modo === 'falha'
+          ? antes[1]
+          : (antes[1] as { credential_id: string }[]).filter((p) => p.credential_id === antigo.id),
+      );
+      expect((await a.eu()).id, 'sessão antiga').toBe(id);
+      await soEntra(id, 'antigo', { antigo: a, B });
+
+      await daquiA(11_000, async () => {
+        const o = await L.opcoes();
+        expect(o.status, o.texto).toBe(200);
+        expect(excluidos(o)).toEqual([antigo.id]);
+        expect((await L.verificar()).status).toBe(200);
+      });
+      expect(await credenciaisDe(id)).toEqual(idsDe(L));
+      await soEntra(id, 'L', { antigo: a, B, L });
+    });
+
+    it(`C7/C9/P52: a limpeza ${modo === 'falha' ? 'falha sem gravar' : 'grava e perde a resposta'} entre o batch sem resposta e o desfazer → quem concluiu fica com a conta`, async () => {
+      const { a, id, codigo } = await pessoa('Ana');
+      const A = await new Aparelho().preparar(codigo);
+      const B = await new Aparelho().preparar(codigo);
+      const L = new Aparelho();
+      expect((await L.consultar(codigo)).status).toBe(200);
+      const c = conduzir({ A, B }, [L]);
+      const [x, y] = c.atores as [Ator, Ator];
+      const l = c.limpadores[0]!;
+      try {
+        await c.avancar(x);
+        await c.avancar(y);
+        await daquiA(11_000, () => c.avancar(l));
+        expect(l.parado, 'controle: parada antes de apagar').toBe('limpeza');
+        await c.avancar(x);
+        await c.avancar(x, 'perde a resposta');
+        await c.avancar(y);
+        expect((await credenciaisDe(id)).sort(), 'controle: antes da limpeza').toEqual(idsDe(A, B));
+        await c.avancar(l, modo);
+        expect((await credenciaisDe(id)).sort(), 'depois da limpeza').toEqual(
+          modo === 'falha' ? idsDe(A, B) : idsDe(A),
+        );
+        await c.avancar(x);
+        while (!y.resposta) await c.avancar(y);
+      } finally {
+        await c.fim();
+      }
+      await concluiu(x, id);
+      await falhou(y, 403);
+      expect(cookiesDeSessao(l.resposta!)).toEqual([]);
+      expect((await L.eu()).status).toBe(401);
+      expect(await credenciaisDe(id)).toEqual(idsDe(A));
+      await soEntra(id, 'A', { antigo: a, A, B });
+    });
+  }
 });
 
 describe('C10: respostas idênticas e limite por IP', () => {
