@@ -3,10 +3,54 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "vite build",
+    "dev": "vite build && wrangler dev",
+    "dev:client": "vite",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply bispim --local",
+    "cf-typegen": "wrangler types",
+    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "check": "npm run typecheck && npm run lint && npm run format:check",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "vite build && vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "e2e:server": "vite build && rm -rf .wrangler/e2e-state && wrangler d1 migrations apply bispim --local --persist-to .wrangler/e2e-state && wrangler dev --persist-to .wrangler/e2e-state --port 8787 --var RP_ID:localhost --var ORIGIN:http://localhost:8787 --var BETTER_AUTH_SECRET:segredo-de-teste-e2e-com-mais-de-32-caracteres",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0"
+    "@cloudflare/vitest-plugin": "1.12.0",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "^1.66.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vitest": "4.1.12",
+    "wrangler": "4.174.0"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "1.7.30",
+    "@simplewebauthn/browser": "13.3.0",
+    "better-auth": "1.7.30",
+    "drizzle-orm": "0.45.4",
+    "hono": "5.0.3",
+    "konsta": "5.6.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

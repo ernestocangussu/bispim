@@ -1,0 +1,7 @@
+dist/
+.wrangler/
+playwright-report/
+test-results/
+migrations/meta/
+worker-configuration.d.ts
+package-lock.json
