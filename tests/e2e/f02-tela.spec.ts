@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   contarUsuariosComNome,
   convitePorToken,
+  estourarLimite,
   expect,
   gerarConvite,
   me,
@@ -60,9 +61,7 @@ test.describe('C8: limite de tentativas na tela', () => {
   }) => {
     await page.goto('/');
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-    await page.evaluate(async () => {
-      for (let i = 0; i < 12; i++) await fetch('/api/auth/passkey/generate-authenticate-options');
-    });
+    await estourarLimite(page);
     await page.getByTestId('entrar').click();
     await expect(page.getByTestId('erro')).toHaveText('Muitas tentativas. Espere um minuto.');
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
@@ -77,9 +76,7 @@ test.describe('C8: limite de tentativas na tela', () => {
     const c = await gerarConvite();
     await page.goto(c.caminho);
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-    await page.evaluate(async () => {
-      for (let i = 0; i < 12; i++) await fetch('/api/auth/passkey/generate-authenticate-options');
-    });
+    await estourarLimite(page);
     await page.getByTestId('campo-nome').fill(nomeUnico('Ana'));
     await page.getByTestId('criar-conta').click();
     await expect(page.getByTestId('erro')).toHaveText('Muitas tentativas. Espere um minuto.');

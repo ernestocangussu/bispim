@@ -18,7 +18,7 @@ import { test as base, expect, type BrowserContext, type CDPSession, type Page }
 
 const exec = promisify(execFile);
 
-/** IP fictício e aleatório para o limite de tentativas (F02: 10 req/60 s por IP em /api/auth/*). */
+/** IP fictício e aleatório para o limite de tentativas (F02: 30 req/60 s por IP em /api/auth/*). */
 export function ipAleatorio(): string {
   const [a, b, c] = randomBytes(3);
   return `10.${a}.${b}.${c! || 1}`;
@@ -42,6 +42,34 @@ export async function trocarIp(page: Page): Promise<string> {
   const ip = ipAleatorio();
   await page.context().setExtraHTTPHeaders({ 'CF-Connecting-IP': ip });
   return ip;
+}
+
+/** F02, C8: requisições por IP a cada 60 s em /api/auth/*. */
+export const LIMITE_POR_MINUTO = 30;
+
+/**
+ * O simulador local do limite conta por minuto cheio do relógio. Perto da virada, espera o próximo minuto,
+ * para as requisições do teste caírem todas na mesma janela.
+ */
+export async function aguardarJanela(folgaMs = 10_000): Promise<void> {
+  const resta = 60_000 - (Date.now() % 60_000);
+  if (resta < folgaMs) await new Promise((ok) => setTimeout(ok, resta + 100));
+}
+
+/** Faz requisições a /api/auth/* pela página (com o IP do contexto) até receber 429; devolve os status. */
+export async function estourarLimite(page: Page): Promise<number[]> {
+  await aguardarJanela();
+  const status = await page.evaluate(async (maximo) => {
+    const lista: number[] = [];
+    for (let i = 0; i < maximo; i++) {
+      const r = await fetch('/api/auth/passkey/generate-authenticate-options');
+      lista.push(r.status);
+      if (r.status === 429) break;
+    }
+    return lista;
+  }, LIMITE_POR_MINUTO + 5);
+  expect(status.at(-1), `respostas: ${status.join(',')}`).toBe(429);
+  return status;
 }
 
 export interface Convite {

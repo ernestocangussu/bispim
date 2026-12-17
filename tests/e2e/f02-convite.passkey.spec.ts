@@ -5,6 +5,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test';
 import {
   abrir,
   abrirComConvite,
+  aguardarJanela,
   aspas,
   autenticadorVirtual,
   cancelarPrompts,
@@ -12,11 +13,13 @@ import {
   contarUsuariosComNome,
   convitePorToken,
   criarConta,
+  estourarLimite,
   expect,
   gerarConvite,
   gerarConvitePeloComando,
   hashesDoToken,
   ipAleatorio,
+  LIMITE_POR_MINUTO,
   me,
   nomeUnico,
   NOME_FALHA_PASSKEY,
@@ -366,16 +369,17 @@ test.describe('C7: cadastros concorrentes com o mesmo convite', () => {
 });
 
 test.describe('C8: limite de tentativas', () => {
-  test('C8: 11ª requisição em 60 s do mesmo IP → 429 muitas_tentativas em /api/auth/*; /api/me e /api/health seguem', async ({
+  test('C8: 31ª requisição em 60 s do mesmo IP → 429 muitas_tentativas em /api/auth/*; /api/me e /api/health seguem', async ({
     page,
   }) => {
-    for (let i = 1; i <= 10; i++) {
+    await aguardarJanela();
+    for (let i = 1; i <= LIMITE_POR_MINUTO; i++) {
       const r = await page.request.get('/api/auth/passkey/generate-authenticate-options');
       expect(r.status(), `requisição ${i}`).not.toBe(429);
     }
-    const r11 = await page.request.get('/api/auth/passkey/generate-authenticate-options');
-    expect(r11.status()).toBe(429);
-    expect(await r11.json()).toEqual({ erro: 'muitas_tentativas' });
+    const r31 = await page.request.get('/api/auth/passkey/generate-authenticate-options');
+    expect(r31.status()).toBe(429);
+    expect(await r31.json()).toEqual({ erro: 'muitas_tentativas' });
     const reg = await page.request.get(
       `/api/auth/passkey/generate-register-options?${new URLSearchParams({ context: contexto('Ana', tokenDesconhecido()) })}`,
     );
@@ -390,13 +394,14 @@ test.describe('C8: limite de tentativas', () => {
 
   test('C8: o limite conta também generate-register-options (cadastro) e é por IP', async ({ page, playwright }) => {
     const q = () => new URLSearchParams({ context: contexto('Ana', tokenDesconhecido()) });
-    for (let i = 1; i <= 10; i++) {
+    await aguardarJanela();
+    for (let i = 1; i <= LIMITE_POR_MINUTO; i++) {
       const r = await page.request.get(`/api/auth/passkey/generate-register-options?${q()}`);
       expect(r.status(), `requisição ${i}`).toBe(403);
     }
-    const r11 = await page.request.get(`/api/auth/passkey/generate-register-options?${q()}`);
-    expect(r11.status()).toBe(429);
-    expect(await r11.json()).toEqual({ erro: 'muitas_tentativas' });
+    const r31 = await page.request.get(`/api/auth/passkey/generate-register-options?${q()}`);
+    expect(r31.status()).toBe(429);
+    expect(await r31.json()).toEqual({ erro: 'muitas_tentativas' });
     // Outro IP não é afetado.
     const outro = await playwright.request.newContext({
       baseURL: test.info().project.use.baseURL,
@@ -413,9 +418,7 @@ test.describe('C8: limite de tentativas', () => {
     await autenticadorVirtual(page);
     const c = await abrirComConvite(page);
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-    await page.evaluate(async () => {
-      for (let i = 0; i < 12; i++) await fetch('/api/auth/passkey/generate-authenticate-options');
-    });
+    await estourarLimite(page);
     const nome = nomeUnico('Ana');
     await tentarCriarComErro(page, nome, 'Muitas tentativas. Espere um minuto.');
     expect(await contarUsuariosComNome(nome)).toBe(0);
@@ -598,19 +601,6 @@ test.describe('C11: comando convite', () => {
     expect(await contarConvites(null)).toBe(antes);
   });
 });
-
-/** Faz requisições a /api/auth/* pela página (com o IP do contexto) até receber 429. */
-async function estourarLimite(page: Page): Promise<number[]> {
-  return page.evaluate(async () => {
-    const status: number[] = [];
-    for (let i = 0; i < 15; i++) {
-      const r = await fetch('/api/auth/passkey/generate-authenticate-options');
-      status.push(r.status);
-      if (r.status === 429) break;
-    }
-    return status;
-  });
-}
 
 const statusAuth = (page: Page) =>
   page.evaluate(async () => (await fetch('/api/auth/passkey/generate-authenticate-options')).status);
