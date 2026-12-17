@@ -163,8 +163,10 @@ interface Situacao {
   barrado: number;
 }
 
+type Chave = 'id' | 'token_hash';
+
 /** ?1 = id ou hash do token; ?2 = pessoa ('' sem sessão). */
-const situacaoPor = (chave: 'id' | 'token_hash') => `SELECT c.viagem_id AS viagemId, v.nome AS viagem,
+const situacaoPor = (chave: Chave) => `SELECT c.viagem_id AS viagemId, v.nome AS viagem,
     autor.name AS convidadoPor, (c.viagem_id IS NULL AND ${CRIA_CONTA}) AS doTerminal,
     ${DISPONIVEL_PARA_MIM} AS disponivel, c.usado_por = ?2 AS meu,
     (eu.user_id IS NOT NULL AND eu.saiu_em IS NULL) AS ativo, coalesce(eu.saiu_em >= c.criado_em, 0) AS barrado
@@ -204,23 +206,23 @@ export type Entrada = { viagemId: string } | { erro: 'convite_invalido' | 'ja_pa
  * de criar a conta com o convite reservado. A leitura vem antes das escritas e só explica o resultado: quem
  * decide são as condições dos dois comandos.
  */
-export async function entrarNaViagem(db: D1Database, conviteId: string, userId: string): Promise<Entrada> {
+async function entrarPor(db: D1Database, chave: Chave, valor: string, userId: string): Promise<Entrada> {
   const [leitura, , entrou] = await db.batch([
-    db.prepare(situacaoPor('id')).bind(conviteId, userId),
+    db.prepare(situacaoPor(chave)).bind(valor, userId),
     db
       .prepare(
         `UPDATE convite AS c SET usado_em = coalesce(c.usado_em, ${AGORA}), usado_por = ?2
-         WHERE c.id = ?1 AND ${POSSO_ENTRAR}`,
+         WHERE c.${chave} = ?1 AND ${POSSO_ENTRAR}`,
       )
-      .bind(conviteId, userId),
+      .bind(valor, userId),
     // Gastar o convite não muda a condição: agora ele é "reservado por mim".
     db
       .prepare(
         `INSERT INTO membro (viagem_id, user_id, entrou_em)
-         SELECT c.viagem_id, ?2, ${AGORA} FROM convite c WHERE c.id = ?1 AND c.usado_por = ?2 AND ${POSSO_ENTRAR}
+         SELECT c.viagem_id, ?2, ${AGORA} FROM convite c WHERE c.${chave} = ?1 AND c.usado_por = ?2 AND ${POSSO_ENTRAR}
          ON CONFLICT (viagem_id, user_id) DO UPDATE SET entrou_em = excluded.entrou_em, saiu_em = NULL`,
       )
-      .bind(conviteId, userId),
+      .bind(valor, userId),
   ]);
   const s = leitura?.results[0] as Situacao | undefined;
   if (!s?.viagemId) return { erro: 'convite_invalido' };
@@ -229,8 +231,11 @@ export async function entrarNaViagem(db: D1Database, conviteId: string, userId: 
   return { erro: s.ativo ? 'ja_participa' : 'viagem_cheia' };
 }
 
+/** Para quem acabou de criar a conta com o convite reservado. */
+export const entrarNaViagem = (db: D1Database, conviteId: string, userId: string) =>
+  entrarPor(db, 'id', conviteId, userId);
+
 export async function aceitarConvite(db: D1Database, bruto: unknown, userId: string): Promise<Entrada> {
   const hash = await hashDoConvite(bruto);
-  const id = hash && (await db.prepare('SELECT id FROM convite WHERE token_hash = ?1').bind(hash).first<string>('id'));
-  return id ? entrarNaViagem(db, id, userId) : { erro: 'convite_invalido' };
+  return hash ? entrarPor(db, 'token_hash', hash, userId) : { erro: 'convite_invalido' };
 }

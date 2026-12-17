@@ -1,22 +1,18 @@
 // Parte comum das rotas do app: sessão, origem, cache e corpo do pedido.
 import type { MiddlewareHandler } from 'hono';
 import type { Auth } from './auth';
+import { lerSessao } from './sessao';
 
 export interface ComSessao {
   Bindings: Env;
   Variables: { userId: string };
 }
 
-/** Sem renovar: quem renova a sessão é GET /api/me. */
-export function lerSessao(auth: Auth, req: Request) {
-  return auth.api.getSession({ headers: req.headers, query: { disableRefresh: true, disableCookieCache: true } });
-}
-
 export function exigirSessao(obterAuth: () => Auth): MiddlewareHandler<ComSessao> {
   return async (c, next) => {
-    const sessao = await lerSessao(obterAuth(), c.req.raw);
+    const sessao = await lerSessao(obterAuth(), c.env, c.req.raw);
     if (!sessao) return c.json({ erro: 'sem_sessao' }, 401);
-    c.set('userId', sessao.user.id);
+    c.set('userId', sessao.userId);
     await next();
   };
 }

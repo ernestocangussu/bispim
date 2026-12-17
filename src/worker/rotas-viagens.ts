@@ -4,7 +4,8 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
-import { exigirOrigem, exigirSessao, lerCampos, lerSessao, lerTexto, semCache, type ComSessao } from './pedido';
+import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { lerSessao } from './sessao';
 import {
   abrirViagem,
   cancelarConvite,
@@ -138,8 +139,8 @@ export function criarRotasConvites(obterAuth: () => Auth) {
   rotas.post('/consultar', async (c) => {
     const token = await lerTexto(c.req.raw, 'token');
     if (token === null) return c.json({ erro: 'corpo_invalido' }, 400);
-    const sessao = await lerSessao(obterAuth(), c.req.raw);
-    const convite = await consultarConvite(c.env.DB, token, sessao?.user.id ?? null);
+    const sessao = await lerSessao(obterAuth(), c.env, c.req.raw);
+    const convite = await consultarConvite(c.env.DB, token, sessao?.userId ?? null);
     return convite ? c.json(convite) : c.json({ erro: 'convite_invalido' }, 404);
   });
 
