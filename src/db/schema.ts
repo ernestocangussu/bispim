@@ -1,7 +1,7 @@
 // Tabelas do Better Auth (núcleo + plugin de passkey) e do app para D1/SQLite.
 // As chaves em TypeScript seguem os nomes de campo do Better Auth; as colunas usam snake_case.
 // Datas em milissegundos UTC.
-import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const agora = () => new Date();
 
@@ -15,6 +15,8 @@ export const user = sqliteTable('user', {
   image: text('image'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(agora),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(agora),
+  // Última recuperação da conta (F15), em ms. O Better Auth não conhece o campo: só o SQL do app o grava.
+  recuperadaEm: integer('recuperada_em'),
 });
 
 export const session = sqliteTable(
@@ -69,6 +71,8 @@ export const verification = sqliteTable(
   (t) => [index('verification_identifier_idx').on(t.identifier)],
 );
 
+// A ordem de gravação (rowid) decide qual passkey vale durante uma recuperação (worker/recuperacao.ts).
+// Ao recriar ou importar esta tabela, copiar com ORDER BY rowid.
 export const passkey = sqliteTable(
   'passkey',
   {
@@ -100,5 +104,22 @@ export const convite = sqliteTable('convite', {
   usadoPor: text('usado_por').references(() => user.id, { onDelete: 'set null' }),
 });
 
-// Tabelas que o Better Auth conhece. `convite` fica de fora: o app a lê com SQL próprio.
+// Recuperação de conta (F15). Guarda só o hash SHA-256 do código. Usado = linha apagada.
+// Uma linha por pessoa e tipo: gerar outro código troca a linha, com `id` novo.
+export const recuperacao = sqliteTable(
+  'recuperacao',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    tipo: text('tipo', { enum: ['codigo', 'link'] }).notNull(),
+    id: text('id').notNull().unique(),
+    codigoHash: text('codigo_hash').notNull().unique(),
+    criadoEm: integer('criado_em').notNull(),
+    expiraEm: integer('expira_em'), // null = sem prazo
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.tipo] })],
+);
+
+// Tabelas que o Better Auth conhece. `convite` e `recuperacao` ficam de fora: o app as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

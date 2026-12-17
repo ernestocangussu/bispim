@@ -16,15 +16,33 @@ import {
   lerContextoServidor,
   montarContextoServidor,
 } from './convite';
+import {
+  apagarCookie,
+  apagarSobras,
+  concluirRecuperacao,
+  contaARecuperar,
+  desfazerRecuperacao,
+  donoDoPasskey,
+  lerContextoRecuperacao,
+  lerCookie,
+  montarContextoRecuperacao,
+  passkeyExiste,
+  pedeRecuperacao,
+  sessaoDoLoginVale,
+  type RecuperacaoEmAndamento,
+} from './recuperacao';
 
 const DIA = 60 * 60 * 24;
 
 const ROTA_OPCOES_CADASTRO = '/passkey/generate-register-options';
 const ROTA_VERIFICAR_CADASTRO = '/passkey/verify-registration';
+const ROTA_VERIFICAR_LOGIN = '/passkey/verify-authentication';
 
 function conviteInvalido(): APIError {
   return new APIError('FORBIDDEN', { message: textos.erros.conviteInvalido, code: 'CONVITE_INVALIDO' });
 }
+
+const ERRO_CODIGO = { message: textos.erros.codigoInvalido, code: 'CODIGO_INVALIDO' };
 
 /**
  * Corpo de verify-registration como o app o envia: só `response` e `createSession: true`. O plugin
@@ -54,6 +72,36 @@ export interface ConfigAuth {
   BETTER_AUTH_SECRET: string;
 }
 
+/**
+ * Conclui a recuperação depois que o plugin gravou o passkey e a sessão, ou desfaz os dois (F15).
+ * Devolve null se valeu, ou o status do erro.
+ */
+async function concluirOuDesfazer(
+  db: D1Database,
+  recuperacao: RecuperacaoEmAndamento,
+  tokenNovo: string | undefined,
+): Promise<403 | 500 | null> {
+  let falha: 403 | 500 = 500;
+  let semResposta = false;
+  try {
+    if (tokenNovo) {
+      if (await concluirRecuperacao(db, recuperacao, tokenNovo)) return null;
+      falha = 403;
+    }
+  } catch (erro) {
+    semResposta = true;
+    console.error('Falha ao concluir a recuperação', erro);
+  }
+  try {
+    const desfez = await desfazerRecuperacao(db, recuperacao, tokenNovo);
+    // O batch tinha sido gravado; só a resposta dele se perdeu.
+    if (!desfez && semResposta) return null;
+  } catch (erro) {
+    console.error('Falha ao desfazer recuperação incompleta', erro);
+  }
+  return falha;
+}
+
 export function criarAuth(env: ConfigAuth) {
   const db = drizzle(env.DB, { schema });
 
@@ -61,6 +109,8 @@ export function criarAuth(env: ConfigAuth) {
   // terminaram (passkey e sessão). A chave é o contexto da requisição no Better Auth, o mesmo
   // objeto que chega em afterVerification e no hook `after` da mesma requisição.
   const cadastrosEmAndamento = new WeakMap<object, { userId: string; conviteId: string }>();
+  // O mesmo para as recuperações de conta (F15), que não criam usuário.
+  const recuperacoesEmAndamento = new WeakMap<object, RecuperacaoEmAndamento>();
 
   return betterAuth({
     appName: 'Bispim',
@@ -103,6 +153,12 @@ export function criarAuth(env: ConfigAuth) {
           return;
         }
         const query = (ctx.query ?? {}) as Record<string, unknown>;
+        // F15: o cliente só sinaliza; a linha do código vem do cookie que o servidor assinou.
+        if (pedeRecuperacao(query.context)) {
+          const recuperacaoId = await lerCookie(ctx.headers?.get('cookie'), env.BETTER_AUTH_SECRET);
+          if (!recuperacaoId) throw new APIError('FORBIDDEN', ERRO_CODIGO);
+          return { context: { query: { ...query, context: montarContextoRecuperacao(recuperacaoId) } } };
+        }
         const dados = lerContexto(query.context);
         const conviteId = dados ? await idDoConviteDisponivel(env.DB, dados.convite) : null;
         return { context: { query: { ...query, context: montarContextoServidor(dados?.nome, conviteId) } } };
@@ -111,7 +167,40 @@ export function criarAuth(env: ConfigAuth) {
       // o passkey ou a sessão), apaga o usuário e libera o convite. O plugin transforma qualquer
       // erro dessa etapa em APIError, e o Better Auth roda os hooks `after` também com erro.
       after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === ROTA_VERIFICAR_LOGIN) {
+          const token = ctx.context.newSession?.session.token;
+          if (!token) return;
+          const usado = (ctx.body as { response?: { id?: unknown } } | undefined)?.response?.id;
+          if (await sessaoDoLoginVale(env.DB, token, String(usado))) return;
+          ctx.context.responseHeaders?.delete('set-cookie');
+          return Response.json(
+            { message: textos.erros.passkeyNaoReconhecido, code: 'PASSKEY_NOT_FOUND' },
+            { status: 401 },
+          );
+        }
         if (ctx.path !== ROTA_VERIFICAR_CADASTRO) return;
+        const recuperacao = recuperacoesEmAndamento.get(ctx.context);
+        if (recuperacao) {
+          recuperacoesEmAndamento.delete(ctx.context);
+          const retorno: unknown = ctx.context.returned;
+          const plugin = isAPIError(retorno) || retorno instanceof Error ? 'falhou' : 'gravou';
+          // Se o plugin falhou entre o passkey e a sessão, não há o que concluir: só desfaz.
+          const falha = await concluirOuDesfazer(
+            env.DB,
+            recuperacao,
+            plugin === 'gravou' ? ctx.context.newSession?.session.token : undefined,
+          );
+          if (falha === null) {
+            ctx.setHeader('set-cookie', apagarCookie(env.ORIGIN));
+            return;
+          }
+          // Um erro lançado aqui sairia com o status 200 e o Set-Cookie da sessão, que o plugin já definiu.
+          // Por isso o cabeçalho é limpo e a resposta de erro vai pronta.
+          ctx.context.responseHeaders?.delete('set-cookie');
+          if (plugin === 'falhou') return;
+          const corpo = falha === 403 ? ERRO_CODIGO : { message: textos.erros.generico, code: 'ERRO_INTERNO' };
+          return Response.json(corpo, { status: falha });
+        }
         const cadastro = cadastrosEmAndamento.get(ctx.context);
         if (!cadastro) return;
         cadastrosEmAndamento.delete(ctx.context);
@@ -133,6 +222,14 @@ export function criarAuth(env: ConfigAuth) {
           residentKey: 'required',
           userVerification: 'required', // Face ID ou código do aparelho em todo cadastro e login
         },
+        authentication: {
+          // Com sessão, entrar só confirma a conta atual: o passkey de outra não troca a sessão (F15, C2).
+          afterVerification: async ({ ctx, clientData }) => {
+            const sessao = await getSessionFromCtx(ctx, { disableRefresh: true, disableCookieCache: true });
+            if (!sessao || (await donoDoPasskey(env.DB, clientData.id)) === sessao.user.id) return;
+            throw new APIError('FORBIDDEN', { message: textos.erros.jaConectado, code: 'OUTRA_CONTA' });
+          },
+        },
         registration: {
           requireSession: false,
           // Cadastro passkey-first, só com convite. O cliente manda `context` = {"nome", "convite"};
@@ -141,6 +238,15 @@ export function criarAuth(env: ConfigAuth) {
           // consumido, depois que o passkey é verificado (afterVerification).
           // Com sessão, o hook `before` já recusou o pedido.
           resolveUser: async ({ context }) => {
+            // Recuperação (F15): a conta é a da linha do código. O plugin lista os passkeys dela em
+            // excludeCredentials, e o aparelho que ainda tem um deles avisa.
+            const recuperacaoId = lerContextoRecuperacao(context);
+            if (recuperacaoId) {
+              const conta = await contaARecuperar(env.DB, recuperacaoId);
+              if (!conta) throw new APIError('FORBIDDEN', ERRO_CODIGO);
+              await apagarSobras(env.DB, conta.userId);
+              return { id: conta.userId, name: conta.nome, displayName: conta.nome };
+            }
             const dados = lerContextoServidor(context);
             if (!dados?.conviteId) throw conviteInvalido();
             const resultado = validarNome(dados.nome);
@@ -154,7 +260,20 @@ export function criarAuth(env: ConfigAuth) {
             };
           },
           // `context` aqui é o que o servidor guardou ao gerar as opções (já sem o token).
-          afterVerification: async ({ ctx, user, context }) => {
+          afterVerification: async ({ ctx, user, context, verification }) => {
+            // Única exceção à regra de que o usuário não pode existir, e só pelo contexto do servidor.
+            const recuperacaoId = lerContextoRecuperacao(context);
+            if (recuperacaoId) {
+              const credentialId = verification.registrationInfo?.credential.id;
+              const conta = await contaARecuperar(env.DB, recuperacaoId);
+              if (!conta || conta.userId !== user.id) throw new APIError('FORBIDDEN', ERRO_CODIGO);
+              // Um passkey que já existe não pode ser tratado como novo: o desfazer o apagaria.
+              if (!credentialId || (await passkeyExiste(env.DB, credentialId))) {
+                throw new APIError('BAD_REQUEST', { message: textos.erros.generico, code: 'PASSKEY_JA_CADASTRADO' });
+              }
+              recuperacoesEmAndamento.set(ctx.context, { recuperacaoId, userId: user.id, credentialId });
+              return { userId: user.id };
+            }
             // O id nasce em resolveUser; se já existe, não é um cadastro novo (C12 da F00).
             if (await ctx.context.internalAdapter.findUserById(user.id)) throw jaConectado();
             const conviteId = lerContextoServidor(context)?.conviteId;

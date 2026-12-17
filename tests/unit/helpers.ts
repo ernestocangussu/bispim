@@ -113,7 +113,7 @@ export function ip(): string {
 /** Conteúdo inteiro das tabelas do app, para provar que nada mudou. */
 export async function retrato(): Promise<Record<string, unknown[]>> {
   const r: Record<string, unknown[]> = {};
-  for (const t of ['user', 'session', 'account', 'verification', 'passkey', 'convite'])
+  for (const t of ['user', 'session', 'account', 'verification', 'passkey', 'convite', 'recuperacao'])
     r[t] = (await env.DB.prepare(`SELECT * FROM "${t}" ORDER BY id`).all()).results;
   return r;
 }

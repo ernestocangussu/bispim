@@ -17,8 +17,20 @@ export interface Usuario {
 /** Erro com mensagem pronta para a tela. */
 export class ErroConta extends Error {}
 
+/** A pessoa cancelou o prompt do passkey, ou ele expirou. */
+export class ErroCancelado extends ErroConta {}
+
 /** O servidor já tem sessão para este navegador (ex.: a pessoa entrou em outra aba). */
 export class ErroJaConectado extends ErroConta {}
+
+/** A sessão não é mais a que a tela mostrava: saiu, venceu ou é de outra conta. */
+export class ErroSessaoMudou extends ErroConta {}
+
+/** Código de recuperação errado, usado ou vencido, ou consulta feita há mais de 10 minutos. */
+export class ErroCodigoInvalido extends ErroConta {}
+
+/** O aparelho já tem um passkey desta conta. */
+export class ErroPasskeyJaCadastrado extends ErroConta {}
 
 const AUTH = '/api/auth';
 
@@ -26,7 +38,7 @@ function semConexao(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
-async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
+export async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
   if (semConexao()) throw new ErroConta(textos.erros.semConexao);
   let resposta: Response;
   try {
@@ -35,15 +47,15 @@ async function chamar(caminho: string, init?: RequestInit): Promise<Response> {
     // fetch só rejeita por falha de rede.
     throw new ErroConta(textos.erros.semConexao);
   }
-  // Limite de tentativas em /api/auth/*.
+  // Limite de tentativas em /api/auth/* e /api/recuperacao/*.
   if (resposta.status === 429) throw new ErroConta(textos.erros.muitasTentativas);
   return resposta;
 }
 
-async function json<T>(resposta: Response): Promise<T> {
+export async function json<T>(resposta: Response): Promise<T> {
   if (resposta.ok) return (await resposta.json()) as T;
   let mensagem: string = textos.erros.generico;
-  let jaConectado = false;
+  let codigo: unknown;
   try {
     const corpo = (await resposta.json()) as {
       message?: unknown;
@@ -51,15 +63,16 @@ async function json<T>(resposta: Response): Promise<T> {
     };
     if (corpo.code === 'NOME_INVALIDO' && typeof corpo.message === 'string') mensagem = corpo.message;
     if (corpo.code === 'CONVITE_INVALIDO') mensagem = textos.erros.conviteInvalido;
-    if (corpo.code === 'JA_CONECTADO') jaConectado = true;
+    codigo = corpo.code;
   } catch {
     // corpo não é JSON
   }
-  if (jaConectado) throw new ErroJaConectado(textos.erros.jaConectado);
+  if (codigo === 'JA_CONECTADO') throw new ErroJaConectado(textos.erros.jaConectado);
+  if (codigo === 'CODIGO_INVALIDO') throw new ErroCodigoInvalido(textos.erros.codigoInvalido);
   throw new ErroConta(mensagem);
 }
 
-function postJson(caminho: string, corpo: unknown): Promise<Response> {
+export function postJson(caminho: string, corpo: unknown): Promise<Response> {
   return chamar(caminho, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -79,10 +92,10 @@ function erroDaCerimonia(erro: unknown): ErroConta {
     causa === 'AbortError' ||
     (erro instanceof WebAuthnError && erro.code === 'ERROR_CEREMONY_ABORTED')
   ) {
-    return new ErroConta(textos.erros.cancelado);
+    return new ErroCancelado(textos.erros.cancelado);
   }
   if (erro instanceof WebAuthnError && erro.code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED') {
-    return new ErroConta(textos.erros.passkeyJaCadastrado);
+    return new ErroPasskeyJaCadastrado(textos.erros.passkeyJaCadastrado);
   }
   return new ErroConta(textos.erros.passkeyNaoFuncionou);
 }
@@ -95,8 +108,13 @@ export async function buscarUsuario(): Promise<Usuario | null> {
 }
 
 /** Cria a conta só com passkey e convite. O nome já deve estar validado. */
-export async function criarConta(nome: string, convite: string): Promise<void> {
-  const parametros = new URLSearchParams({ context: montarContexto(nome, convite) });
+export function criarConta(nome: string, convite: string): Promise<void> {
+  return cadastrarPasskey(montarContexto(nome, convite));
+}
+
+/** Cria um passkey e abre a sessão. O `context` diz ao servidor se é conta nova ou recuperação. */
+export async function cadastrarPasskey(contexto: string): Promise<void> {
+  const parametros = new URLSearchParams({ context: contexto });
   const opcoes = await json<PublicKeyCredentialCreationOptionsJSON>(
     await chamar(`${AUTH}/passkey/generate-register-options?${parametros.toString()}`),
   );
@@ -130,7 +148,11 @@ export async function entrar(): Promise<void> {
   const verificacao = await postJson(`${AUTH}/passkey/verify-authentication`, {
     response: resposta,
   });
-  if (!verificacao.ok) throw new ErroConta(textos.erros.passkeyNaoReconhecido);
+  if (verificacao.ok) return;
+  const { code } = (await verificacao.json().catch(() => ({}))) as { code?: unknown };
+  // Com sessão aberta (ex.: em outra aba), o servidor só aceita o passkey da conta atual.
+  if (code === 'OUTRA_CONTA') throw new ErroJaConectado(textos.erros.sairParaEntrar);
+  throw new ErroConta(textos.erros.passkeyNaoReconhecido);
 }
 
 export async function sair(): Promise<void> {

@@ -3,7 +3,19 @@ import { App as KonstaApp, Block, BlockTitle, Button, List, ListInput, Page } fr
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { buscarUsuario, criarConta, entrar, ErroConta, ErroJaConectado, sair, type Usuario } from './conta';
+import { CodigoDaConta } from './CodigoDaConta';
+import {
+  buscarUsuario,
+  criarConta,
+  entrar,
+  ErroConta,
+  ErroJaConectado,
+  ErroSessaoMudou,
+  sair,
+  type Usuario,
+} from './conta';
+import { codigoInicial, tirarCodigoDaUrl } from './recuperacao';
+import { TelaRecuperar } from './TelaRecuperar';
 
 type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; usuario: Usuario | null };
 
@@ -30,6 +42,19 @@ export function App() {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [convite, setConvite] = useState<string | null>(lerConviteDaUrl);
+  const [recuperando, setRecuperando] = useState(false);
+  // Código do link do dono. Com sessão, espera a pessoa sair.
+  const [codigoDoLink, setCodigoDoLink] = useState<string | null>(codigoInicial);
+
+  // Com o app já aberto, tocar no link só muda o fragmento: a página não recarrega.
+  useEffect(() => {
+    const aoMudar = () => {
+      const codigo = tirarCodigoDaUrl();
+      if (codigo !== null) setCodigoDoLink(codigo);
+    };
+    window.addEventListener('hashchange', aoMudar);
+    return () => window.removeEventListener('hashchange', aoMudar);
+  }, []);
 
   useEffect(() => {
     let ativo = true;
@@ -48,19 +73,23 @@ export function App() {
   }, []);
 
   // Executa uma ação de conta e, se der certo, relê a sessão no servidor.
-  async function executar(acao: () => Promise<void>) {
+  /** Devolve true se a ação e a releitura da sessão deram certo. */
+  async function executar(acao: () => Promise<void>, aoConcluir?: () => void): Promise<boolean> {
     setErro(null);
     setOcupado(true);
     try {
       await acao();
       setEstado({ tipo: 'pronto', usuario: await buscarUsuario() });
+      aoConcluir?.();
+      return true;
     } catch (e) {
       setErro(mensagemDe(e));
-      // A tela estava desatualizada: mostra a sessão que existe, com o botão de sair.
-      if (e instanceof ErroJaConectado) {
-        const usuario = await buscarUsuario().catch(() => null);
-        if (usuario) setEstado({ tipo: 'pronto', usuario });
+      // A tela estava desatualizada: mostra a sessão que existe. Sem resposta, fica como está.
+      if (e instanceof ErroJaConectado || e instanceof ErroSessaoMudou) {
+        const usuario = await buscarUsuario().catch(() => undefined);
+        if (usuario !== undefined) setEstado({ tipo: 'pronto', usuario });
       }
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -83,6 +112,12 @@ export function App() {
     });
   }
 
+  function mudarRecuperacao(aberta: boolean) {
+    setErro(null);
+    setRecuperando(aberta);
+    if (!aberta) setCodigoDoLink(null);
+  }
+
   const usuario = estado.tipo === 'pronto' ? estado.usuario : null;
   const textoStatus =
     estado.tipo === 'carregando'
@@ -90,6 +125,10 @@ export function App() {
       : usuario
         ? textos.status.conectadoComo(usuario.nome)
         : textos.status.semSessao;
+
+  const semSessao = estado.tipo === 'pronto' && !usuario;
+  const telaRecuperar = recuperando || codigoDoLink !== null;
+  const mensagemErro = erro ?? (usuario && codigoDoLink !== null ? textos.erros.sairParaRecuperar : null);
 
   return (
     <KonstaApp theme="ios" safeAreas>
@@ -106,12 +145,22 @@ export function App() {
           <BlockTitle large>{textos.app.titulo}</BlockTitle>
 
           <Block>
-            <p data-testid="status" role="status" aria-live="polite" className="text-base">
+            <p data-testid="status" role="status" aria-live="polite" className="text-base break-words">
               {textoStatus}
             </p>
           </Block>
 
-          {estado.tipo === 'pronto' && !usuario && (
+          {semSessao && telaRecuperar && (
+            <TelaRecuperar
+              key={codigoDoLink}
+              codigoDoLink={codigoDoLink}
+              ocupado={ocupado}
+              executar={executar}
+              aoFechar={() => mudarRecuperacao(false)}
+            />
+          )}
+
+          {semSessao && !telaRecuperar && (
             <>
               {convite !== null ? (
                 <List strong inset>
@@ -158,8 +207,28 @@ export function App() {
                 >
                   {textos.botoes.entrar}
                 </Button>
+                <Button
+                  large
+                  rounded
+                  clear
+                  data-testid="perdi-acesso"
+                  disabled={ocupado}
+                  onClick={() => mudarRecuperacao(true)}
+                >
+                  {textos.recuperacao.perdiAcesso}
+                </Button>
               </Block>
             </>
+          )}
+
+          {usuario && (
+            <CodigoDaConta
+              key={usuario.id}
+              usuarioId={usuario.id}
+              ocupado={ocupado}
+              executar={executar}
+              mostrarErro={setErro}
+            />
           )}
 
           {usuario && (
@@ -170,10 +239,10 @@ export function App() {
             </Block>
           )}
 
-          {erro && (
+          {mensagemErro && (
             <Block>
               <p data-testid="erro" role="alert" className="text-red-600">
-                {erro}
+                {mensagemErro}
               </p>
             </Block>
           )}

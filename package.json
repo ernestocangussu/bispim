@@ -12,6 +12,7 @@
     "deploy": "node scripts/publicar.ts producao",
     "deploy:teste": "node scripts/publicar.ts teste",
     "convite": "node scripts/convite.ts",
+    "recuperar": "node scripts/recuperar.ts",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json && tsc -p tsconfig.tests-e2e.json && tsc -p tsconfig.tests-unit.json",
     "lint": "eslint .",
