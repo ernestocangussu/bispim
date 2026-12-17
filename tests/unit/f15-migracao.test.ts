@@ -1,9 +1,10 @@
 import { applyD1Migrations, env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { Aparelho } from './aparelho';
+import { consulta, criarConvite } from './helpers';
 
-// Migração 0002 sobre um banco que já tem contas. As contas são criadas pelo app, com passkeys de verdade; depois o
-// esquema volta ao da 0001 (a 0002 só acrescenta uma tabela e uma coluna) e a 0002 é aplicada de novo sobre elas.
+// Migrações 0002 e 0003 sobre um banco que já tem contas. As contas são criadas pelo app, com passkeys de verdade;
+// depois o esquema volta ao da 0001 (a 0002 e a 0003 só acrescentam tabelas e colunas) e elas são aplicadas de novo.
 
 const TABELAS = ['user', 'session', 'account', 'verification', 'passkey', 'convite'];
 async function dados() {
@@ -12,10 +13,13 @@ async function dados() {
   return r;
 }
 const esquema = async () =>
-  (await env.DB.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'recuperacao%'").all<{ name: string }>())
-    .results;
+  (
+    await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE name LIKE 'recuperacao%' OR name IN ('viagem', 'membro')",
+    ).all<{ name: string }>()
+  ).results;
 
-it('migração 0002: preserva usuários, passkeys, sessões e convites; as contas antigas entram, geram código e recuperam', async () => {
+it('migrações 0002 e 0003: preservam usuários, passkeys, sessões e convites; as contas antigas entram, geram código e recuperam, e o convite antigo ainda cria conta', async () => {
   const nome0002 = env.TEST_MIGRATIONS.map((m) => m.name).find((n) => n.startsWith('0002'));
   expect(nome0002).toBeDefined();
   const ana = new Aparelho();
@@ -23,8 +27,17 @@ it('migração 0002: preserva usuários, passkeys, sessões e convites; as conta
   const bruno = new Aparelho();
   const idBruno = await bruno.criarConta('Bruno 🇧🇷');
 
+  const conviteLivre = await criarConvite();
+
   // Volta ao esquema da 0001.
   for (const c of [
+    'DROP INDEX convite_viagem_id_idx',
+    'DROP INDEX convite_usado_por_idx',
+    'DROP INDEX convite_criado_por_idx',
+    'ALTER TABLE convite DROP COLUMN viagem_id',
+    'ALTER TABLE convite DROP COLUMN criado_por',
+    'DROP TABLE membro',
+    'DROP TABLE viagem',
     'DROP TABLE recuperacao',
     'ALTER TABLE "user" DROP COLUMN recuperada_em',
     `DELETE FROM d1_migrations WHERE name >= '0002'`,
@@ -40,7 +53,8 @@ it('migração 0002: preserva usuários, passkeys, sessões e convites; as conta
   expect(await esquema()).not.toEqual([]);
   const depois = await dados();
   const comColunaNova = antes.user!.map((u) => ({ ...(u as object), recuperada_em: null }));
-  expect(depois).toEqual({ ...antes, user: comColunaNova });
+  const conviteNovo = antes.convite!.map((c) => ({ ...(c as object), viagem_id: null, criado_por: null }));
+  expect(depois).toEqual({ ...antes, user: comColunaNova, convite: conviteNovo });
 
   // As sessões antigas valem, o passkey antigo entra, e a conta antiga gera código e se recupera.
   expect((await ana.eu()).id).toBe(idAna);
@@ -52,4 +66,9 @@ it('migração 0002: preserva usuários, passkeys, sessões e convites; as conta
   expect((await novo.recuperar(await ana.gerarCodigo(idAna))).status).toBe(200);
   expect((await novo.eu()).id).toBe(idAna);
   expect((await x.eu()).id).toBe(idBruno);
+
+  const carla = new Aparelho();
+  expect((await carla.opcoesCom(consulta('Carla', conviteLivre))).status).toBe(200);
+  expect((await carla.verificar()).status).toBe(200);
+  expect((await carla.eu()).nome).toBe('Carla');
 });

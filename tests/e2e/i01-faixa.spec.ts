@@ -59,7 +59,18 @@ test.describe('ambiente de teste', () => {
     const b = (await page.getByTestId('entrar').boundingBox())!;
     await page
       .getByTestId('faixa-teste')
-      .evaluate((e, y) => e.setAttribute('style', `position:fixed;left:0;right:0;top:${y}px;bottom:auto`), b.y + 5);
+      // Pelo CSSOM: a Content-Security-Policy bloqueia o atributo style.
+      .evaluate(
+        (e, y) =>
+          Object.assign((e as HTMLElement).style, {
+            position: 'fixed',
+            left: '0',
+            right: '0',
+            top: `${y}px`,
+            bottom: 'auto',
+          }),
+        b.y + 5,
+      );
     expect((await sobreposicoes(page)).sobrepostos).toEqual(['entrar']);
   });
 

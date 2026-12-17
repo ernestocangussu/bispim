@@ -3,8 +3,8 @@
 import { textos } from './textos';
 
 export const NOME_MAX = 40;
-// Teto em unidades UTF-16: um único grafema pode ter milhares de acentos.
-const UNIDADES_MAX = 200;
+// Teto em unidades UTF-16 (200 para o nome de pessoa): um único grafema pode ter milhares de acentos.
+const UNIDADES_POR_CARACTERE = 5;
 
 // U+2800 (braille vazio) é um símbolo para o Unicode, mas aparece em branco.
 const CARACTERE_VISIVEL = /[^\p{Default_Ignorable_Code_Point}\p{White_Space}\p{M}\u2800]/u;
@@ -21,15 +21,22 @@ export function contarCaracteres(texto: string): number {
   return total;
 }
 
-export function validarNome(bruto: unknown): ResultadoNome {
-  if (typeof bruto !== 'string') return { ok: false, erro: textos.nome.vazio };
+export type ProblemaNome = 'vazio' | 'longoDemais' | 'naoAceito';
+
+/** Regra comum do nome de pessoa e do nome de viagem, que só diferem no tamanho. Devolve o nome sem espaços nas pontas. */
+export function conferirNome(bruto: unknown, max: number): { nome: string } | { problema: ProblemaNome } {
+  if (typeof bruto !== 'string') return { problema: 'vazio' };
   const nome = bruto.trim();
-  if (nome.length === 0) return { ok: false, erro: textos.nome.vazio };
-  if (!CARACTERE_VISIVEL.test(nome)) return { ok: false, erro: textos.nome.vazio };
+  if (!CARACTERE_VISIVEL.test(nome)) return { problema: 'vazio' };
   // O teto vem antes: evita contar grafemas em texto enorme.
-  if (nome.length > UNIDADES_MAX || contarCaracteres(nome) > NOME_MAX) {
-    return { ok: false, erro: textos.nome.longoDemais(NOME_MAX) };
-  }
-  if (NAO_ACEITO.test(nome)) return { ok: false, erro: textos.nome.naoAceito };
-  return { ok: true, nome };
+  if (nome.length > max * UNIDADES_POR_CARACTERE || contarCaracteres(nome) > max) return { problema: 'longoDemais' };
+  if (NAO_ACEITO.test(nome)) return { problema: 'naoAceito' };
+  return { nome };
+}
+
+export function validarNome(bruto: unknown): ResultadoNome {
+  const resultado = conferirNome(bruto, NOME_MAX);
+  if ('nome' in resultado) return { ok: true, nome: resultado.nome };
+  const { problema } = resultado;
+  return { ok: false, erro: problema === 'longoDemais' ? textos.nome.longoDemais(NOME_MAX) : textos.nome[problema] };
 }

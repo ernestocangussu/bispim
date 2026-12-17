@@ -1,0 +1,289 @@
+// Viagens e membros (F14). A permissão é conferida no mesmo SQL que lê ou grava. Nas escritas, a primeira
+// consulta do batch lê o papel de quem pede e só explica a recusa; quem decide é a condição do comando.
+import { CONVITE_VALIDADE_MS } from '../shared/convite';
+import { CONVITES_PENDENTES_MAX, VIAGENS_MAX, type Papel } from '../shared/viagem';
+import { AGORA, apagarConvitesSemDireito, hashToken, PENDENTE } from './convite';
+
+export type Recusa =
+  | 'nao_encontrado'
+  | 'sem_permissao'
+  | 'datas_invalidas'
+  | 'ha_outros_membros'
+  | 'criador_precisa_transferir'
+  | 'limite_de_convites'
+  | 'nao_e_membro_ativo'
+  | 'limite_de_viagens';
+
+/** `eu` é a pessoa ?2, membro ativo da viagem ?1. Sem linha, a viagem não existe para ela. */
+const ACESSO = `viagem v JOIN membro eu ON eu.viagem_id = v.id AND eu.user_id = ?2 AND eu.saiu_em IS NULL
+  WHERE v.id = ?1`;
+const SOU_CRIADOR = `EXISTS (SELECT 1 FROM ${ACESSO} AND v.criador_id = ?2)`;
+const POSSO_CONVIDAR = `EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR v.membros_convidam = 1))`;
+const ATIVOS = `(SELECT count(*) FROM membro WHERE viagem_id = ?1 AND saiu_em IS NULL)`;
+
+const papelDe = (criador: number): Papel => (criador ? 'criador' : 'membro');
+
+interface Acesso {
+  criador: number;
+  membrosConvidam: number;
+}
+
+const lerAcesso = (db: D1Database, viagemId: string, userId: string, extra = '', ...valores: unknown[]) =>
+  db
+    .prepare(
+      `SELECT v.criador_id = ?2 AS criador, v.membros_convidam AS membrosConvidam ${extra && `, ${extra}`} FROM ${ACESSO}`,
+    )
+    .bind(viagemId, userId, ...valores);
+
+const primeira = <T>(resultado: D1Result | undefined) => resultado?.results[0] as T | undefined;
+const mudou = (resultado: D1Result | undefined) => (resultado?.meta.changes ?? 0) > 0;
+
+// ---- Viagem ----
+
+export async function listarViagens(db: D1Database, userId: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT v.id, v.nome, v.data_inicio AS dataInicio, v.data_fim AS dataFim, v.criador_id = ?1 AS criador,
+         (SELECT count(*) FROM membro m WHERE m.viagem_id = v.id AND m.saiu_em IS NULL) AS membros
+       FROM membro eu JOIN viagem v ON v.id = eu.viagem_id
+       WHERE eu.user_id = ?1 AND eu.saiu_em IS NULL ORDER BY v.data_inicio, v.id`,
+    )
+    .bind(userId)
+    .all<{ id: string; nome: string; dataInicio: string; dataFim: string; criador: number; membros: number }>();
+  return results.map(({ criador, membros, ...viagem }) => ({ ...viagem, papel: papelDe(criador), membros }));
+}
+
+/** Id da viagem nova, com a pessoa como criador e membro; null se ela já tem o máximo. */
+export async function criarViagem(
+  db: D1Database,
+  userId: string,
+  dados: { nome: string; dataInicio: string; dataFim: string },
+): Promise<string | null> {
+  const id = crypto.randomUUID();
+  const [criada] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO viagem (id, nome, data_inicio, data_fim, criador_id, criado_em, atualizado_em)
+         SELECT ?1, ?3, ?4, ?5, ?2, ${AGORA}, ${AGORA}
+         WHERE (SELECT count(*) FROM viagem WHERE criador_id = ?2) < ${VIAGENS_MAX}`,
+      )
+      .bind(id, userId, dados.nome, dados.dataInicio, dados.dataFim),
+    db
+      .prepare(
+        `INSERT INTO membro (viagem_id, user_id, entrou_em) SELECT id, criador_id, criado_em FROM viagem WHERE id = ?1`,
+      )
+      .bind(id),
+  ]);
+  return mudou(criada) ? id : null;
+}
+
+export async function abrirViagem(db: D1Database, viagemId: string, userId: string) {
+  const [viagem, membros] = await db.batch([
+    lerAcesso(db, viagemId, userId, 'v.id, v.nome, v.data_inicio AS dataInicio, v.data_fim AS dataFim'),
+    db
+      .prepare(
+        `SELECT u.id, u.name AS nome, u.id = v.criador_id AS criador
+         FROM membro m JOIN viagem v ON v.id = m.viagem_id JOIN "user" u ON u.id = m.user_id
+         WHERE m.viagem_id = ?1 AND m.saiu_em IS NULL AND EXISTS (SELECT 1 FROM ${ACESSO})
+         ORDER BY m.entrou_em, m.user_id`,
+      )
+      .bind(viagemId, userId),
+  ]);
+  const v = primeira<Acesso & { id: string; nome: string; dataInicio: string; dataFim: string }>(viagem);
+  if (!v) return null;
+  return {
+    id: v.id,
+    nome: v.nome,
+    dataInicio: v.dataInicio,
+    dataFim: v.dataFim,
+    papel: papelDe(v.criador),
+    membrosConvidam: !!v.membrosConvidam,
+    podeConvidar: !!v.criador || !!v.membrosConvidam,
+    membros: (membros?.results as { id: string; nome: string; criador: number }[]).map((m) => ({
+      id: m.id,
+      nome: m.nome,
+      papel: papelDe(m.criador),
+    })),
+  };
+}
+
+export interface Edicao {
+  nome?: string;
+  dataInicio?: string;
+  dataFim?: string;
+  membrosConvidam?: boolean;
+}
+
+export async function editarViagem(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  edicao: Edicao,
+): Promise<Recusa | null> {
+  const { nome = null, dataInicio = null, dataFim = null, membrosConvidam } = edicao;
+  const convidam = membrosConvidam === undefined ? null : Number(membrosConvidam);
+  const [leitura, gravou] = await db.batch([
+    lerAcesso(db, viagemId, userId),
+    // As datas são conferidas aqui porque o pedido pode trazer só uma delas.
+    db
+      .prepare(
+        `UPDATE viagem SET nome = coalesce(?3, nome), data_inicio = coalesce(?4, data_inicio),
+           data_fim = coalesce(?5, data_fim), membros_convidam = coalesce(?6, membros_convidam), atualizado_em = ${AGORA}
+         WHERE id = ?1 AND ${SOU_CRIADOR} AND coalesce(?4, data_inicio) <= coalesce(?5, data_fim)`,
+      )
+      .bind(viagemId, userId, nome, dataInicio, dataFim, convidam),
+    apagarConvitesSemDireito(db, viagemId),
+  ]);
+  const acesso = primeira<Acesso>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  if (!acesso.criador) return 'sem_permissao';
+  return mudou(gravou) ? null : 'datas_invalidas';
+}
+
+export async function excluirViagem(db: D1Database, viagemId: string, userId: string): Promise<Recusa | null> {
+  const [leitura, apagou] = await db.batch([
+    lerAcesso(db, viagemId, userId),
+    // Membros e convites saem junto (FK em cascata).
+    db.prepare(`DELETE FROM viagem WHERE id = ?1 AND ${SOU_CRIADOR} AND ${ATIVOS} = 1`).bind(viagemId, userId),
+  ]);
+  const acesso = primeira<Acesso>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  if (!acesso.criador) return 'sem_permissao';
+  return mudou(apagou) ? null : 'ha_outros_membros';
+}
+
+// ---- Convites ----
+
+function sortearToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '');
+}
+
+export async function convidar(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+): Promise<{ id: string; token: string; expiraEm: number } | Recusa> {
+  const id = crypto.randomUUID();
+  const token = sortearToken();
+  const [leitura, criado] = await db.batch([
+    lerAcesso(db, viagemId, userId),
+    db
+      .prepare(
+        `INSERT INTO convite (id, token_hash, criado_em, expira_em, viagem_id, criado_por)
+         SELECT ?3, ?4, ${AGORA}, ${AGORA} + ${CONVITE_VALIDADE_MS}, ?1, ?2 WHERE ${POSSO_CONVIDAR}
+           AND (SELECT count(*) FROM convite c WHERE c.viagem_id = ?1 AND ${PENDENTE}) < ${CONVITES_PENDENTES_MAX}
+         RETURNING expira_em AS expiraEm`,
+      )
+      .bind(viagemId, userId, id, await hashToken(token)),
+  ]);
+  const acesso = primeira<Acesso>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  if (!acesso.criador && !acesso.membrosConvidam) return 'sem_permissao';
+  const convite = primeira<{ expiraEm: number }>(criado);
+  return convite ? { id, token, expiraEm: convite.expiraEm } : 'limite_de_convites';
+}
+
+/** Convites pendentes que a pessoa pode ver: o criador, todos; membro, os que criou. null se não participa. */
+export async function listarConvites(db: D1Database, viagemId: string, userId: string) {
+  const [leitura, convites] = await db.batch([
+    lerAcesso(db, viagemId, userId),
+    db
+      .prepare(
+        `SELECT c.id, c.criado_por AS criadoPor, c.expira_em AS expiraEm FROM convite c
+         WHERE c.viagem_id = ?1 AND ${PENDENTE}
+           AND EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR c.criado_por = ?2))
+         ORDER BY c.criado_em, c.id`,
+      )
+      .bind(viagemId, userId),
+  ]);
+  return leitura?.results.length ? (convites?.results ?? []) : null;
+}
+
+export async function cancelarConvite(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  conviteId: string,
+): Promise<Recusa | null> {
+  const { meta } = await db
+    .prepare(
+      `DELETE FROM convite AS c WHERE c.id = ?3 AND c.viagem_id = ?1 AND ${PENDENTE}
+         AND EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR c.criado_por = ?2))`,
+    )
+    .bind(viagemId, userId, conviteId)
+    .run();
+  return meta.changes > 0 ? null : 'nao_encontrado';
+}
+
+export async function cancelarTodos(db: D1Database, viagemId: string, userId: string): Promise<Recusa | null> {
+  const [leitura] = await db.batch([
+    lerAcesso(db, viagemId, userId),
+    db
+      .prepare(`DELETE FROM convite AS c WHERE c.viagem_id = ?1 AND ${PENDENTE} AND ${SOU_CRIADOR}`)
+      .bind(viagemId, userId),
+  ]);
+  const acesso = primeira<Acesso>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  return acesso.criador ? null : 'sem_permissao';
+}
+
+// ---- Membros ----
+
+/** Remove `alvoId`; com o próprio id, sai da viagem. */
+export async function removerMembro(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  alvoId: string,
+): Promise<Recusa | null> {
+  const [leitura] = await db.batch([
+    lerAcesso(
+      db,
+      viagemId,
+      userId,
+      'EXISTS (SELECT 1 FROM membro WHERE viagem_id = ?1 AND user_id = ?3) AS alvoExiste',
+      alvoId,
+    ),
+    db
+      .prepare(
+        `UPDATE membro SET saiu_em = ${AGORA} WHERE viagem_id = ?1 AND user_id = ?3 AND saiu_em IS NULL
+           AND EXISTS (SELECT 1 FROM ${ACESSO} AND v.criador_id <> ?3 AND (v.criador_id = ?2 OR ?2 = ?3))`,
+      )
+      .bind(viagemId, userId, alvoId),
+    apagarConvitesSemDireito(db, viagemId),
+  ]);
+  const acesso = primeira<Acesso & { alvoExiste: number }>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  if (alvoId === userId) return acesso.criador ? 'criador_precisa_transferir' : null;
+  if (!acesso.criador) return 'sem_permissao';
+  return acesso.alvoExiste ? null : 'nao_encontrado';
+}
+
+export async function transferirViagem(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  alvoId: string,
+): Promise<Recusa | null> {
+  const alvoAtivo = `EXISTS (SELECT 1 FROM membro WHERE viagem_id = ?1 AND user_id = ?3 AND saiu_em IS NULL)`;
+  const [leitura, transferiu] = await db.batch([
+    lerAcesso(db, viagemId, userId, `${alvoAtivo} AS alvoAtivo`, alvoId),
+    db
+      .prepare(
+        `UPDATE viagem SET criador_id = ?3, atualizado_em = ${AGORA} WHERE id = ?1 AND ?3 <> ?2 AND ${SOU_CRIADOR} AND ${alvoAtivo}
+           AND (SELECT count(*) FROM viagem WHERE criador_id = ?3 AND id <> ?1) < ${VIAGENS_MAX}`,
+      )
+      .bind(viagemId, userId, alvoId),
+    apagarConvitesSemDireito(db, viagemId),
+  ]);
+  const acesso = primeira<Acesso & { alvoAtivo: number }>(leitura);
+  if (!acesso) return 'nao_encontrado';
+  if (!acesso.criador) return 'sem_permissao';
+  if (!acesso.alvoAtivo) return 'nao_e_membro_ativo';
+  if (alvoId === userId) return null; // já é o criador: nada muda
+  return mudou(transferiu) ? null : 'limite_de_viagens';
+}

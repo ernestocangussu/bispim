@@ -7,6 +7,10 @@
 // com `wrangler deploy --env teste --secrets-file <arquivo fora do repositório, apagado em seguida>`. Sem `--env teste`,
 // o comando publica na PRODUÇÃO e troca os segredos dela. Ele não passa pelas travas do `npm run deploy`.
 // Gravados depois, há alguns segundos em que servidores ainda atendem com a versão sem eles.
+// DONO_ID (opcional) é o `user.id` do dono do app, que pode ver e trocar o nome de todas as contas. Sem ele, ninguém é dono.
+// Grave com `wrangler secret put DONO_ID`, um por ambiente, como os outros. Ele fica fora de `secrets.required`, que
+// impediria a publicação sem ele, e fora de `vars`, que apagaria o segredo a cada publicação. Por isso o Wrangler não o
+// lê do .dev.vars: no desenvolvimento, use `npm run dev -- --var DONO_ID:<id>`.
 // A raiz deste arquivo é a produção; `env.teste` é o ambiente de teste. Publique só por
 // `npm run deploy` e `npm run deploy:teste`, que conferem antes o que vai para o ar (scripts/publicar.ts).
 {
@@ -33,7 +37,7 @@
       "migrations_dir": "migrations",
     },
   ],
-  // Limite de tentativas em /api/auth/* e /api/recuperacao/* (src/worker/index.ts), por IP.
+  // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
   "ratelimits": [
     {

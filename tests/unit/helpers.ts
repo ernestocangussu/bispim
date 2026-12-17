@@ -115,6 +115,8 @@ export async function retrato(): Promise<Record<string, unknown[]>> {
   const r: Record<string, unknown[]> = {};
   for (const t of ['user', 'session', 'account', 'verification', 'passkey', 'convite', 'recuperacao'])
     r[t] = (await env.DB.prepare(`SELECT * FROM "${t}" ORDER BY id`).all()).results;
+  r.viagem = (await env.DB.prepare('SELECT * FROM viagem ORDER BY id').all()).results;
+  r.membro = (await env.DB.prepare('SELECT * FROM membro ORDER BY viagem_id, user_id').all()).results;
   return r;
 }
 

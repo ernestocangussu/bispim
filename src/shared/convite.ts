@@ -2,6 +2,7 @@
 // O token tem 32 bytes aleatórios em base64url: 43 caracteres, sem "=".
 
 export const PARAMETRO_CONVITE = 'convite';
+export const CONVITE_VALIDADE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const FORMATO_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 

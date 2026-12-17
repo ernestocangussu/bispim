@@ -12,6 +12,7 @@ import { textos } from '../shared/textos';
 import {
   criarUsuarioComConvite,
   desfazerCadastro,
+  entrarNaViagem,
   idDoConviteDisponivel,
   lerContextoServidor,
   montarContextoServidor,
@@ -205,7 +206,16 @@ export function criarAuth(env: ConfigAuth) {
         if (!cadastro) return;
         cadastrosEmAndamento.delete(ctx.context);
         const resultado: unknown = ctx.context.returned;
-        if (!isAPIError(resultado) && !(resultado instanceof Error)) return;
+        if (!isAPIError(resultado) && !(resultado instanceof Error)) {
+          // F14: com passkey e sessão gravados, conclui a entrada na viagem (convite do terminal: nada muda).
+          // Se falhar, a conta fica, e reabrir o link conclui.
+          try {
+            await entrarNaViagem(env.DB, cadastro.conviteId, cadastro.userId);
+          } catch (erro) {
+            console.error('Conta criada, mas a entrada na viagem falhou', erro);
+          }
+          return;
+        }
         try {
           await desfazerCadastro(env.DB, cadastro.conviteId, cadastro.userId);
         } catch (erro) {

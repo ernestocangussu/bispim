@@ -65,6 +65,8 @@ export const CONTEXTO_RECUPERACAO = { recuperacao: true };
 
 export class Aparelho {
   ip = ip();
+  /** Quem atende os pedidos; trocável para testar outra configuração do Worker. */
+  enviar: (endereco: string, init: RequestInit) => Promise<Response> = (endereco, init) => SELF.fetch(endereco, init);
   readonly cookies = new Map<string, { valor: string; caminho: string }>();
   /** O último é o usado por `entrar`. */
   readonly passkeys: Passkey[] = [];
@@ -88,7 +90,7 @@ export class Aparelho {
       if (v === null) h.delete(k);
       else h.set(k, v);
     }
-    const res = await SELF.fetch(`${ORIGEM}${caminho}`, {
+    const res = await this.enviar(`${ORIGEM}${caminho}`, {
       method: metodo,
       headers: h,
       ...(corpo === undefined ? {} : { body: typeof corpo === 'string' ? corpo : JSON.stringify(corpo) }),
