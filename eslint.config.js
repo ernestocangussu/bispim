@@ -29,6 +29,17 @@ export default tseslint.config(
         'error',
         { paths: [{ name: 'node:sqlite', message: 'Use sql() de tests/e2e/helpers.ts.' }] },
       ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "ImportExpression[source.value='node:sqlite']",
+          message: 'Use sql() de tests/e2e/helpers.ts.',
+        },
+        {
+          selector: "CallExpression[callee.property.name='getBuiltinModule']",
+          message: 'Use import; para o banco, sql() de tests/e2e/helpers.ts.',
+        },
+      ],
     },
   },
   { files: ['src/client/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser } },

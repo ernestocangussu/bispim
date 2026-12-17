@@ -121,12 +121,6 @@ export function arquivoDoBanco(persist: string | null = PERSIST): string | undef
   return candidatos[0];
 }
 
-/**
- * Executa SQL direto no arquivo do banco local (node:sqlite), sem abrir um processo do wrangler.
- * O servidor de testes (wrangler dev) usa o mesmo arquivo em modo WAL; as travas entre processos são
- * as do SQLite, com espera máxima de LIMITE_TRAVA_MS. Uma conexão por chamada: o servidor apaga e recria
- * o banco a cada execução da suíte.
- */
 /** Projeto onde os testes podem escrever no banco no meio do teste (serial; ver playwright.config.ts). */
 const PROJETO_ESCRITA = 'chromium-passkey-banco';
 
@@ -150,14 +144,22 @@ function exigirProjetoDeEscrita(oque: string): void {
 
 const ESCRITA_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i;
 
+/**
+ * Executa SQL direto no arquivo do banco local (node:sqlite), sem abrir um processo do wrangler.
+ * O servidor de testes (wrangler dev) usa o mesmo arquivo em modo WAL; as travas entre processos são
+ * as do SQLite, com espera máxima de LIMITE_TRAVA_MS. Uma conexão por chamada: o servidor apaga e recria
+ * o banco a cada execução da suíte.
+ * Sem um verbo de escrita no começo, a conexão é só de leitura: um `WITH … DELETE` é recusado pelo SQLite.
+ */
 export async function sql<T = Record<string, unknown>>(
   comando: string,
   persist: string | null = PERSIST,
 ): Promise<T[]> {
-  if (ESCRITA_SQL.test(comando)) exigirProjetoDeEscrita(comando.trim().slice(0, 60));
+  const escreve = ESCRITA_SQL.test(comando);
+  if (escreve) exigirProjetoDeEscrita(comando.trim().slice(0, 60));
   const arquivo = arquivoDoBanco(persist);
   if (!arquivo) throw new Error(`banco D1 local não encontrado em ${persist ?? '.wrangler/state'}`);
-  const db = new DatabaseSync(arquivo, { timeout: LIMITE_TRAVA_MS });
+  const db = new DatabaseSync(arquivo, { readOnly: !escreve, timeout: LIMITE_TRAVA_MS });
   try {
     const st = db.prepare(comando);
     if (st.columns().length > 0) return st.all() as T[];
@@ -319,7 +321,7 @@ function reservar(tipo: 'validos' | 'expirados'): string | undefined {
  * Convite para os testes que não são do comando (o C11 usa gerarConvitePeloComando). Sai do reservatório
  * criado no global-setup, no formato da tabela da spec (hash SHA-256 na codificação do comando oficial,
  * 7 dias, sem uso); `expirado` = expira_em no passado. Reservatório esgotado (ex.: --repeat-each alto):
- * grava a linha na hora, com o risco de SQLITE_BUSY no servidor descrito em prepararBanco.
+ * grava na hora, mas só no projeto serial; nos demais, a trava de sql() lança erro.
  */
 export async function gerarConvite(opcoes: { expirado?: boolean } = {}): Promise<Convite> {
   const tipo = opcoes.expirado ? 'expirados' : 'validos';

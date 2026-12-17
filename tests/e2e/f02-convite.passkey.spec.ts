@@ -35,8 +35,8 @@ import {
 } from './helpers';
 
 // F02 (conta só por convite) no Chromium com autenticador virtual.
-// Os testes do comando (C11) geram convites com `npm run convite -- --local`; os demais gravam o convite
-// direto no banco dos testes (helpers.gerarConvite), com o hash na codificação do comando oficial.
+// Os testes do comando (C11) geram convites com `npm run convite -- --local`; os demais usam
+// convites criados antes da suíte pelo global-setup (helpers.gerarConvite), com o hash na codificação do comando.
 // Todos os testes leem o banco local (node:sqlite, sem wrangler): com BASE_URL externo, são pulados.
 
 const exec = promisify(execFile);
@@ -153,13 +153,14 @@ test.describe('C3: convite já usado', () => {
   }) => {
     await autenticadorVirtual(page);
     const c = await criarConta(page, 'Ana');
+    const { id: idAna } = (await me(page)).corpo as { id: string };
     await sair(page);
     await abrirComConvite(page, c);
     const nome = nomeUnico('Bruno');
     await tentarCriarComErro(page, nome, ERRO_CONVITE);
     expect(await contarUsuariosComNome(nome)).toBe(0);
     const linha = await convitePorToken(c.token);
-    expect(linha!.usado_por, 'o convite mudou de dono').not.toBeNull();
+    expect(linha!.usado_por, 'o convite mudou de dono').toBe(idAna);
   });
 });
 
@@ -299,7 +300,7 @@ test.describe('C7: cadastros concorrentes com o mesmo convite', () => {
   // Três rodadas com dois contextos cada: um pouco mais que o padrão de 30 s.
   test.describe.configure({ timeout: 60_000 });
 
-  test('C7: pela API, duas verificações simultâneas com o mesmo convite → no máximo 1 usuário; o outro recebe CONVITE_INVALIDO', async ({
+  test('C7: pela API, duas verificações simultâneas com o mesmo convite → exatamente 1 usuário; o outro recebe CONVITE_INVALIDO', async ({
     browser,
   }) => {
     for (let rodada = 0; rodada < 3; rodada++) {
@@ -320,21 +321,21 @@ test.describe('C7: cadastros concorrentes com o mesmo convite', () => {
       expect(pb.status, pb.corpo).toBe(200);
       const [va, vb] = await Promise.all([verificarCadastro(a.page), verificarCadastro(b.page)]);
       const criados = (await contarUsuariosComNome(nomeA)) + (await contarUsuariosComNome(nomeB));
-      expect(criados, `rodada ${rodada}: ${JSON.stringify([va, vb])}`).toBeLessThanOrEqual(1);
+      expect(criados, `rodada ${rodada}: ${JSON.stringify([va, vb])}`).toBe(1);
       const ok = [va, vb].filter((v) => v.status === 200);
-      expect(ok.length, `rodada ${rodada}: ${JSON.stringify([va, vb])}`).toBeLessThanOrEqual(1);
+      expect(ok.length, `rodada ${rodada}: ${JSON.stringify([va, vb])}`).toBe(1);
       for (const v of [va, vb].filter((v) => v.status !== 200)) {
         expect(v.status, JSON.stringify(v)).toBe(403);
         expect(v.corpo).toContain('CONVITE_INVALIDO');
       }
       const linha = await convitePorToken(c.token);
-      if (criados === 1) expect(linha!.usado_por).not.toBeNull();
+      expect(linha!.usado_por).not.toBeNull();
       await a.ctx.close();
       await b.ctx.close();
     }
   });
 
-  test('C7: pela tela, duas pessoas tocam criar-conta ao mesmo tempo com o mesmo link → no máximo 1 conta; a outra vê o erro de convite', async ({
+  test('C7: pela tela, duas pessoas tocam criar-conta ao mesmo tempo com o mesmo link → exatamente 1 conta; a outra vê o erro de convite', async ({
     browser,
   }) => {
     const c = await gerarConvite();
@@ -358,10 +359,10 @@ test.describe('C7: cadastros concorrentes com o mesmo convite', () => {
       ).toBeVisible();
     await Promise.all([fim(a.page), fim(b.page)]);
     const criados = (await contarUsuariosComNome(nomeA)) + (await contarUsuariosComNome(nomeB));
-    expect(criados).toBeLessThanOrEqual(1);
+    expect(criados).toBe(1);
     const erros = [];
     for (const p of [a.page, b.page]) if (await p.getByTestId('erro').isVisible()) erros.push(p);
-    expect(erros.length).toBeGreaterThanOrEqual(1);
+    expect(erros.length).toBe(1);
     for (const p of erros) await expect(p.getByTestId('erro')).toHaveText(ERRO_CONVITE);
     await a.ctx.close();
     await b.ctx.close();

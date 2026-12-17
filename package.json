@@ -9,6 +9,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply bispim --local",
     "db:migrate:remote": "wrangler d1 migrations apply bispim --remote",
+    "predeploy": "test -z \"$(git status --porcelain)\" || { echo 'deploy: há mudanças sem commit. Nada foi publicado.'; exit 1; } && npm run check",
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "convite": "node scripts/convite.ts",
     "cf-typegen": "wrangler types",

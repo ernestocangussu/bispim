@@ -100,15 +100,17 @@ describe('C6: generate-register-options sem convite válido', () => {
 });
 
 describe('C8: limite de tentativas fora de /api/auth', () => {
-  it('C8: /api/me e /api/health não são limitados (20 requisições do mesmo IP)', async () => {
-    const mesmoIp = ip();
-    for (let i = 0; i < 20; i++) {
-      const me = await pedir('/api/me', {}, mesmoIp);
-      expect(me.status, `me ${i}`).toBe(401);
-      await me.body?.cancel();
-      const h = await pedir('/api/health', {}, mesmoIp);
-      expect(h.status, `health ${i}`).toBe(200);
-      await h.body?.cancel();
+  it('C8: /api/me e /api/health não são limitados (35 requisições do mesmo IP em cada rota, acima do limite de 30)', async () => {
+    for (const [rota, esperado] of [
+      ['/api/me', 401],
+      ['/api/health', 200],
+    ] as const) {
+      const mesmoIp = ip(); // um IP por rota: cada uma passa do limite sozinha
+      for (let i = 1; i <= 35; i++) {
+        const r = await pedir(rota, {}, mesmoIp);
+        expect(r.status, `${rota} ${i}`).toBe(esperado);
+        await r.body?.cancel();
+      }
     }
   });
 });

@@ -31,7 +31,7 @@
       "simple": { "limit": 30, "period": 60 },
     },
   ],
-  // Workers Logs: mostra a CPU de cada requisição (critério de 10 ms).
+  // Workers Logs: mostra a CPU de cada requisição (o plano gratuito prevê 10 ms).
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
