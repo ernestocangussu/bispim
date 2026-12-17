@@ -3,7 +3,9 @@
 // - desenvolvimento: arquivo .dev.vars (modelo em dev.vars.example);
 // - produção: `wrangler secret put <NOME> --env=""`, para os três;
 // - ambiente de teste: `wrangler secret put <NOME> --env teste`, com valores próprios.
-// Worker que ainda não existe: os segredos vão junto com a primeira publicação, com `wrangler deploy --secrets-file`.
+// Ambiente de teste recriado do zero: os segredos vão junto com a primeira publicação, depois do build e das migrações,
+// com `wrangler deploy --env teste --secrets-file <arquivo fora do repositório, apagado em seguida>`. Sem `--env teste`,
+// o comando publica na PRODUÇÃO e troca os segredos dela. Ele não passa pelas travas do `npm run deploy`.
 // Gravados depois, há alguns segundos em que servidores ainda atendem com a versão sem eles.
 // A raiz deste arquivo é a produção; `env.teste` é o ambiente de teste. Publique só por
 // `npm run deploy` e `npm run deploy:teste`, que conferem antes o que vai para o ar (scripts/publicar.ts).
