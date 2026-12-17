@@ -8,6 +8,8 @@
     "dev:client": "vite",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply bispim --local",
+    "db:migrate:remote": "wrangler d1 migrations apply bispim --remote",
+    "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "convite": "node scripts/convite.ts",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
