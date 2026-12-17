@@ -1,4 +1,4 @@
-// Tabelas do Better Auth (núcleo + plugin de passkey) para D1/SQLite.
+// Tabelas do Better Auth (núcleo + plugin de passkey) e do app para D1/SQLite.
 // As chaves em TypeScript seguem os nomes de campo do Better Auth; as colunas usam snake_case.
 // Datas em milissegundos UTC.
 import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
@@ -89,4 +89,16 @@ export const passkey = sqliteTable(
   (t) => [index('passkey_user_id_idx').on(t.userId), uniqueIndex('passkey_credential_id_idx').on(t.credentialID)],
 );
 
+// Convite para criar conta (F02). Guarda só o hash SHA-256 do token, nunca o token.
+// Datas em milissegundos UTC.
+export const convite = sqliteTable('convite', {
+  id: text('id').primaryKey(),
+  tokenHash: text('token_hash').notNull().unique(),
+  criadoEm: integer('criado_em').notNull(),
+  expiraEm: integer('expira_em').notNull(),
+  usadoEm: integer('usado_em'),
+  usadoPor: text('usado_por').references(() => user.id, { onDelete: 'set null' }),
+});
+
+// Tabelas que o Better Auth conhece. `convite` fica de fora: o app a lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

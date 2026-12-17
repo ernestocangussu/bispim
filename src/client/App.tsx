@@ -1,10 +1,23 @@
 import { useEffect, useState } from 'react';
 import { App as KonstaApp, Block, BlockTitle, Button, List, ListInput, Page } from 'konsta/react';
+import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { buscarUsuario, criarConta, entrar, ErroConta, sair, type Usuario } from './conta';
+import { buscarUsuario, criarConta, entrar, ErroConta, ErroJaConectado, sair, type Usuario } from './conta';
 
 type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; usuario: Usuario | null };
+
+/** Convite da URL (`?convite=`), lido uma vez ao abrir a página. null sem o parâmetro. */
+function lerConviteDaUrl(): string | null {
+  return new URLSearchParams(window.location.search).get(PARAMETRO_CONVITE);
+}
+
+/** Tira o convite da URL sem recarregar a página. */
+function tirarConviteDaUrl() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete(PARAMETRO_CONVITE);
+  window.history.replaceState(window.history.state, '', url);
+}
 
 function mensagemDe(erro: unknown): string {
   if (erro instanceof ErroConta) return erro.message;
@@ -16,6 +29,7 @@ export function App() {
   const [nome, setNome] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [convite, setConvite] = useState<string | null>(lerConviteDaUrl);
 
   useEffect(() => {
     let ativo = true;
@@ -42,6 +56,11 @@ export function App() {
       setEstado({ tipo: 'pronto', usuario: await buscarUsuario() });
     } catch (e) {
       setErro(mensagemDe(e));
+      // A tela estava desatualizada: mostra a sessão que existe, com o botão de sair.
+      if (e instanceof ErroJaConectado) {
+        const usuario = await buscarUsuario().catch(() => null);
+        if (usuario) setEstado({ tipo: 'pronto', usuario });
+      }
     } finally {
       setOcupado(false);
     }
@@ -54,9 +73,13 @@ export function App() {
       setErro(resultado.erro);
       return;
     }
+    if (convite === null) return;
     void executar(async () => {
-      await criarConta(resultado.nome);
+      // Espaços e quebras de linha nas pontas (cópia pelo WhatsApp) não contam.
+      await criarConta(resultado.nome, convite.trim());
       setNome('');
+      tirarConviteDaUrl();
+      setConvite(null);
     });
   }
 
@@ -90,31 +113,41 @@ export function App() {
 
           {estado.tipo === 'pronto' && !usuario && (
             <>
-              <List strong inset>
-                <ListInput
-                  label={textos.campoNome.rotulo}
-                  input={
-                    <input
-                      data-testid="campo-nome"
-                      type="text"
-                      name="nome"
-                      autoComplete="nickname"
-                      placeholder={textos.campoNome.rotulo}
-                      aria-label={textos.campoNome.rotulo}
-                      value={nome}
-                      onChange={(e) => setNome(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !ocupado) aoCriarConta();
-                      }}
-                      className="block w-full min-h-11 bg-transparent text-[17px] outline-none"
-                    />
-                  }
-                />
-              </List>
+              {convite !== null ? (
+                <List strong inset>
+                  <ListInput
+                    label={textos.campoNome.rotulo}
+                    input={
+                      <input
+                        data-testid="campo-nome"
+                        type="text"
+                        name="nome"
+                        autoComplete="nickname"
+                        placeholder={textos.campoNome.rotulo}
+                        aria-label={textos.campoNome.rotulo}
+                        value={nome}
+                        onChange={(e) => setNome(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !ocupado) aoCriarConta();
+                        }}
+                        className="block w-full min-h-11 bg-transparent text-[17px] outline-none"
+                      />
+                    }
+                  />
+                </List>
+              ) : (
+                <Block>
+                  <p data-testid="sem-convite" className="text-base">
+                    {textos.convite.semConvite}
+                  </p>
+                </Block>
+              )}
               <Block className="space-y-3">
-                <Button large rounded data-testid="criar-conta" disabled={ocupado} onClick={aoCriarConta}>
-                  {textos.botoes.criarConta}
-                </Button>
+                {convite !== null && (
+                  <Button large rounded data-testid="criar-conta" disabled={ocupado} onClick={aoCriarConta}>
+                    {textos.botoes.criarConta}
+                  </Button>
+                )}
                 <Button
                   large
                   rounded

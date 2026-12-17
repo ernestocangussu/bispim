@@ -20,13 +20,20 @@ export const textos = {
   erros: {
     generico: 'Não foi possível concluir. Tente de novo.',
     cancelado: 'Cancelado',
+    jaConectado: 'Você já está conectado. Saia para criar outra conta.',
     semConexao: 'Sem conexão',
     passkeyJaCadastrado: 'Este passkey já está cadastrado.',
     passkeyNaoFuncionou: 'O passkey não funcionou neste aparelho.',
     passkeyNaoReconhecido: 'Passkey não reconhecido.',
+    conviteInvalido: 'Convite inválido ou expirado.',
+    muitasTentativas: 'Muitas tentativas. Espere um minuto.',
+  },
+  convite: {
+    semConvite: 'Para criar uma conta, peça um convite.',
   },
   nome: {
     vazio: 'Digite seu nome.',
     longoDemais: (max: number) => `O nome pode ter no máximo ${max} caracteres.`,
+    naoAceito: 'O nome tem caracteres que não são aceitos.',
   },
 } as const;

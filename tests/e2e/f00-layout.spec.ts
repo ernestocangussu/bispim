@@ -1,13 +1,14 @@
-import { expect, test } from '@playwright/test';
+import { expect, gerarConvite, test } from './helpers';
 
 // C10 nos perfis WebKit. Limitação: no WebKit do Playwright env(safe-area-inset-*) vale 0,
 // então aqui só dá para verificar a altura dos botões e se o CSS usa env(safe-area-inset-*).
 // A verificação de sobreposição com a área segura emulada fica no projeto chromium-passkey.
+// F02: campo-nome e criar-conta só aparecem com convite; por isso a tela abre com um link de convite.
 
 test.describe('C10: layout no iPhone', () => {
   test.beforeEach(async ({ page }, info) => {
     test.skip(info.project.name === 'desktop', 'C10 vale para os perfis de iPhone');
-    await page.goto('/');
+    await page.goto((await gerarConvite()).caminho);
     // Espera o fim da checagem de sessão: sem sessão, os botões aparecem.
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await expect(page.getByTestId('entrar')).toBeVisible();

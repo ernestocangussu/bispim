@@ -39,7 +39,40 @@ app.get('/api/me', async (c) => {
   return c.json({ id: sessao.user.id, nome: sessao.user.name });
 });
 
-app.on(['GET', 'POST'], '/api/auth/*', (c) => obterAuth().handler(c.req.raw));
+// Limite de tentativas (Workers Rate Limiting): 30 requisições a cada 60 s por IP em /api/auth/*,
+// exceto sair (sign-out): sem cookie de sessão válido, não consulta o banco; com ele, só encerra a própria sessão (C12).
+// O contador é por local da Cloudflare, não global: é freio contra abuso, não garantia exata.
+// Em produção a Cloudflare sempre preenche CF-Connecting-IP e recusa quem tentar mandar o seu (403).
+// No `wrangler dev` o cabeçalho pode faltar; aí todas as requisições caem numa chave fixa.
+const CHAVE_SEM_IP = 'sem-ip';
+
+const ROTAS_SEM_LIMITE = new Set(['POST /api/auth/sign-out']);
+
+/** Método e caminho como chegaram, sem decodificar: "GET /api/auth/..." */
+const rotaDe = (req: Request) => `${req.method} ${new URL(req.url).pathname}`;
+
+app.use('/api/auth/*', async (c, next) => {
+  if (ROTAS_SEM_LIMITE.has(rotaDe(c.req.raw))) return next();
+  const ip = c.req.header('cf-connecting-ip') || CHAVE_SEM_IP;
+  const { success } = await c.env.LIMITE_AUTH.limit({ key: ip });
+  if (!success) return c.json({ erro: 'muitas_tentativas' }, 429);
+  await next();
+});
+
+// O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
+// as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).
+const ROTAS_DE_CONTA = new Set([
+  'GET /api/auth/passkey/generate-register-options',
+  'POST /api/auth/passkey/verify-registration',
+  'GET /api/auth/passkey/generate-authenticate-options',
+  'POST /api/auth/passkey/verify-authentication',
+  'POST /api/auth/sign-out',
+]);
+
+app.all('/api/auth/*', (c) => {
+  if (!ROTAS_DE_CONTA.has(rotaDe(c.req.raw))) return c.json({ erro: 'nao_encontrado' }, 404);
+  return obterAuth().handler(c.req.raw);
+});
 
 app.all('/api/*', (c) => c.json({ erro: 'nao_encontrado' }, 404));
 

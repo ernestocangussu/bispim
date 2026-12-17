@@ -8,8 +8,12 @@
     "dev:client": "vite",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply bispim --local",
+    "db:migrate:remote": "wrangler d1 migrations apply bispim --remote",
+    "predeploy": "test -z \"$(git status --porcelain)\" || { echo 'deploy: há mudanças sem commit. Nada foi publicado.'; exit 1; } && npm run check",
+    "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
+    "convite": "node scripts/convite.ts",
     "cf-typegen": "wrangler types",
-    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.client.json && tsc -p tsconfig.json && tsc -p tsconfig.tests-e2e.json && tsc -p tsconfig.tests-unit.json",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm run format:check",
     "test": "npm run test:unit && npm run test:e2e",
@@ -51,6 +55,6 @@
     "react-dom": "19.3.1"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   }
 }

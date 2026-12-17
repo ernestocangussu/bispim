@@ -1,30 +1,41 @@
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
+  type Convite,
   abrir,
+  abrirComConvite,
   aspas,
   autenticadorVirtual,
   cancelarPrompts,
   contarPrompts,
   contarUsuariosComNome,
+  convitePorToken,
   credenciais,
   credencialDeOutroSite,
   criarConta,
   DIA_MS,
+  expect,
+  gerarConvite,
+  ipAleatorio,
   me,
   nomeUnico,
   prompts,
   sair,
   sql,
   TEM_BANCO,
+  test,
+  ESCREVE_BANCO,
 } from './helpers';
 
 // F00 no Chromium com autenticador virtual. Cada teste usa um contexto novo (sem cookies)
 // e um autenticador próprio, então os testes são independentes entre si.
+// F02: criar conta exige convite. Os testes que criam conta ou usam campo-nome/criar-conta
+// abrem a tela com um link de convite gerado pelo próprio teste (helpers: criarConta, abrirComConvite).
+// Cada teste tem um IP próprio (CF-Connecting-IP) por causa do limite de tentativas.
 
 test.describe('Interface da tela /', () => {
-  test('sem sessão: campo-nome, criar-conta, entrar e status "Sem sessão"; sem sair', async ({ page }) => {
-    await abrir(page);
+  test('sem sessão, com convite: campo-nome, criar-conta, entrar e status "Sem sessão"; sem sair', async ({ page }) => {
+    await abrirComConvite(page);
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await expect(page.getByTestId('campo-nome')).toBeVisible();
     await expect(page.getByTestId('criar-conta')).toBeVisible();
@@ -52,6 +63,13 @@ test.describe('Interface da tela /', () => {
   });
 });
 
+// C2 (P41): mensagens da tabela da spec. Caracteres invisíveis sempre como escapes.
+const DIGITE = 'Digite seu nome.';
+const LONGO = 'O nome pode ter no máximo 40 caracteres.';
+const NAO_ACEITO = 'O nome tem caracteres que não são aceitos.';
+/** Família de 4 pessoas: 1 caractere como o usuário vê, 11 unidades UTF-16. */
+const FAMILIA = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+
 test.describe('C1–C5: conta com passkey', () => {
   test('C1: nome "Ana" + criar-conta + passkey aceito → "Conectado como Ana" e /api/me 200 com nome Ana', async ({
     page,
@@ -66,27 +84,38 @@ test.describe('C1–C5: conta com passkey', () => {
     expect(await credenciais(a)).toHaveLength(1);
   });
 
-  for (const [rotulo, nome] of [
-    ['vazio', ''],
-    ['só espaços', '     '],
-    ['com 41 caracteres', 'A'.repeat(41)],
-    ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41)],
+  // O input de texto remove quebras de linha: a regra 4 usa tabulação e U+202E (as demais ficam na API).
+  for (const [rotulo, nome, mensagem] of [
+    ['vazio', '', DIGITE],
+    ['só espaços', '     ', DIGITE],
+    ['só U+200B (regra 2)', '\u200B', DIGITE],
+    ['só U+3164 (regra 2)', '\u3164', DIGITE],
+    ['só acentos soltos (regra 2)', '\u0301\u0303', DIGITE],
+    ['com 41 caracteres', 'A'.repeat(41), LONGO],
+    ['com 41 bandeiras "🇧🇷" (41 caracteres como o usuário vê)', '🇧🇷'.repeat(41), LONGO],
+    ['com 19 famílias (209 unidades, 19 caracteres)', FAMILIA.repeat(19), LONGO],
+    ['com tabulação no meio (regra 4)', 'Ana\tMaria', NAO_ACEITO],
+    ['com U+202E no meio (regra 4)', 'Ana\u202EMaria', NAO_ACEITO],
+    ['só U+202E (ordem: regra 2 antes da 4)', '\u202E', DIGITE],
+    ['com 201 U+200B (ordem: regra 2 antes da 3)', '\u200B'.repeat(201), DIGITE],
+    ['com 41 caracteres e tabulação (ordem: regra 3 antes da 4)', `${'A'.repeat(20)}\t${'A'.repeat(20)}`, LONGO],
   ] as const) {
-    test(`C2: nome ${rotulo} → erro aparece, nenhum prompt abre e nenhum usuário é criado`, async ({
+    test(`C2: nome ${rotulo} → erro "${mensagem}", nenhum prompt abre e nenhum usuário é criado`, async ({
       page,
       context,
     }) => {
       await contarPrompts(context);
       const a = await autenticadorVirtual(page);
       const antes = TEM_BANCO ? await contarUsuariosComNome(nome) : 0;
-      await abrir(page);
+      await abrirComConvite(page);
       const chamadasAuth: string[] = [];
       page.on('request', (req) => {
         if (new URL(req.url()).pathname.startsWith('/api/auth/')) chamadasAuth.push(req.url());
       });
       await page.getByTestId('campo-nome').fill(nome);
+      expect(await page.getByTestId('campo-nome').inputValue(), 'o campo alterou o nome do teste').toBe(nome);
       await page.getByTestId('criar-conta').click();
-      await expect(page.getByTestId('erro')).toBeVisible();
+      await expect(page.getByTestId('erro')).toHaveText(mensagem);
       await expect(page.getByTestId('status')).toHaveText('Sem sessão');
       expect(await prompts(page)).toBe(0);
       expect(await credenciais(a)).toHaveLength(0);
@@ -115,32 +144,68 @@ test.describe('C1–C5: conta com passkey', () => {
     expect(await credenciais(a)).toHaveLength(1);
   });
 
+  test('C2 (limite de 200 unidades): nome com 18 famílias + "Zé" é salvo e devolvido idêntico', async ({ page }) => {
+    const a = await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = `${FAMILIA.repeat(18)}Zé`;
+    expect(nome).toHaveLength(200);
+    await criarConta(page, nome);
+    const r = await me(page);
+    expect(r.status).toBe(200);
+    expect(r.corpo).toEqual({ id: expect.any(String), nome });
+    expect(await credenciais(a)).toHaveLength(1);
+  });
+
+  test('C2: nome com acento decomposto é salvo e devolvido idêntico, sem normalizar', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrir(page);
+    const nome = 'Joa\u0303o';
+    await criarConta(page, nome);
+    expect((await me(page)).corpo).toEqual({ id: expect.any(String), nome });
+  });
+
+  test('C2: os espaços das pontas saem antes da conferência, e o nome é salvo sem eles', async ({ page }) => {
+    await autenticadorVirtual(page);
+    await abrirComConvite(page);
+    const nome = 'C'.repeat(40);
+    await page.getByTestId('campo-nome').fill(`   ${nome}   `);
+    await page.getByTestId('criar-conta').click();
+    await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
+    expect((await me(page)).corpo).toEqual({ id: expect.any(String), nome });
+  });
+
   test.describe('C2 no servidor: cliente contornado (API do plugin de passkey chamada direto)', () => {
     // O nome vai no parâmetro `context` de GET /api/auth/passkey/generate-register-options.
+    // F02: o context é o JSON {"nome","convite"}; cada chamada usa um convite válido novo.
     // A recusa pode vir já nas opções ou na verificação: o teste completa a cerimônia se preciso.
-    const registrarPelaApi = (page: Page, nome: string) =>
-      page.evaluate(async (nome) => {
-        const passos: { passo: string; status: number; corpo: string }[] = [];
-        const q = new URLSearchParams({ context: nome });
-        const r1 = await fetch(`/api/auth/passkey/generate-register-options?${q}`, { credentials: 'include' });
-        const t1 = await r1.text();
-        passos.push({ passo: 'generate-register-options', status: r1.status, corpo: t1.slice(0, 300) });
-        if (!r1.ok) return passos;
-        const PKC = PublicKeyCredential as unknown as {
-          parseCreationOptionsFromJSON(o: unknown): PublicKeyCredentialCreationOptions;
-        };
-        const cred = (await navigator.credentials.create({
-          publicKey: PKC.parseCreationOptionsFromJSON(JSON.parse(t1)),
-        })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
-        const r2 = await fetch('/api/auth/passkey/verify-registration', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ response: cred.toJSON(), createSession: true }),
-        });
-        passos.push({ passo: 'verify-registration', status: r2.status, corpo: (await r2.text()).slice(0, 300) });
-        return passos;
-      }, nome);
+    const registrarPelaApi = async (page: Page, nome: string, convite?: Convite) => {
+      const { token } = convite ?? (await gerarConvite());
+      return page.evaluate(
+        async ({ nome, token }) => {
+          const passos: { passo: string; status: number; corpo: string }[] = [];
+          const q = new URLSearchParams({ context: JSON.stringify({ nome, convite: token }) });
+          const r1 = await fetch(`/api/auth/passkey/generate-register-options?${q}`, { credentials: 'include' });
+          const t1 = await r1.text();
+          passos.push({ passo: 'generate-register-options', status: r1.status, corpo: t1.slice(0, 300) });
+          if (!r1.ok) return passos;
+          const PKC = PublicKeyCredential as unknown as {
+            parseCreationOptionsFromJSON(o: unknown): PublicKeyCredentialCreationOptions;
+          };
+          const cred = (await navigator.credentials.create({
+            publicKey: PKC.parseCreationOptionsFromJSON(JSON.parse(t1)),
+          })) as PublicKeyCredential & { toJSON(): Record<string, unknown> };
+          const r2 = await fetch('/api/auth/passkey/verify-registration', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ response: cred.toJSON(), createSession: true }),
+          });
+          passos.push({ passo: 'verify-registration', status: r2.status, corpo: (await r2.text()).slice(0, 300) });
+          return passos;
+        },
+        { nome, token },
+      );
+    };
 
     test('C2 (controle): com nome válido no context, a API cria a conta', async ({ page }) => {
       await autenticadorVirtual(page);
@@ -159,8 +224,14 @@ test.describe('C1–C5: conta com passkey', () => {
       ['só espaços', () => '     '],
       ['com 41 caracteres', () => marca().padEnd(41, 'Z')],
       ['com 41 bandeiras "🇧🇷"', () => marca() + '🇧🇷'.repeat(34)],
+      ['com mais de 200 unidades e menos de 40 caracteres', () => marca() + FAMILIA.repeat(18)],
+      ['com quebra de linha no meio', () => `${marca()}\nMaria`],
+      ['com U+202E no meio', () => `${marca()}\u202EMaria`],
     ] as const) {
-      test(`C2: nome ${rotulo} direto na API → resposta 4xx e nenhum usuário criado`, async ({ page, context }) => {
+      test(`C2: nome ${rotulo} direto na API → 400 NOME_INVALIDO, nenhum usuário e convite não gasto`, async ({
+        page,
+        context,
+      }) => {
         await autenticadorVirtual(page);
         await abrir(page);
         const nome = gerar();
@@ -172,13 +243,17 @@ test.describe('C1–C5: conta com passkey', () => {
             : (await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM "user" WHERE name LIKE ${aspas(prefixo + '%')}`))[0]!
                 .n;
         const antes = TEM_BANCO ? await contar() : 0;
-        const passos = await registrarPelaApi(page, nome);
+        const convite = await gerarConvite();
+        const passos = await registrarPelaApi(page, nome, convite);
         const ultimo = passos.at(-1)!;
-        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeGreaterThanOrEqual(400);
-        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBeLessThan(500);
+        expect(ultimo.status, `passos: ${JSON.stringify(passos)}`).toBe(400);
+        expect(JSON.parse(ultimo.corpo)).toMatchObject({ code: 'NOME_INVALIDO' });
         expect((await me(page)).status).toBe(401);
         expect((await context.cookies()).filter((c) => /session_token/.test(c.name))).toEqual([]);
-        if (TEM_BANCO) expect(await contar()).toBe(antes);
+        if (TEM_BANCO) {
+          expect(await contar()).toBe(antes);
+          expect(await convitePorToken(convite.token)).toMatchObject({ usado_em: null, usado_por: null });
+        }
       });
     }
   });
@@ -211,7 +286,7 @@ test.describe('C1–C5: conta com passkey', () => {
 
   test('C5: cancelar o prompt ao criar → erro "Cancelado", nenhum usuário nem sessão', async ({ page, context }) => {
     await cancelarPrompts(context);
-    await abrir(page);
+    await abrirComConvite(page);
     const nome = nomeUnico('Ana');
     await page.getByTestId('campo-nome').fill(nome);
     await page.getByTestId('criar-conta').click();
@@ -237,7 +312,7 @@ test.describe('C1–C5: conta com passkey', () => {
   }) => {
     const a = await autenticadorVirtual(page);
     await a.cdp.send('WebAuthn.setUserVerified', { authenticatorId: a.id, isUserVerified: false });
-    await abrir(page);
+    await abrirComConvite(page);
     const nome = nomeUnico('Ana');
     await page.getByTestId('campo-nome').fill(nome);
     await page.getByTestId('criar-conta').click();
@@ -267,39 +342,45 @@ test.describe('C7: cookie de sessão no navegador', () => {
     );
   });
 
-  test('C7: usar o app renova a sessão (cookie e banco voltam a 60 dias)', async ({ page, context }) => {
-    test.skip(!TEM_BANCO, 'precisa do banco local');
-    await autenticadorVirtual(page);
-    await abrir(page);
-    await criarConta(page, 'Ana');
-    const { id } = (await me(page)).corpo as { id: string };
-    // Envelhece a sessão no banco: criada há 59 dias, expira em 1 dia (unidade s ou ms detectada).
-    const [linha] = await sql<{ expires_at: number }>(`SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`);
-    const emMs = linha!.expires_at > 1e11;
-    const agora = Date.now();
-    const ts = (ms: number) => (emMs ? ms : Math.floor(ms / 1000));
-    await sql(
-      `UPDATE "session" SET expires_at = ${ts(agora + DIA_MS)}, updated_at = ${ts(agora - 59 * DIA_MS)}, created_at = ${ts(agora - 59 * DIA_MS)} WHERE user_id = ${aspas(id)}`,
-    );
-    // O cookie no navegador também está perto de expirar.
-    const cookies = await context.cookies();
-    await context.addCookies(
-      cookies
-        .filter((c) => /session/.test(c.name))
-        .map((c) => ({ ...c, expires: Math.floor((agora + DIA_MS) / 1000) })),
-    );
-    // Usar o app: abrir a tela de novo.
-    await page.reload();
-    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
-    const [renovada] = await sql<{ expires_at: number }>(
-      `SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`,
-    );
-    const novaMs = emMs ? renovada!.expires_at : renovada!.expires_at * 1000;
-    expect(novaMs).toBeGreaterThan(agora + 59 * DIA_MS);
-    const token = (await context.cookies()).find((c) => /session_token/.test(c.name));
-    expect(token).toBeDefined();
-    expect(token!.expires * 1000).toBeGreaterThan(agora + 59 * DIA_MS);
-  });
+  test(
+    'C7: usar o app renova a sessão (cookie e banco voltam a 60 dias)',
+    { tag: ESCREVE_BANCO },
+    async ({ page, context }) => {
+      test.skip(!TEM_BANCO, 'precisa do banco local');
+      await autenticadorVirtual(page);
+      await abrir(page);
+      await criarConta(page, 'Ana');
+      const { id } = (await me(page)).corpo as { id: string };
+      // Envelhece a sessão no banco: criada há 59 dias, expira em 1 dia (unidade s ou ms detectada).
+      const [linha] = await sql<{ expires_at: number }>(
+        `SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`,
+      );
+      const emMs = linha!.expires_at > 1e11;
+      const agora = Date.now();
+      const ts = (ms: number) => (emMs ? ms : Math.floor(ms / 1000));
+      await sql(
+        `UPDATE "session" SET expires_at = ${ts(agora + DIA_MS)}, updated_at = ${ts(agora - 59 * DIA_MS)}, created_at = ${ts(agora - 59 * DIA_MS)} WHERE user_id = ${aspas(id)}`,
+      );
+      // O cookie no navegador também está perto de expirar.
+      const cookies = await context.cookies();
+      await context.addCookies(
+        cookies
+          .filter((c) => /session/.test(c.name))
+          .map((c) => ({ ...c, expires: Math.floor((agora + DIA_MS) / 1000) })),
+      );
+      // Usar o app: abrir a tela de novo.
+      await page.reload();
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+      const [renovada] = await sql<{ expires_at: number }>(
+        `SELECT expires_at FROM "session" WHERE user_id = ${aspas(id)}`,
+      );
+      const novaMs = emMs ? renovada!.expires_at : renovada!.expires_at * 1000;
+      expect(novaMs).toBeGreaterThan(agora + 59 * DIA_MS);
+      const token = (await context.cookies()).find((c) => /session_token/.test(c.name));
+      expect(token).toBeDefined();
+      expect(token!.expires * 1000).toBeGreaterThan(agora + 59 * DIA_MS);
+    },
+  );
 });
 
 test.describe('C8: instalação (service worker)', () => {
@@ -354,7 +435,7 @@ test.describe('Casos de borda', () => {
   test('B2: nomes repetidos são permitidos — duas contas "Ana" com ids diferentes', async ({ browser }) => {
     const ids: string[] = [];
     for (let i = 0; i < 2; i++) {
-      const ctx = await browser.newContext();
+      const ctx = await browser.newContext({ extraHTTPHeaders: { 'CF-Connecting-IP': ipAleatorio() } });
       const page = await ctx.newPage();
       await autenticadorVirtual(page);
       await abrir(page);
@@ -380,7 +461,7 @@ test.describe('Casos de borda', () => {
 
   test('B4: sem internet ao tocar criar-conta → erro "Sem conexão" e nenhum usuário', async ({ page, context }) => {
     await autenticadorVirtual(page);
-    await abrir(page);
+    await abrirComConvite(page);
     const nome = nomeUnico('Ana');
     await page.getByTestId('campo-nome').fill(nome);
     await context.setOffline(true);
@@ -456,7 +537,7 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
       test.skip(true, `Chromium sem Emulation.setSafeAreaInsetsOverride: ${String(e)}`);
     }
     await autenticadorVirtual(page);
-    await abrir(page);
+    await abrirComConvite(page);
     // Registra se a emulação chegou ao CSS (sem viewport-fit=cover o env() continua 0 no Chromium).
     const topo = await page.evaluate(() => {
       const d = document.createElement('div');
@@ -525,7 +606,8 @@ test.describe('UV: verificação do usuário obrigatória (userVerification "req
 
   test('UV: as opções de cadastro do servidor pedem userVerification "required"', async ({ page }) => {
     await abrir(page);
-    const q = new URLSearchParams({ context: nomeUnico('Ana') });
+    const { token } = await gerarConvite();
+    const q = new URLSearchParams({ context: JSON.stringify({ nome: nomeUnico('Ana'), convite: token }) });
     const r = await page.request.get(`/api/auth/passkey/generate-register-options?${q}`);
     expect(r.status()).toBe(200);
     const corpo = (await r.json()) as { authenticatorSelection?: { userVerification?: string } };
