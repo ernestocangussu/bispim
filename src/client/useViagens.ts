@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ErroApi, listarViagens, mensagemDe, type ResumoViagem } from './api';
 import { useMensagens } from './ui';
 
@@ -87,12 +87,18 @@ export function useViagens(conta: string) {
     };
   }, [conta]);
 
-  useEffect(() => {
+  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
+  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
+  useLayoutEffect(() => {
     vivo.current = true;
-    void recarregar();
     return () => {
       vivo.current = false;
     };
+  }, []);
+
+  // O pedido continua no useEffect: antes disso, o App ainda não registrou o ouvinte da sessão.
+  useEffect(() => {
+    void recarregar();
   }, [recarregar]);
 
   return { estado, recarregar };
