@@ -1,30 +1,50 @@
-import { Block, BlockTitle } from 'konsta/react';
+import { useLayoutEffect } from 'react';
 import { textos } from '../shared/textos';
+import { useTelaOcupada } from './camadas';
 import type { Usuario } from './conta';
+import { hojeLocal } from './datas';
 import { ListaViagens } from './ListaViagens';
-import { MeuNome } from './MeuNome';
+import { caminhoDaViagem, navegar } from './rota';
+import { viagemParaAbrir } from './roteiro';
+import { useMensagens } from './ui';
 import { useViagens } from './useViagens';
 
 interface Props {
   usuario: Usuario;
-  aoTrocarNome: (nome: string) => void;
+  podeAbrir: () => boolean;
+  /** Abriu a viagem, ou ficou na lista: não se decide de novo. */
+  aoDecidirAbertura: () => void;
 }
 
 /**
- * `/` com sessão, no iPhone: lista de viagens e o próprio nome. Sem criar, editar nem excluir viagem.
- * Use `key` com a conta: nada de uma conta fica na tela da outra.
+ * `/` com sessão, no iPhone: lista de viagens, sem criar, editar nem excluir. Logo depois de a página carregar, abre
+ * sozinha a viagem em andamento ou a próxima (F16, C1). Com uma mensagem ou folha na tela, fica na lista.
  */
-export function Inicio({ usuario, aoTrocarNome }: Props) {
+export function Inicio({ usuario, podeAbrir, aoDecidirAbertura }: Props) {
+  const { erro } = useMensagens();
   const { estado, recarregar } = useViagens(usuario.id);
+  const ocupada = useTelaOcupada();
+
+  const decide = estado.tipo === 'pronto' && podeAbrir();
+  const alvo = decide && !ocupada ? viagemParaAbrir(estado.viagens, hojeLocal()) : null;
+  // Antes de o navegador pintar: a lista não pisca no caminho.
+  useLayoutEffect(() => {
+    if (!decide) return;
+    aoDecidirAbertura();
+    if (alvo !== null) navegar(caminhoDaViagem(alvo, false), { substituir: true });
+  });
+
   return (
-    <>
-      <BlockTitle>{textos.viagens.titulo}</BlockTitle>
-      <Block>
-        <ListaViagens estado={estado} admin={false} aoTentarDeNovo={() => void recarregar()} />
-      </Block>
-      <Block>
-        <MeuNome usuario={usuario} aoTrocar={aoTrocarNome} />
-      </Block>
-    </>
+    <div className="pilha">
+      <h1 className="titulo-grande">{textos.viagens.titulo}</h1>
+      <ListaViagens
+        estado={alvo === null ? estado : { tipo: 'carregando' }}
+        admin={false}
+        aoTentarDeNovo={() => {
+          erro(null);
+          void recarregar();
+        }}
+      />
+    </div>
   );
 }

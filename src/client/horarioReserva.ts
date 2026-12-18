@@ -33,6 +33,8 @@ export function horarioDaReserva(r: Pick<Reserva, 'inicio' | 'fim'>): string {
   const inicio = diaTodo(r.inicio.local) ? textos.reservas.diaTodo : horaComSigla(r.inicio);
   if (!r.fim) return inicio;
   const n = diasEntre(r.inicio.local, r.fim.local);
+  // Dia todo, num dia só: diz uma vez (P111).
+  if (n === 0 && diaTodo(r.inicio.local) && diaTodo(r.fim.local)) return inicio;
   const salto = n === 0 ? '' : ` ${n > 0 ? '+' : ''}${n}`;
   let fim: string;
   if (!diaTodo(r.fim.local)) fim = horaComSigla(r.fim);

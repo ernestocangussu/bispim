@@ -7,16 +7,17 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Button, ListInput } from 'konsta/react';
-import { textos } from '../shared/textos';
+import { Icone, type NomeIcone } from './icones';
 import { navegar } from './rota';
 
-/** Onde as telas mostram erro e aviso: um só lugar, em App.tsx. */
+/** Onde as telas mostram erro e aviso: um só lugar por vez, em camadas.tsx. */
 export interface Mensagens {
   erro: (mensagem: string | null) => void;
   aviso: (mensagem: string | null) => void;
@@ -82,20 +83,36 @@ export function useFoco(raiz?: RefObject<HTMLElement | null>) {
   }, []);
 }
 
-/** Uma escrita por vez: o duplo toque não repete a chamada (a trava vale antes de a tela redesenhar). */
-export function useTrava(aoTerminar?: () => void) {
-  const travada = useRef(false);
-  const [ocupado, setOcupado] = useState(false);
-  // A ação pode terminar depois de a pessoa sair da tela: aí, nada de mensagem nem de navegação.
+/**
+ * A tela ainda está aberta? Uma resposta pode chegar depois de a pessoa sair dela: aí, nada de mensagem nem de
+ * navegação. useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho,
+ * e uma falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
+ */
+export function useVivo() {
   const vivo = useRef(true);
-  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
-  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
   useLayoutEffect(() => {
     vivo.current = true;
     return () => {
       vivo.current = false;
     };
   }, []);
+  return vivo;
+}
+
+const consultaLarga = window.matchMedia('(min-width: 900px)');
+const assinarLargura = (f: () => void) => {
+  consultaLarga.addEventListener('change', f);
+  return () => consultaLarga.removeEventListener('change', f);
+};
+
+/** 900 px ou mais: a barra lateral do computador cabe ao lado da tela. */
+export const useLargo = () => useSyncExternalStore(assinarLargura, () => consultaLarga.matches);
+
+/** Uma escrita por vez: o duplo toque não repete a chamada (a trava vale antes de a tela redesenhar). */
+export function useTrava(aoTerminar?: () => void) {
+  const travada = useRef(false);
+  const [ocupado, setOcupado] = useState(false);
+  const vivo = useVivo();
   const terminar = useRef(aoTerminar);
   useEffect(() => {
     terminar.current = aoTerminar;
@@ -115,18 +132,36 @@ export function useTrava(aoTerminar?: () => void) {
   return { ocupado, rodar, vivo };
 }
 
-type PropsBotao = ComponentProps<typeof Button> & {
+interface PropsBotao extends ComponentProps<'button'> {
+  /** `cheio`: a ação principal da tela; `suave`: as outras; `perigo`: a que apaga ou tira; `texto`: sem fundo. */
+  tipo?: 'cheio' | 'suave' | 'perigo' | 'perigo-cheio' | 'texto';
+  /** Só da largura do texto, para ficar ao lado de outros. */
+  curto?: boolean;
+  icone?: NomeIcone;
   /** Durante uma ação: o botão continua com o foco, mas o toque não faz nada. */
   ocupado?: boolean;
-};
+  /** `type` do elemento. */
+  envia?: boolean;
+}
 
 /**
- * Botão do Konsta que, ocupado, fica com `aria-disabled` em vez de `disabled`: o toque é ignorado, e quem tem o
- * foco continua com ele. Os outros botões ocupados saem da ordem do Tab até a ação acabar, como um desabilitado:
- * o teclado não para num controle que ainda não responde.
+ * Botão que, ocupado, fica com `aria-disabled` em vez de `disabled`: o toque é ignorado, e quem tem o foco continua
+ * com ele. Os outros botões ocupados saem da ordem do Tab até a ação acabar, como um desabilitado: o teclado não para
+ * num controle que ainda não responde. O `tabIndex` explícito faz o Safari dar o foco ao botão tocado; sem isso, uma
+ * folha ou confirmação não saberia para onde devolvê-lo.
  */
-export function Botao({ ocupado = false, onClick, className, ...resto }: PropsBotao) {
-  const el = useRef<HTMLElement | null>(null);
+export function Botao({
+  tipo = 'cheio',
+  curto = false,
+  icone,
+  ocupado = false,
+  envia = false,
+  onClick,
+  className = '',
+  children,
+  ...resto
+}: PropsBotao) {
+  const el = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const b = el.current;
     if (!b) return;
@@ -134,11 +169,13 @@ export function Botao({ ocupado = false, onClick, className, ...resto }: PropsBo
     else if (!ocupado) b.tabIndex = 0;
   }, [ocupado]);
   return (
-    <Button
+    <button
       {...resto}
       ref={el}
+      type={envia ? 'submit' : 'button'}
+      tabIndex={0}
       aria-disabled={ocupado || undefined}
-      className={`${className ?? ''} ${ocupado ? 'opacity-50' : ''}`}
+      className={`bt bt-${tipo} ${curto ? '' : 'bt-largo'} ${className}`}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         if (ocupado) {
           e.preventDefault();
@@ -146,7 +183,40 @@ export function Botao({ ocupado = false, onClick, className, ...resto }: PropsBo
         }
         onClick?.(e);
       }}
-    />
+    >
+      {icone && <Icone nome={icone} />}
+      {children}
+    </button>
+  );
+}
+
+interface PropsBotaoIcone extends Omit<ComponentProps<'button'>, 'aria-label'> {
+  rotulo: string;
+}
+
+/** Botão redondo, só com um ícone ou o avatar. */
+export function BotaoRedondo({ rotulo, className = '', children, ...resto }: PropsBotaoIcone) {
+  return (
+    <button {...resto} type="button" tabIndex={0} aria-label={rotulo} className={`redondo ${className}`}>
+      {children}
+    </button>
+  );
+}
+
+const CORES_AVATAR = 4;
+
+/**
+ * Quem é a pessoa, num círculo: a inicial do nome, com uma cor que não muda quando o nome muda. Peça única, usada em
+ * todas as telas. É enfeite: o nome vem sempre escrito ao lado, ou no rótulo do botão.
+ */
+export function Avatar({ pessoa }: { pessoa: { id: string; nome: string } }) {
+  let soma = 0;
+  for (const c of pessoa.id) soma = (soma * 31 + c.codePointAt(0)!) % 997;
+  const inicial = [...new Intl.Segmenter('pt-BR').segment(pessoa.nome.trim())][0]?.segment ?? '';
+  return (
+    <span aria-hidden="true" className={`avatar avatar-${soma % CORES_AVATAR}`}>
+      {inicial.toLocaleUpperCase('pt-BR')}
+    </span>
   );
 }
 
@@ -154,69 +224,35 @@ interface LinkProps {
   para: string;
   children: ReactNode;
   className?: string;
-  selecionado?: boolean;
+  /** `page`: é a página aberta; `true`: é o item a que ela pertence. */
+  atual?: 'page' | 'true';
+  /** Durante uma ação: o toque não navega. */
+  ocupado?: boolean;
+  /** O link está numa camada, que fecha junto com a navegação; a tela nova recebe o foco. */
+  aoNavegar?: () => void;
   'data-testid'?: string;
 }
 
 /** Link interno: navega sem recarregar, e continua um link de verdade (teclado, abrir em outra aba). */
-export function Link({ para, children, className, selecionado, ...resto }: LinkProps) {
+export function Link({ para, children, className, atual, ocupado = false, aoNavegar, ...resto }: LinkProps) {
   function aoClicar(e: MouseEvent<HTMLAnchorElement>) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    navegar(para);
+    if (ocupado) return;
+    navegar(para, { foco: aoNavegar !== undefined });
+    aoNavegar?.();
   }
   return (
     <a
       href={para}
       onClick={aoClicar}
-      aria-current={selecionado ? 'page' : undefined}
+      aria-current={atual}
+      aria-disabled={ocupado || undefined}
       className={className}
       data-testid={resto['data-testid']}
     >
       {children}
     </a>
-  );
-}
-
-interface ConfirmacaoProps {
-  titulo: string;
-  texto: string;
-  /** Informação ou botão extra entre o texto e os botões. */
-  extra?: ReactNode;
-  rotulo: string;
-  ocupado: boolean;
-  aoConfirmar: () => void;
-  aoCancelar: () => void;
-}
-
-/** Confirmação na própria tela: diz o que acontece. O foco vai para ela; Esc cancela. */
-export function Confirmacao({ titulo, texto, extra, rotulo, ocupado, aoConfirmar, aoCancelar }: ConfirmacaoProps) {
-  const raiz = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    raiz.current?.focus();
-  }, []);
-  return (
-    <div
-      ref={raiz}
-      tabIndex={-1}
-      role="group"
-      data-testid="confirmacao"
-      aria-label={titulo}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !ocupado) aoCancelar();
-      }}
-      className="space-y-3 rounded-xl border-2 border-red-300 bg-white p-4 outline-none"
-    >
-      <p className="font-semibold break-words">{titulo}</p>
-      <p className="text-base break-words">{texto}</p>
-      {extra}
-      <Botao large rounded data-testid="confirmar" ocupado={ocupado} onClick={aoConfirmar}>
-        {rotulo}
-      </Botao>
-      <Botao large rounded tonal data-testid="cancelar" ocupado={ocupado} onClick={aoCancelar}>
-        {textos.botoes.cancelar}
-      </Botao>
-    </div>
   );
 }
 
@@ -227,27 +263,26 @@ interface CampoProps {
   testid: string;
   tipo?: 'text' | 'date';
   autoFocus?: boolean;
-  aoTeclar?: (tecla: string) => void;
+  aoTeclar?: (e: KeyboardEvent<HTMLInputElement>) => void;
+  /** Outros atributos do campo (nome, dica, preenchimento automático). */
+  extras?: ComponentProps<'input'>;
 }
 
-/** Campo de texto no estilo da lista do Konsta. Vai dentro de um `List`. */
-export function Campo({ rotulo, valor, aoMudar, testid, tipo = 'text', autoFocus, aoTeclar }: CampoProps) {
+/** Campo de texto com o rótulo em cima. */
+export function Campo({ rotulo, valor, aoMudar, testid, tipo = 'text', autoFocus, aoTeclar, extras }: CampoProps) {
   return (
-    <ListInput
-      label={rotulo}
-      input={
-        <input
-          data-testid={testid}
-          type={tipo}
-          value={valor}
-          autoFocus={autoFocus}
-          aria-label={rotulo}
-          autoComplete="off"
-          onChange={(e) => aoMudar(e.target.value)}
-          onKeyDown={(e) => aoTeclar?.(e.key)}
-          className="block w-full min-h-11 bg-transparent text-[17px]"
-        />
-      }
-    />
+    <label className="campo">
+      <span>{rotulo}</span>
+      <input
+        autoComplete="off"
+        {...extras}
+        data-testid={testid}
+        type={tipo}
+        value={valor}
+        autoFocus={autoFocus}
+        onChange={(e) => aoMudar(e.target.value)}
+        onKeyDown={aoTeclar}
+      />
+    </label>
   );
 }

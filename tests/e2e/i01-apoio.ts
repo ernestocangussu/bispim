@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect } from './helpers';
+import { abrirConta, esperarParada } from './f16-navegar';
 
 /** Servidor com o build do ambiente de teste (script e2e:server:teste). Não existe com BASE_URL definido. */
 export const ORIGEM_TESTE = 'http://localhost:8788';
@@ -29,7 +30,7 @@ export const ESTADOS: { nome: string; controles: string[]; abrir(page: Page): Pr
   },
   {
     nome: 'conectado, com nome de 40 caracteres',
-    controles: ['sair'],
+    controles: ['abrir-conta'],
     async abrir(page) {
       const nome = 'W'.repeat(40);
       await page.route('**/api/me', (r) => r.fulfill({ status: 200, json: { id: 'id-de-teste', nome } }));
@@ -37,6 +38,15 @@ export const ESTADOS: { nome: string; controles: string[]; abrir(page: Page): Pr
       await page.route('**/api/viagens', (r) => r.fulfill({ status: 200, json: [] }));
       await page.goto(`${ORIGEM_TESTE}/`);
       await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
+    },
+  },
+  {
+    // F16: Sair fica na folha da conta.
+    nome: 'conectado, com a conta aberta e nome de 40 caracteres',
+    controles: ['sair'],
+    async abrir(page) {
+      await ESTADOS.find((e) => e.controles.includes('abrir-conta'))!.abrir(page);
+      await abrirConta(page);
     },
   },
 ];
@@ -51,19 +61,51 @@ export const rolar = (page: Page, fracao: number) =>
   }, fracao);
 
 /**
+ * Extremos dos elementos com data-testid que aparecem, com a tela rolada até a fração pedida. Ficam de fora os sem
+ * tamanho, os recortados por inteiro (`clip-path: inset(50%)`: é como a F16 deixa o `status` só para o leitor de tela)
+ * e as caixas das camadas (`dialog`), cujo fundo vai até a borda: mede-se o que há dentro delas.
+ */
+export async function extremos(page: Page, fracao: number) {
+  // Depois de girar, a tela pode trocar de layout (900 px): espera ela se redesenhar.
+  await page.evaluate(
+    () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 50)))),
+  );
+  await esperarParada(page);
+  await rolar(page, fracao);
+  return page.evaluate(() => {
+    const recortado = (e: Element | null): boolean =>
+      !!e && (getComputedStyle(e).clipPath === 'inset(50%)' || recortado(e.parentElement));
+    const rs = [...document.querySelectorAll('[data-testid]')]
+      .filter((e) => !(e instanceof HTMLDialogElement) && !recortado(e))
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0);
+    return {
+      // A rolagem para em pixel inteiro: arredonda a fração que sobra.
+      topo: Math.round(Math.min(...rs.map((r) => r.top))),
+      base: Math.round(Math.max(...rs.map((r) => r.bottom))),
+      esquerda: Math.round(Math.min(...rs.map((r) => r.left))),
+      direita: Math.round(Math.max(...rs.map((r) => r.right))),
+    };
+  });
+}
+
+/**
  * Controles que a faixa cobre. Cruzar retângulos não basta: um controle cortado pela área que rola tem um
  * retângulo que passa por trás da faixa sem estar lá. Por isso, nos pontos do cruzamento, pergunta ao navegador
- * (elementsFromPoint, que respeita o corte) se o controle está mesmo ali.
+ * (elementsFromPoint, que respeita o corte) se o controle está mesmo ali. Um controle dentro de um diálogo modal (F16)
+ * fica por cima da faixa: ela não o cobre.
  */
 export const sobreposicoes = (page: Page) =>
   page.evaluate((seletor) => {
-    const f = document.querySelector('[data-testid="faixa-teste"]')!.getBoundingClientRect();
+    const faixa = document.querySelector('[data-testid="faixa-teste"]')!;
+    const f = faixa.getBoundingClientRect();
     const visiveis = [...document.querySelectorAll(seletor)].filter((e) => {
       const r = e.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
     });
     const sobrepostos = visiveis
       .filter((e) => {
+        if (e.closest('dialog:modal') && !faixa.closest('dialog:modal')) return false;
         const r = e.getBoundingClientRect();
         const [x0, x1] = [Math.max(r.left, f.left), Math.min(r.right, f.right)];
         const [y0, y1] = [Math.max(r.top, f.top), Math.min(r.bottom, f.bottom)];

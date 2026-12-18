@@ -1,4 +1,3 @@
-import { BlockTitle } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { criarViagem, ErroRespostaPerdida, mensagemDe, type ResumoViagem } from './api';
 import { FormViagem, type DadosDoForm } from './FormViagem';
@@ -45,8 +44,8 @@ export function NovaViagem({ conta, recarregar }: Props) {
   }
 
   return (
-    <section aria-label={textos.viagens.novaViagem}>
-      <BlockTitle large>{textos.viagens.novaViagem}</BlockTitle>
+    <section aria-label={textos.viagens.novaViagem} className="pilha estreito">
+      <h1 className="titulo-grande">{textos.viagens.novaViagem}</h1>
       <FormViagem
         inicial={VAZIO}
         comOpcao={false}

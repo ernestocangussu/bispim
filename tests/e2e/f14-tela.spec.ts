@@ -15,6 +15,19 @@ import {
   type Pessoa,
   type ViagemSim,
 } from './f14-tela-apoio';
+import {
+  abrirBarra,
+  abrirConta,
+  abrirEdicao,
+  abrirLista,
+  abrirOpcoes,
+  abrirSairDaViagem,
+  escolherViagem,
+  esperarAcaoAcabar,
+  fecharCamada,
+  irParaGrupo,
+  naBarra,
+} from './f16-navegar';
 
 // F14, telas, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
 // A API em si está em tests/unit/f14-*. O servidor de verdade: f14-tela.passkey.spec.ts.
@@ -115,11 +128,21 @@ const semNada = async (page: Page, ids: string[]) => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C16: o que cada tela oferece', () => {
-  const EDICAO = ['nova-viagem', 'campo-nome-viagem', 'campo-inicio', 'campo-fim', 'salvar-viagem', 'excluir-viagem'];
+  // F16: editar e excluir ficam no menu `opcoes-viagem`, que só existe em /admin.
+  const EDICAO = [
+    'nova-viagem',
+    'campo-nome-viagem',
+    'campo-inicio',
+    'campo-fim',
+    'salvar-viagem',
+    'excluir-viagem',
+    'opcoes-viagem',
+    'editar-viagem',
+  ];
 
   test('C16: / não oferece criar, editar nem excluir viagem (lista e detalhe, como criador)', async ({ page }) => {
     const m = await simularF14(page, (m) => sozinha(m));
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId(`viagem-${m.viagens[0]!.id}`)).toBeVisible();
     await semNada(page, EDICAO);
     await page.getByTestId(`viagem-${m.viagens[0]!.id}`).click();
@@ -141,14 +164,21 @@ test.describe('C16: o que cada tela oferece', () => {
   }) => {
     const m = await simularF14(page, (m) => sozinha(m));
     await page.goto('/admin');
+    await abrirBarra(page);
     await expect(page.getByTestId('nova-viagem')).toBeVisible();
     await page.getByTestId('nova-viagem').click();
     await expect(page).toHaveURL(/\/admin\/nova$/);
     for (const id of ['campo-nome-viagem', 'campo-inicio', 'campo-fim', 'salvar-viagem'])
       await expect(page.getByTestId(id), id).toBeVisible();
     await abrirViagem(page, m.viagens[0]!, true);
-    for (const id of ['campo-nome-viagem', 'campo-inicio', 'campo-fim', 'salvar-viagem', 'excluir-viagem', 'convidar'])
+    await abrirOpcoes(page);
+    await expect(page.getByTestId('excluir-viagem')).toBeVisible();
+    await abrirEdicao(page);
+    for (const id of ['campo-nome-viagem', 'campo-inicio', 'campo-fim', 'salvar-viagem'])
       await expect(page.getByTestId(id), id).toBeVisible();
+    await fecharCamada(page);
+    await irParaGrupo(page);
+    await expect(page.getByTestId('convidar')).toBeVisible();
   });
 
   test('Telas: /admin tem a barra lateral com as viagens e escolher uma abre a viagem', async ({ page }) => {
@@ -157,6 +187,7 @@ test.describe('C16: o que cada tela oferece', () => {
       m.viagem({ nome: 'Serra', criador: ana });
     });
     await page.goto('/admin');
+    await abrirBarra(page);
     await expect(page.getByRole('navigation').getByTestId('lista-viagens')).toBeVisible();
     const serra = m.viagens[1]!;
     await page.getByTestId(`viagem-${serra.id}`).click();
@@ -187,7 +218,7 @@ test.describe('Telas: lista de viagens', () => {
       m.entrarComo(ana);
     });
     await page.clock.install({ time: new Date('2027-01-15T15:00:00Z') });
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-andando')).toBeVisible();
     const ordem = await idsNaLista(page);
     expect(ordem).toHaveLength(4);
@@ -199,7 +230,6 @@ test.describe('Telas: lista de viagens', () => {
     await expect(andando).toContainText('2');
     await expect(page.getByTestId('viagem-proxima')).toContainText('criador');
     await expect(page.getByTestId('viagem-proxima')).toContainText('1');
-    void m;
   });
 
   for (const fuso of ['Pacific/Kiritimati', 'America/Los_Angeles', 'Asia/Tokyo']) {
@@ -207,7 +237,7 @@ test.describe('Telas: lista de viagens', () => {
       test.use({ timezoneId: fuso });
 
       test(`B3: viagem de um dia vale até o fim do dia local (${fuso})`, async ({ page }) => {
-        await simularF14(page, (m) => {
+        const m = await simularF14(page, (m) => {
           const ana = m.pessoa('Ana');
           m.viagem({ id: 'hoje', nome: 'Hoje', criador: ana, dataInicio: '2027-01-12', dataFim: '2027-01-12' });
           m.viagem({ id: 'longe', nome: 'Longe', criador: ana, dataInicio: '2027-06-01', dataFim: '2027-06-02' });
@@ -216,14 +246,14 @@ test.describe('Telas: lista de viagens', () => {
         });
         // 23h30 do dia 12 no relógio do aparelho: a viagem ainda está em andamento, e vem antes da passada.
         await page.clock.install({ time: instanteEm(fuso, '2027-01-12T23:30') });
-        await page.goto('/');
+        await abrirLista(page, m);
         await expect(page.getByTestId('viagem-hoje')).toBeVisible();
         expect((await idsNaLista(page)).indexOf('hoje'), 'às 23h30 do último dia').toBeLessThan(
           (await idsNaLista(page)).indexOf('velha'),
         );
         // Uma hora depois já é dia 13: a viagem passou.
         await page.clock.setFixedTime(instanteEm(fuso, '2027-01-13T00:30'));
-        await page.reload();
+        await abrirLista(page, m);
         await expect(page.getByTestId('viagem-hoje')).toBeVisible();
         const depois = await idsNaLista(page);
         expect(depois.indexOf('hoje'), 'às 0h30 do dia seguinte').toBeGreaterThan(depois.indexOf('longe'));
@@ -235,12 +265,14 @@ test.describe('Telas: lista de viagens', () => {
         await preencherViagem(page, 'Um dia', '2027-03-01', '2027-03-01');
         await page.getByTestId('salvar-viagem').click();
         await expect(page).toHaveURL(/\/admin\/viagens\//);
+        await abrirEdicao(page);
         expect(m.corpos(/^POST \/api\/viagens$/)).toEqual([
           { nome: 'Um dia', dataInicio: '2027-03-01', dataFim: '2027-03-01' },
         ]);
         await expect(page.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
         await expect(page.getByTestId('campo-fim')).toHaveValue('2027-03-01');
         await page.reload();
+        await abrirEdicao(page);
         await expect(page.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
         await expect(page.getByTestId('campo-fim')).toHaveValue('2027-03-01');
         const v = m.viagens.at(-1)!;
@@ -261,8 +293,11 @@ test.describe('C1, C2, B6: criar viagem na tela', () => {
     await expect(page.getByTestId('aviso')).toBeVisible();
     await expect(page.getByTestId('erro')).toHaveCount(0);
     const v = m.viagens[0]!;
-    await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('criador');
-    await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('1');
+    await naBarra(page, async () => {
+      await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('criador');
+      await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('1 pessoa');
+    });
+    await irParaGrupo(page);
     await expect(page.getByTestId('lista-membros').locator('li')).toHaveCount(1);
   });
 
@@ -321,6 +356,7 @@ test.describe('C1, C2, B6: criar viagem na tela', () => {
     await preencherViagem(page, 'São João 🇧🇷 café', '2027-02-01', '2027-02-02');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('São João 🇧🇷 café');
+    await abrirEdicao(page);
     await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('São João 🇧🇷 café');
     expect(m.viagens[0]!.nome).toBe('São João 🇧🇷 café');
     // O limite de 60 vale para o que se vê: 60 símbolos cabem, 61 não.
@@ -355,10 +391,8 @@ test.describe('Matriz de permissões vista pela tela', () => {
     const m = await simularF14(page, (m) => void cenario(m));
     const [ana, bia, cris] = [...m.pessoas.values()] as [Pessoa, Pessoa, Pessoa];
     const v = m.viagens[0]!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     for (const id of [
-      'salvar-viagem',
-      'campo-membros-convidam',
       'convidar',
       `remover-${bia.id}`,
       `transferir-${bia.id}`,
@@ -368,6 +402,11 @@ test.describe('Matriz de permissões vista pela tela', () => {
       await expect(page.getByTestId(id), id).toBeVisible();
     for (const id of [`remover-${ana.id}`, `transferir-${ana.id}`, 'sair-viagem'])
       await expect(page.getByTestId(id), id).toHaveCount(0);
+    await abrirOpcoes(page);
+    await expect(page.getByTestId('sair-viagem')).toHaveCount(0);
+    await abrirEdicao(page);
+    for (const id of ['salvar-viagem', 'campo-membros-convidam']) await expect(page.getByTestId(id), id).toBeVisible();
+    await fecharCamada(page);
     await expect(page.getByTestId(`membro-${ana.id}`)).toContainText('criador');
     await expect(page.getByTestId(`membro-${bia.id}`)).toContainText('membro');
   });
@@ -375,6 +414,7 @@ test.describe('Matriz de permissões vista pela tela', () => {
   test('Criador, com outros membros: excluir viagem não funciona (escondido ou desligado)', async ({ page }) => {
     const m = await simularF14(page, (m) => void cenario(m));
     await abrirViagem(page, m.viagens[0]!, true);
+    await abrirOpcoes(page);
     const excluir = page.getByTestId('excluir-viagem');
     if ((await excluir.count()) > 0 && (await excluir.isVisible())) {
       await expect(excluir).toBeDisabled();
@@ -393,10 +433,18 @@ test.describe('Matriz de permissões vista pela tela', () => {
       const v = m.viagens[0]!;
       await page.goto(`${tela}/${v.id}`);
       await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+      await irParaGrupo(page);
       await expect(page.getByTestId('lista-membros').locator('li')).toHaveCount(3);
-      await expect(page.getByTestId('sair-viagem')).toBeVisible();
       await expect(page.getByTestId('convidar')).toBeVisible();
-      await semNada(page, ['salvar-viagem', 'excluir-viagem', 'campo-nome-viagem', 'campo-membros-convidam']);
+      await abrirSairDaViagem(page);
+      await expect(page.getByTestId('sair-viagem')).toBeVisible();
+      await semNada(page, [
+        'salvar-viagem',
+        'excluir-viagem',
+        'editar-viagem',
+        'campo-nome-viagem',
+        'campo-membros-convidam',
+      ]);
       await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
       await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
     });
@@ -422,7 +470,7 @@ test.describe('Matriz de permissões vista pela tela', () => {
       m.convite(v, ana);
       m.convite(v, bia);
     });
-    await abrirViagem(page, m.viagens[0]!, true);
+    await abrirViagem(page, m.viagens[0]!, 'grupo');
     await expect(page.locator('[data-testid^="convite-"]')).toHaveCount(2);
     await expect(page.locator('[data-testid^="cancelar-convite-"]')).toHaveCount(2);
   });
@@ -479,12 +527,13 @@ test.describe('Editar viagem (admin) e B4', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('Praia 🌴');
     await page.getByTestId('campo-fim').fill('2027-01-25');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia 🌴');
     await expect(page.getByTestId('aviso')).toBeVisible();
-    await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('Praia 🌴');
+    await naBarra(page, () => expect(page.getByTestId(`viagem-${v.id}`)).toContainText('Praia 🌴'));
     expect(v.nome).toBe('Praia 🌴');
     expect(v.dataFim).toBe('2027-01-25');
   });
@@ -495,6 +544,7 @@ test.describe('Editar viagem (admin) e B4', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('erro')).toBeVisible();
@@ -509,12 +559,14 @@ test.describe('Editar viagem (admin) e B4', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     const caixa = page.getByTestId('campo-membros-convidam');
     await expect(caixa).toBeChecked();
     await caixa.uncheck();
     await page.getByTestId('salvar-viagem').click();
     await expect.poll(() => v.membrosConvidam).toBe(false);
     await page.reload();
+    await abrirEdicao(page);
     await expect(page.getByTestId('campo-membros-convidam')).not.toBeChecked();
   });
 
@@ -522,6 +574,7 @@ test.describe('Editar viagem (admin) e B4', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     const liberar = m.segurar(/^PATCH /);
     await page.getByTestId('campo-nome-viagem').fill('Primeira');
     await page.getByTestId('salvar-viagem').click();
@@ -534,12 +587,17 @@ test.describe('Editar viagem (admin) e B4', () => {
     }
     liberar();
     if (bloqueado) {
+      // F16: salvar fecha a folha; a segunda edição abre de novo.
+      await expect(page.getByTestId('salvar-viagem')).toHaveCount(0);
+      await abrirEdicao(page);
       await expect(page.getByTestId('salvar-viagem')).toBeEnabled();
       await page.getByTestId('campo-nome-viagem').fill('Segunda');
       await page.getByTestId('salvar-viagem').click();
     }
     await expect.poll(() => m.contar(/^PATCH /)).toBe(2);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
+    await expect(page.getByTestId('salvar-viagem')).toHaveCount(0);
+    await abrirEdicao(page);
     await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('Segunda');
     expect(v.nome).toBe('Segunda');
   });
@@ -550,6 +608,7 @@ test.describe('Editar viagem (admin) e B4', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     v.nome = 'Mudada por outro aparelho';
     await page.getByTestId('campo-nome-viagem').fill('Minha');
     await page.getByTestId('salvar-viagem').click();
@@ -669,7 +728,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     });
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia.id}`).click();
     await expect(page.getByTestId('confirmar')).toBeVisible();
     await expect(page.getByTestId('cancelar')).toBeVisible();
@@ -688,14 +747,14 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     });
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia.id}`).click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId(`membro-${bia.id}`)).toHaveCount(0);
     await expect(page.getByTestId('lista-membros').locator('li')).toHaveCount(2);
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
     await expect(page.locator('[data-testid^="convite-"]')).toHaveCount(1);
-    await expect(page.getByTestId(`viagem-${v.id}`)).toContainText('2');
+    await naBarra(page, () => expect(page.getByTestId(`viagem-${v.id}`)).toContainText('2 pessoas'));
     expect(m.contar(/^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/)).toBe(1);
   });
 
@@ -708,7 +767,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     });
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia.id}`).click();
     await page.getByTestId('cancelar-convites').click();
     if (await page.getByTestId('confirmar').isVisible()) await page.getByTestId('confirmar').click();
@@ -722,7 +781,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia.id}`).click();
     await page.getByTestId('cancelar').click();
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
@@ -734,7 +793,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const [, bia, cris] = [...m.pessoas.values()];
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia!.id}`).click();
     await page.getByTestId('cancelar').click();
     await page.getByTestId(`remover-${cris!.id}`).click();
@@ -750,7 +809,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()][1]!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`remover-${bia.id}`).click();
     const liberar = m.segurar(/^DELETE /);
     await page
@@ -766,13 +825,14 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const [ana, bia, cris] = [...m.pessoas.values()];
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     for (const p of [bia!, cris!]) {
       await page.getByTestId(`remover-${p.id}`).click();
       await page.getByTestId('confirmar').click();
       await expect(page.getByTestId(`membro-${p.id}`)).toHaveCount(0);
     }
     expect(v.ativos).toEqual([ana!.id]);
+    await abrirOpcoes(page);
     await expect(page.getByTestId('excluir-viagem')).toBeEnabled();
   });
 
@@ -787,11 +847,13 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const bia = m.eu!;
     await page.goto(`/viagens/${v.id}`);
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await expect(painel(page)).toBeVisible();
     expect(m.contar(ESCRITA)).toBe(0);
     await page.getByTestId('cancelar').click();
     expect(m.contar(ESCRITA)).toBe(0);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(bia.id)).toBe(false);
@@ -806,11 +868,13 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirSairDaViagem(page);
     await expect(page.getByTestId('sair-viagem')).toHaveCount(0);
     // O criador de uma viagem sem outros membros também não sai: só exclui.
     const { ana, v: sozinhaV } = sozinha(m, 'Só eu');
     void ana;
     await abrirViagem(page, sozinhaV, true);
+    await abrirSairDaViagem(page);
     await expect(page.getByTestId('sair-viagem')).toHaveCount(0);
   });
 
@@ -820,7 +884,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const [ana, bia] = [...m.pessoas.values()];
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`transferir-${bia!.id}`).click();
     await expect(painel(page)).toContainText('Bia');
     expect(m.contar(ESCRITA)).toBe(0);
@@ -828,12 +892,14 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await expect.poll(() => v.criadorId).toBe(bia!.id);
     await expect(page.getByTestId(`membro-${bia!.id}`)).toContainText('criador');
     await expect(page.getByTestId(`membro-${ana!.id}`)).toContainText('membro');
+    await abrirSairDaViagem(page);
     await expect(page.getByTestId('sair-viagem')).toBeVisible();
-    await semNada(page, ['salvar-viagem', 'excluir-viagem']);
+    await semNada(page, ['salvar-viagem', 'editar-viagem', 'excluir-viagem']);
     await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
     expect(m.corpos(/^POST .*\/transferir$/)).toEqual([{ userId: bia!.id }]);
     // Agora pode sair.
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(ana!.id)).toBe(false);
@@ -843,7 +909,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const [ana, bia] = [...m.pessoas.values()];
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     v.ativos = v.ativos.filter((id) => id !== bia!.id); // saiu em outro aparelho
     await page.getByTestId(`transferir-${bia!.id}`).click();
     await page.getByTestId('confirmar').click();
@@ -856,7 +922,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const v = m.viagens[0]!;
     const [ana, bia] = [...m.pessoas.values()];
     m.regra(/^POST .*\/transferir$/, { status: 409, json: { erro: 'limite_de_viagens' } });
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`transferir-${bia!.id}`).click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('erro')).toBeVisible();
@@ -868,15 +934,18 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await expect(painel(page)).toBeVisible();
     expect(m.contar(ESCRITA)).toBe(0);
     await page.getByTestId('cancelar').click();
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
     expect(m.viagens).toHaveLength(1);
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect(page).not.toHaveURL(new RegExp(v.id));
+    await abrirBarra(page);
     await expect(page.getByTestId(`viagem-${v.id}`)).toHaveCount(0);
     expect(m.viagens).toHaveLength(0);
   });
@@ -885,6 +954,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     v.ativos.push(m.pessoa('Bia').id);
     await page.getByTestId('confirmar').click();
@@ -910,6 +980,7 @@ test.describe('Resposta perdida', () => {
     await expect(page.getByTestId('salvar-viagem')).toBeEnabled();
     expect(m.viagens).toHaveLength(1);
     expect(m.contar(/^POST \/api\/viagens$/)).toBe(1);
+    await abrirBarra(page);
     await expect(page.getByTestId(`viagem-${m.viagens[0]!.id}`)).toBeVisible();
     await expect(page.getByTestId('lista-viagens').locator('[data-testid^="viagem-"]')).toHaveCount(1);
   });
@@ -918,7 +989,7 @@ test.describe('Resposta perdida', () => {
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const [ana, bia] = [...m.pessoas.values()];
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     m.perder(/^POST .*\/transferir$/);
     await page.getByTestId(`transferir-${bia!.id}`).click();
     await page.getByTestId('confirmar').click();
@@ -926,14 +997,16 @@ test.describe('Resposta perdida', () => {
     expect(v.criadorId).toBe(bia!.id);
     const antes = m.contar(viagemGet(v.id));
     const repetir = page.getByTestId(`transferir-${bia!.id}`);
+    await esperarAcaoAcabar(page);
     if (await repetir.isVisible()) {
       await repetir.click();
       await page.getByTestId('confirmar').click();
       await expect.poll(() => m.contar(viagemGet(v.id))).toBeGreaterThan(antes);
       await expect(page.getByTestId('erro')).toHaveCount(0);
     }
-    await expect(page.getByTestId('sair-viagem')).toBeVisible();
     await expect(page.getByTestId(`membro-${ana!.id}`)).toContainText('membro');
+    await abrirSairDaViagem(page);
+    await expect(page.getByTestId('sair-viagem')).toBeVisible();
   });
 
   test('Sair: com a resposta perdida, repetir relê a viagem e não mostra erro; a viagem some da tela', async ({
@@ -947,11 +1020,13 @@ test.describe('Resposta perdida', () => {
     await page.goto(`/viagens/${v.id}`);
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     m.perder(/^DELETE .*\/membros\//);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
     expect(v.ativos).not.toContain(m.eu!.id);
     const repetir = page.getByTestId('sair-viagem');
+    await esperarAcaoAcabar(page);
     if (await repetir.isVisible()) {
       const antes = m.contar(viagemGet(v.id));
       await repetir.click();
@@ -966,12 +1041,13 @@ test.describe('Resposta perdida', () => {
     const m = await simularF14(page, (m) => void cenario(m));
     const v = m.viagens[0]!;
     const bia = [...m.pessoas.values()][1]!;
-    await abrirViagem(page, v, true);
+    await abrirViagem(page, v, 'grupo');
     m.perder(/^DELETE .*\/membros\//);
     await page.getByTestId(`remover-${bia.id}`).click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
     const repetir = page.getByTestId(`remover-${bia.id}`);
+    await esperarAcaoAcabar(page);
     if (await repetir.isVisible()) {
       const antes = m.contar(viagemGet(v.id));
       await repetir.click();
@@ -1017,6 +1093,7 @@ test.describe('B5: sem internet', () => {
       preparar: (m) => void sozinha(m),
       fazer: async (page, m) => {
         await abrirViagem(page, m.viagens[0]!, true);
+        await abrirEdicao(page);
         await page.getByTestId('campo-nome-viagem').fill('Outro nome');
         await semInternet(page, m);
         await page.getByTestId('salvar-viagem').click();
@@ -1082,6 +1159,7 @@ test.describe('B5: sem internet', () => {
         await page.goto(`/viagens/${m.viagens[0]!.id}`);
         await expect(page.getByTestId('titulo-viagem')).toBeVisible();
         await semInternet(page, m);
+        await abrirSairDaViagem(page);
         await page.getByTestId('sair-viagem').click();
         await page.getByTestId('confirmar').click();
       },
@@ -1097,6 +1175,7 @@ test.describe('B5: sem internet', () => {
       fazer: async (page, m) => {
         await abrirViagem(page, m.viagens[0]!, true);
         await semInternet(page, m);
+        await abrirOpcoes(page);
         await page.getByTestId('excluir-viagem').click();
         await page.getByTestId('confirmar').click();
       },
@@ -1129,6 +1208,7 @@ test.describe('B5: sem internet', () => {
       preparar: (m) => m.entrarComo(m.pessoa('Ana')),
       fazer: async (page, m) => {
         await page.goto('/');
+        await abrirConta(page);
         await page.getByTestId('editar-meu-nome').click();
         await page.getByTestId('campo-meu-nome').fill('Aninha');
         await semInternet(page, m);
@@ -1188,7 +1268,8 @@ test.describe('B5: sem internet', () => {
 test.describe('Nome das pessoas: C20 a C23 na tela', () => {
   test('C20: trocar o próprio nome em / → status, nome na tela e na lista de membros mudam', async ({ page }) => {
     const m = await simularF14(page, (m) => void sozinha(m));
-    await page.goto('/');
+    await abrirLista(page, m);
+    await abrirConta(page);
     await expect(page.getByTestId('editar-meu-nome')).toBeVisible();
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('  Aninha 🌸 ');
@@ -1196,6 +1277,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     await expect(page.getByTestId('status')).toHaveText('Conectado como Aninha 🌸');
     expect(m.corpos(/^PATCH \/api\/me$/).map((c) => (c as { nome: string }).nome.trim())).toEqual(['Aninha 🌸']);
     await expect(page.getByTestId('campo-meu-nome')).toHaveCount(0);
+    await fecharCamada(page);
     await page.getByTestId(`viagem-${m.viagens[0]!.id}`).click();
     await expect(page.getByTestId('lista-membros')).toContainText('Aninha 🌸');
   });
@@ -1203,6 +1285,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
   test('C20: em /admin também', async ({ page }) => {
     const m = await simularF14(page, (m) => void sozinha(m));
     await page.goto('/admin');
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
@@ -1226,6 +1309,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     }) => {
       const m = await simularF14(page, (m) => void sozinha(m));
       await page.goto('/');
+      await abrirConta(page);
       await page.getByTestId('editar-meu-nome').click();
       await page.getByTestId('campo-meu-nome').fill(nome);
       await page.getByTestId('salvar-meu-nome').click();
@@ -1238,7 +1322,9 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     await simularF14(page, (m) => void sozinha(m));
     for (const url of ['/', '/admin']) {
       await page.goto(url);
+      await abrirConta(page);
       await expect(page.getByTestId('editar-meu-nome')).toBeVisible();
+      await fecharCamada(page);
       await expect(page.getByTestId('pessoas')).toHaveCount(0);
       await expect(page.getByTestId('erro')).toHaveCount(0);
     }
@@ -1246,7 +1332,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
 
   test('C22: o criador de uma viagem não vê nem troca o nome dos membros', async ({ page }) => {
     const m = await simularF14(page, (m) => void cenario(m));
-    await abrirViagem(page, m.viagens[0]!, true);
+    await abrirViagem(page, m.viagens[0]!, 'grupo');
     await expect(page.locator('[data-testid^="editar-nome-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="campo-nome-"]:not([data-testid="campo-nome-viagem"])')).toHaveCount(0);
     await expect(page.getByTestId('pessoas')).toHaveCount(0);
@@ -1262,7 +1348,9 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     });
     const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
     await page.goto('/');
+    await abrirConta(page);
     await expect(page.getByTestId('editar-meu-nome')).toBeVisible();
+    await fecharCamada(page);
     await expect(page.getByTestId('pessoas')).toHaveCount(0);
     await page.goto('/admin');
     await expect(page.getByTestId('pessoas')).toBeVisible();
@@ -1299,7 +1387,9 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     });
     m.regra(/^GET \/api\/pessoas$/, ERRO_404, 'resposta', 5);
     await page.goto('/admin');
+    await abrirConta(page);
     await expect(page.getByTestId('editar-meu-nome')).toBeVisible();
+    await fecharCamada(page);
     await expect(page.getByTestId('pessoas')).toHaveCount(0);
     await expect(page.getByTestId('erro')).toHaveCount(0);
   });
@@ -1316,15 +1406,16 @@ test.describe('Uso real', () => {
     });
     const [a, b] = m.viagens;
     await page.goto('/admin');
-    await expect(page.getByTestId(`viagem-${b!.id}`)).toBeVisible();
+    await naBarra(page, () => expect(page.getByTestId(`viagem-${b!.id}`)).toBeVisible());
     const liberar = m.segurar(viagemGet(a!.id));
-    await page.getByTestId(`viagem-${a!.id}`).click();
-    await page.getByTestId(`viagem-${b!.id}`).click();
+    await escolherViagem(page, a!.id);
+    await escolherViagem(page, b!.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     liberar();
     await expect.poll(() => m.contar(viagemGet(a!.id))).toBe(1);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     await expect(page).toHaveURL(new RegExp(`/admin/viagens/${b!.id}$`));
+    await abrirEdicao(page);
     await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('Segunda');
   });
 
@@ -1334,15 +1425,16 @@ test.describe('Uso real', () => {
       m.viagem({ id: 'segunda', nome: 'Segunda', criador: ana });
     });
     const [a, b] = m.viagens;
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId(`viagem-${b!.id}`)).toBeVisible();
+    const antes = m.contar(viagemGet(a!.id));
     const liberar = m.segurar(viagemGet(a!.id));
     await page.getByTestId(`viagem-${a!.id}`).click();
     await page.goBack();
     await page.getByTestId(`viagem-${b!.id}`).click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     liberar();
-    await expect.poll(() => m.contar(viagemGet(a!.id))).toBe(1);
+    await expect.poll(() => m.contar(viagemGet(a!.id))).toBe(antes + 1);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
   });
 
@@ -1351,7 +1443,7 @@ test.describe('Uso real', () => {
   }) => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
-    await page.goto('/');
+    await abrirLista(page, m);
     await page.getByTestId(`viagem-${v.id}`).click();
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     await page.goBack();
@@ -1370,16 +1462,18 @@ test.describe('Uso real', () => {
     });
     const [a, b] = m.viagens;
     await abrirViagem(page, a!, true);
-    await page.getByTestId(`viagem-${b!.id}`).click();
+    await escolherViagem(page, b!.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     await page.goBack();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Primeira');
+    await abrirEdicao(page);
     await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('Primeira');
   });
 
   test('Voltar depois de criar a viagem: não cria outra, e nenhum formulário reenvia sozinho', async ({ page }) => {
     const m = await simularF14(page, (m) => m.entrarComo(m.pessoa('Ana')));
     await page.goto('/admin');
+    await abrirBarra(page);
     await page.getByTestId('nova-viagem').click();
     await preencherViagem(page, 'Lisboa', '2027-02-01', '2027-02-10');
     await page.getByTestId('salvar-viagem').click();
@@ -1397,9 +1491,10 @@ test.describe('Uso real', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto('/');
+    await abrirLista(page, m);
     await page.getByTestId(`viagem-${v.id}`).click();
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(m.eu!.id)).toBe(false);
@@ -1479,6 +1574,7 @@ test.describe('Uso real', () => {
     const m = await simularF14(page, (m) => void sozinha(m));
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('Nova');
     m.eu = null;
     await page.getByTestId('salvar-viagem').click();
@@ -1509,12 +1605,14 @@ test.describe('Uso real', () => {
       });
       const viagens = { praia: m.viagemPorId('praia')!, serra: m.viagemPorId('serra')! };
       const antes = JSON.stringify(m.viagens);
-      await page.goto('/');
+      await abrirLista(page, m);
       await expect(page.getByTestId('viagem-praia')).toBeVisible();
       await vigiarContas(page, { Ana: ['praia'], Bia: ['serra'] });
       m.entrarComo(bia);
-      if (caso.descobre) await page.getByTestId('gerar-codigo').click();
-      else await page.getByTestId('viagem-praia').click();
+      if (caso.descobre) {
+        await abrirConta(page);
+        await page.getByTestId('gerar-codigo').click();
+      } else await page.getByTestId('viagem-praia').click();
       await expect(page.getByTestId('lista-viagens')).toBeVisible();
       await expect(page.getByTestId('status')).toHaveText('Conectado como Bia');
       await expect(page.getByTestId('viagem-serra')).toBeVisible();
@@ -1540,6 +1638,7 @@ test.describe('Uso real', () => {
     const m = await simularF14(page, (m) => void cenario(m));
     await abrirViagem(page, m.viagens[0]!);
     await page.goto('/');
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await semNada(page, ['lista-viagens', 'lista-membros', 'titulo-viagem', 'editar-meu-nome']);
@@ -1573,7 +1672,7 @@ test.describe('Uso real', () => {
       const v = m.viagens[0]!;
       const antigo = v.convites[0]!;
       const bia = [...m.pessoas.values()].find((p) => p.nome === 'Bia')!;
-      await abrirViagem(page, v, true);
+      await abrirViagem(page, v, 'grupo');
       await page.getByTestId('convidar').click();
       await expect(page.getByTestId('link-convite')).toBeVisible();
       const doLink = v.convites.at(-1)!;
@@ -1613,9 +1712,11 @@ test.describe('Uso real', () => {
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
     // Sucesso, depois falha: o aviso de sucesso sai.
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('Certa');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('aviso')).toBeVisible();
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('erro')).toHaveCount(1);
@@ -1636,10 +1737,10 @@ test.describe('Uso real', () => {
     });
     const [a, b] = m.viagens;
     for (let i = 0; i < 10; i++) m.convite(a!, m.eu!);
-    await abrirViagem(page, a!, true);
+    await abrirViagem(page, a!, 'grupo');
     await page.getByTestId('convidar').click();
     await expect(page.getByTestId('erro')).toBeVisible();
-    await page.getByTestId(`viagem-${b!.id}`).click();
+    await escolherViagem(page, b!.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     await expect(page.getByTestId('erro')).toHaveCount(0);
   });
@@ -1653,14 +1754,14 @@ test.describe('Uso real', () => {
     });
     const [a, b] = m.viagens;
     await page.goto('/admin');
-    await expect(page.getByTestId(`viagem-${a!.id}`)).toBeVisible();
+    await naBarra(page, () => expect(page.getByTestId(`viagem-${a!.id}`)).toBeVisible());
     m.regra(viagemGet(a!.id), SEM_REDE);
-    await page.getByTestId(`viagem-${a!.id}`).click();
+    await escolherViagem(page, a!.id);
     await expect(page.getByTestId('erro')).toHaveText(SEM_CONEXAO);
-    await page.getByTestId(`viagem-${b!.id}`).click();
+    await escolherViagem(page, b!.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Segunda');
     await expect(page.getByTestId('erro')).toHaveCount(0);
-    await page.getByTestId(`viagem-${a!.id}`).click();
+    await escolherViagem(page, a!.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Primeira');
     await expect(page.getByTestId('erro')).toHaveCount(0);
   });

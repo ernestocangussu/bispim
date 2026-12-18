@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 /** Caracteres mais largos do alfabeto do código. */
 export const CODIGO_LARGO = 'WWWW-MMMM-WWWW-MMMM';
@@ -204,7 +205,7 @@ export const ESTADOS_F15: {
   },
   {
     nome: 'conectado sem código, recém-recuperado, com nome de 40 letras W',
-    controles: ['fechar-aviso', 'gerar-codigo', 'sair'],
+    controles: ['fechar-aviso', 'abrir-conta'],
     textos: ['status', 'recuperada-em', 'avisar-codigo'],
     async abrir(page, origem = '') {
       await simular(page, { conectado: true, recuperadaEm: RECUPERADA_EM });
@@ -215,12 +216,14 @@ export const ESTADOS_F15: {
   },
   {
     nome: 'código na tela, com compartilhar e nome de 40 letras W',
-    controles: ['copiar-codigo', 'compartilhar-codigo', 'codigo-guardado', 'gerar-codigo', 'sair'],
+    // F16 (esclarecimento 6): com o código na tela, a folha mostra só o código.
+    controles: ['copiar-codigo', 'compartilhar-codigo', 'codigo-guardado', 'fechar-folha'],
     textos: ['status', 'codigo'],
     async abrir(page, origem = '') {
       await compartilhar(page);
       await simular(page, { conectado: true, recuperadaEm: RECUPERADA_EM });
       await page.goto(`${origem}/`);
+      await abrirConta(page);
       await page.getByTestId('gerar-codigo').click();
       await expect(page.getByTestId('codigo')).toBeVisible();
     },

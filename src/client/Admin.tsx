@@ -1,31 +1,39 @@
-import { useEffect, useState } from 'react';
-import { Block, Button } from 'konsta/react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { textos } from '../shared/textos';
 import { ErroApi, listarPessoas, type Pessoa } from './api';
+import { Camada, Mensagens } from './camadas';
 import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
+import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
-import { MeuNome } from './MeuNome';
 import { NovaViagem } from './NovaViagem';
 import { Pessoas } from './Pessoas';
-import { navegar, type Rota } from './rota';
-import { Link } from './ui';
+import { navegar, useLocal, type Rota } from './rota';
+import { Botao, BotaoRedondo, Link, useLargo } from './ui';
 import { useViagens } from './useViagens';
 
 interface Props {
   rota: Extract<Rota, { tipo: 'admin' | 'admin-nova' | 'admin-viagem' }>;
   usuario: Usuario;
-  aoTrocarNome: (nome: string) => void;
+  principal: RefObject<HTMLElement | null>;
+  /** O botão que abre "Sua conta": no pé da barra lateral ou, na tela estreita, no topo. */
+  conta: { avatar: ReactNode; rotulo: string; abrir: () => void };
 }
 
 /**
- * `/admin`, no computador: barra lateral com as viagens e, ao lado, a viagem, o formulário ou a página inicial.
- * Use `key` com a conta: nada de uma conta fica na tela da outra.
+ * `/admin`, no computador: barra lateral com as viagens e, ao lado, a viagem, o formulário ou a página inicial. Abaixo
+ * de 900 px, a barra lateral abre por um botão.
  */
-export function Admin({ rota, usuario, aoTrocarNome }: Props) {
+export function Admin({ rota, usuario, principal, conta }: Props) {
   const { estado, recarregar } = useViagens(usuario.id);
+  const largo = useLargo();
+  const local = useLocal();
+  const [gavetaAberta, setGavetaAberta] = useState(false);
   // null: ainda não se sabe. A API responde 404 a quem não é o dono: nesse caso a página some, sem erro.
   const [pessoas, setPessoas] = useState<Pessoa[] | null>(null);
+
+  // Escolheu algo na barra lateral estreita: ela sai da frente.
+  useEffect(() => setGavetaAberta(false), [local]);
 
   useEffect(() => {
     let ativo = true;
@@ -40,44 +48,102 @@ export function Admin({ rota, usuario, aoTrocarNome }: Props) {
     };
   }, [usuario.id]);
 
-  function trocouNome(id: string, nome: string) {
-    setPessoas((lista) => lista && lista.map((p) => (p.id === id ? { ...p, nome } : p)));
-    if (id === usuario.id) aoTrocarNome(nome);
-  }
+  // O dono troca o próprio nome em "Sua conta": a lista de Pessoas mostra o novo.
+  useEffect(() => {
+    setPessoas((lista) => lista && lista.map((p) => (p.id === usuario.id ? { ...p, nome: usuario.nome } : p)));
+  }, [usuario.id, usuario.nome]);
+
+  const navegacao = (
+    <nav aria-label={textos.viagens.titulo} className="navegacao">
+      <Link para="/admin" className="lado-item" atual={rota.tipo === 'admin' ? 'page' : undefined}>
+        <Icone nome="house" />
+        {textos.viagens.inicioAdmin}
+      </Link>
+      <ListaViagens
+        estado={estado}
+        admin
+        aberta={rota.tipo === 'admin-viagem' ? rota : undefined}
+        aoTentarDeNovo={() => void recarregar()}
+      />
+      <Botao tipo="suave" icone="plus" data-testid="nova-viagem" onClick={() => navegar('/admin/nova')}>
+        {textos.viagens.novaViagem}
+      </Botao>
+    </nav>
+  );
 
   return (
-    <div className="flex flex-col gap-6 md:flex-row md:items-start">
-      <nav aria-label={textos.viagens.titulo} className="space-y-4 md:w-80 md:shrink-0">
-        <Link para="/admin" className="inline-flex min-h-11 items-center text-[17px] text-blue-600">
-          {textos.viagens.inicioAdmin}
-        </Link>
-        <Button large rounded data-testid="nova-viagem" onClick={() => navegar('/admin/nova')}>
-          {textos.viagens.novaViagem}
-        </Button>
-        <ListaViagens
-          estado={estado}
-          admin
-          selecionada={rota.tipo === 'admin-viagem' ? rota.id : undefined}
-          aoTentarDeNovo={() => void recarregar()}
-        />
-        {/* O dono que troca o próprio nome vê o novo também em Pessoas. */}
-        <MeuNome usuario={usuario} aoTrocar={(nome) => trocouNome(usuario.id, nome)} />
-      </nav>
-
-      <div className="min-w-0 flex-1 space-y-4">
-        {rota.tipo === 'admin-nova' && <NovaViagem conta={usuario.id} recarregar={recarregar} />}
-        {rota.tipo === 'admin-viagem' && (
-          <DetalheViagem key={rota.id} id={rota.id} admin usuario={usuario} aoMudar={() => void recarregar()} />
+    <div className="mesa">
+      {largo && (
+        <div className="lado vidro">
+          <p className="marca">{textos.app.titulo}</p>
+          {navegacao}
+          <button
+            type="button"
+            tabIndex={0}
+            data-testid="abrir-conta"
+            aria-label={conta.rotulo}
+            className="lado-item lado-conta"
+            onClick={conta.abrir}
+          >
+            <span className="com-ponto">{conta.avatar}</span>
+            <span>{usuario.nome}</span>
+          </button>
+        </div>
+      )}
+      <main ref={principal} tabIndex={-1} className="meio">
+        {!largo && (
+          <header className="topo">
+            <button
+              type="button"
+              tabIndex={0}
+              data-testid="trocar-viagem"
+              aria-label={textos.viagens.abrirLista}
+              className="pilula vidro"
+              onClick={() => setGavetaAberta(true)}
+            >
+              <Icone nome="menu" />
+              {textos.viagens.titulo}
+            </button>
+            <BotaoRedondo rotulo={conta.rotulo} data-testid="abrir-conta" className="vidro" onClick={conta.abrir}>
+              {conta.avatar}
+            </BotaoRedondo>
+          </header>
         )}
-        {rota.tipo === 'admin' && (
-          <>
-            <Block>
-              <p className="text-base">{textos.viagens.escolha}</p>
-            </Block>
-            {pessoas && <Pessoas pessoas={pessoas} meuId={usuario.id} aoTrocar={trocouNome} />}
-          </>
-        )}
-      </div>
+        <div className="meio-corpo">
+          <Mensagens />
+          {rota.tipo === 'admin-nova' && <NovaViagem conta={usuario.id} recarregar={recarregar} />}
+          {rota.tipo === 'admin-viagem' && (
+            <DetalheViagem
+              key={rota.id}
+              id={rota.id}
+              admin
+              // Sem conteúdo próprio por enquanto, Visão geral e Roteiro mostram as reservas.
+              secao={rota.secao === 'grupo' ? 'grupo' : 'reservas'}
+              usuario={usuario}
+              aoMudar={() => void recarregar()}
+            />
+          )}
+          {rota.tipo === 'admin' && (
+            <div className="pilha estreito">
+              <p className="leve">{textos.viagens.escolha}</p>
+              {pessoas && (
+                <Pessoas
+                  pessoas={pessoas}
+                  meuId={usuario.id}
+                  aoTrocar={(id, nome) =>
+                    setPessoas((lista) => lista && lista.map((p) => (p.id === id ? { ...p, nome } : p)))
+                  }
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+      {!largo && gavetaAberta && (
+        <Camada tipo="lateral" titulo={textos.app.titulo} testid="folha" aoFechar={() => setGavetaAberta(false)}>
+          {navegacao}
+        </Camada>
+      )}
     </div>
   );
 }

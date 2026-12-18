@@ -36,6 +36,7 @@ import {
   verificarCadastro,
   type Convite,
 } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F02 (conta só por convite) no Chromium com autenticador virtual.
 // Os testes do comando (C11) geram convites com `npm run convite -- --local`; os demais usam
@@ -543,6 +544,7 @@ test.describe('C12: sair com o limite estourado', () => {
     await criarConta(page, nomeUnico('Ana'));
     const status = await estourarLimite(page);
     expect(status.at(-1), `respostas: ${status.join(',')}`).toBe(429);
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     expect((await me(page)).status).toBe(401);

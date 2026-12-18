@@ -1,7 +1,7 @@
-import { BlockTitle } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { ErroApi, ErroRespostaPerdida, listarPessoas, trocarNomeDaPessoa, type Pessoa } from './api';
 import { EditorDeNome } from './EditorDeNome';
+import { Avatar } from './ui';
 
 interface Props {
   pessoas: Pessoa[];
@@ -24,12 +24,13 @@ export function Pessoas({ pessoas, meuId, aoTrocar }: Props) {
   }
 
   return (
-    <section data-testid="pessoas" aria-label={textos.nomes.pessoas} className="space-y-2">
-      <BlockTitle>{textos.nomes.pessoas}</BlockTitle>
-      <p className="px-4 text-base">{textos.nomes.pessoasAviso}</p>
-      <ul className="space-y-3 px-4">
+    <section data-testid="pessoas" aria-label={textos.nomes.pessoas} className="pilha-curta">
+      <h2 className="titulo-secao">{textos.nomes.pessoas}</h2>
+      <p className="leve">{textos.nomes.pessoasAviso}</p>
+      <ul className="grupo">
         {pessoas.map((p) => (
-          <li key={p.id} data-testid={`pessoa-${p.id}`} className="rounded-xl bg-white p-3">
+          <li key={p.id} data-testid={`pessoa-${p.id}`} className="item">
+            <Avatar pessoa={p} />
             <EditorDeNome
               nome={p.nome}
               texto={p.id === meuId ? `${p.nome} (${textos.viagem.voce})` : p.nome}

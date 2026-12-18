@@ -1,7 +1,11 @@
 // Service worker mínimo: guarda a tela inicial e os arquivos dela para abrir sem internet.
 // A API (/api/*) nunca passa pelo cache. O offline completo é outra feature.
-const CACHE = 'bispim-inicio-v1';
+const CACHE = 'bispim-inicio-v2';
 const INICIO = '/';
+
+// Para um arquivo de uma versão antiga, o servidor responde a tela inicial, com status 200. Guardada como se fosse o
+// arquivo, o app ficaria quebrado até a próxima versão.
+const ehArquivo = (resposta) => resposta.ok && !/text\/html/i.test(resposta.headers.get('content-type') || '');
 
 self.addEventListener('install', (evento) => {
   // Guarda a tela inicial e os arquivos que ela referencia (/assets/... com hash no nome).
@@ -14,7 +18,14 @@ self.addEventListener('install', (evento) => {
         const html = await resposta.clone().text();
         await cache.put(INICIO, resposta);
         const arquivos = [...new Set(html.match(/\/assets\/[^"'\s>]+/g) || [])];
-        await cache.addAll(arquivos);
+        await Promise.all(
+          arquivos.map(async (arquivo) => {
+            // Da rede, e não do cache do navegador, que pode ter guardado a resposta errada.
+            const r = await fetch(arquivo, { cache: 'reload' });
+            if (!ehArquivo(r)) throw new Error('Arquivo da tela inicial indisponível');
+            await cache.put(arquivo, r);
+          }),
+        );
       })
       .then(() => self.skipWaiting()),
   );
@@ -58,7 +69,7 @@ self.addEventListener('fetch', (evento) => {
         (guardado) =>
           guardado ||
           fetch(pedido).then((resposta) => {
-            if (resposta.ok) {
+            if (ehArquivo(resposta)) {
               const copia = resposta.clone();
               caches.open(CACHE).then((cache) => cache.put(pedido, copia));
             }

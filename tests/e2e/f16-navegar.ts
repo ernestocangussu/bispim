@@ -1,0 +1,136 @@
+import { expect, type Page } from '@playwright/test';
+
+// F16, PR 1: onde cada controle foi parar no layout novo. Os testes das outras features chegam aos controles por aqui, e
+// não por passos repetidos em cada arquivo. Nenhum ajudante confere regra: só abre a camada ou a seção certa.
+
+/** Camada (diálogo, folha ou menu) aberta. */
+const camada = (page: Page) => page.locator('dialog[open]');
+
+/** Espera as animações de entrada e saída acabarem, para medir a tela parada. Ignora as que não têm fim. */
+export async function esperarParada(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((x) => Number.isFinite(x.effect?.getComputedTiming().endTime))
+        .map((x) => x.finished),
+    ),
+  );
+}
+
+/** Espera a ação confirmada terminar: o diálogo fecha e nenhum botão fica ocupado (`aria-disabled`). */
+export async function esperarAcaoAcabar(page: Page): Promise<void> {
+  await expect(page.getByTestId('confirmar')).toHaveCount(0);
+  await expect(page.locator('button[aria-disabled="true"]')).toHaveCount(0);
+}
+
+/** Abre "Sua conta" pelo avatar (trocar nome, código de recuperação, Sair), se ainda não estiver aberta. */
+export async function abrirConta(page: Page): Promise<void> {
+  if (await page.getByTestId('folha').getByTestId('sair').isVisible()) return;
+  await page.getByTestId('abrir-conta').click();
+  await expect(page.getByTestId('folha').getByTestId('sair')).toBeVisible();
+  await esperarParada(page);
+}
+
+/** Se o código de recuperação está na tela, toca "Já guardei": até lá, a folha da conta mostra só o código. */
+export async function guardarCodigo(page: Page): Promise<void> {
+  if (!(await page.getByTestId('codigo').isVisible())) return;
+  await page.getByTestId('codigo-guardado').click();
+  await expect(page.getByTestId('codigo')).toHaveCount(0);
+}
+
+/** Fecha a folha ou o menu aberto. */
+export async function fecharCamada(page: Page): Promise<void> {
+  const fechar = page.getByTestId('fechar-folha');
+  if (await fechar.isVisible()) await fechar.click();
+  else await page.keyboard.press('Escape');
+  await expect(camada(page)).toHaveCount(0);
+}
+
+/** Em /admin, deixa a lista de viagens à vista: abaixo de 900 px ela abre por um botão; acima, já está na tela. */
+export async function abrirBarra(page: Page): Promise<void> {
+  await expect(page.getByTestId('trocar-viagem').or(page.getByTestId('nova-viagem')).first()).toBeVisible();
+  if (await page.getByTestId('nova-viagem').isVisible()) return;
+  await page.getByTestId('trocar-viagem').click();
+  await expect(page.getByTestId('nova-viagem')).toBeVisible();
+  await esperarParada(page);
+}
+
+/** A lista de `/`, com viagens ou vazia. */
+const listaPronta = (page: Page) => page.getByTestId('lista-viagens').or(page.getByTestId('sem-viagens')).first();
+
+/** Faz `conferir` com a lista de viagens de /admin à vista e, abaixo de 900 px, fecha-a no fim. */
+export async function naBarra(page: Page, conferir: () => Promise<void>): Promise<void> {
+  await abrirBarra(page);
+  await conferir();
+  if (await page.getByTestId('trocar-viagem').isVisible()) await fecharCamada(page);
+}
+
+/** Em /admin, escolhe a viagem na barra lateral. */
+export async function escolherViagem(page: Page, id: string): Promise<void> {
+  await abrirBarra(page);
+  await page.getByTestId(`viagem-${id}`).click();
+}
+
+/** Em /admin, abre o menu "…" da viagem (editar, excluir ou sair dela), se ainda não estiver aberto. */
+export async function abrirOpcoes(page: Page): Promise<void> {
+  if (await page.getByTestId('menu').isVisible()) return;
+  await page.getByTestId('opcoes-viagem').click();
+  await expect(page.getByTestId('menu')).toBeVisible();
+}
+
+/** Em /admin, abre o formulário de nome e datas da viagem. */
+export async function abrirEdicao(page: Page): Promise<void> {
+  if (await page.getByTestId('campo-nome-viagem').isVisible()) return;
+  await abrirOpcoes(page);
+  await page.getByTestId('editar-viagem').click();
+  await expect(page.getByTestId('campo-nome-viagem')).toBeVisible();
+}
+
+/** Deixa `sair-viagem` à vista: no computador está no menu "…"; no iPhone, na própria tela. */
+export async function abrirSairDaViagem(page: Page): Promise<void> {
+  if (new URL(page.url()).pathname.startsWith('/admin')) await abrirOpcoes(page);
+}
+
+/** Em /admin, vai à seção Grupo (membros e convites) da viagem aberta. No iPhone, a viagem é uma tela só. */
+export async function irParaGrupo(page: Page): Promise<void> {
+  if (!new URL(page.url()).pathname.startsWith('/admin')) return;
+  await abrirBarra(page);
+  await page.getByTestId('aba-grupo').click();
+  await expect(page).toHaveURL(/\/grupo$/);
+  await expect(page.getByTestId('lista-membros')).toBeVisible();
+}
+
+/** Do endereço de uma viagem no iPhone para a lista, pelo link do topo (navegação dentro do app). */
+export async function voltarALista(page: Page): Promise<void> {
+  await page.getByRole('link', { name: 'Viagens', exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(listaPronta(page)).toBeVisible();
+}
+
+interface ComViagens {
+  eu: { id: string } | null;
+  viagens: { ativos: string[]; dataFim: string }[];
+}
+
+/**
+ * Carrega `/` e termina na lista de viagens. Com viagem em andamento ou futura, o app abre a viagem sozinho (F16, C1):
+ * espera isso e volta pelo link do topo. `abre`: se vai abrir; com a API simulada, sai do estado dela.
+ */
+export async function abrirLista(page: Page, abre: boolean | ComViagens): Promise<void> {
+  await page.goto('/');
+  let vaiAbrir = abre;
+  if (typeof vaiAbrir !== 'boolean') {
+    const { eu, viagens } = vaiAbrir;
+    const hoje = await page.evaluate(() => {
+      const d = new Date();
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    });
+    vaiAbrir = viagens.some((v) => v.ativos.includes(eu?.id ?? '') && v.dataFim >= hoje);
+  }
+  if (vaiAbrir) {
+    await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await voltarALista(page);
+  }
+  await expect(listaPronta(page)).toBeVisible();
+}

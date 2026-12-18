@@ -42,6 +42,7 @@ import {
   test,
   trocarIp,
 } from './helpers';
+import { abrirConta, abrirLista } from './f16-navegar';
 
 // F14, entrada por convite de viagem, pela tela, no Chromium com o servidor e o banco de verdade.
 // Testes de caixa-preta escritos pela spec (C5–C8, C11, C13, C15, C24, B1, B2, B5 e "O que muda na F02").
@@ -145,7 +146,7 @@ test.describe('C6 e B1: pessoa com conta', () => {
     await safari.page.getByTestId('participar').click();
     await naViagem(safari.page, v.id, v.nome);
     // O app, na próxima abertura.
-    await ana.page.goto('/');
+    await abrirLista(ana.page, true);
     await expect(ana.page.getByTestId(`viagem-${v.id}`)).toContainText(v.nome);
     await fechar(dono, ana, safari);
   });
@@ -417,6 +418,7 @@ test.describe('C15: sem sessão, nada da viagem', () => {
     // Sai em outra aba, do mesmo aparelho.
     const aba = await ana.ctx.newPage();
     await aba.goto('/');
+    await abrirConta(aba);
     await aba.getByTestId('sair').click();
     await expect(aba.getByTestId('status')).toHaveText('Sem sessão');
     await ana.page.getByTestId('participar').click();
@@ -644,6 +646,7 @@ test.describe('Troca de conta com o convite na tela', () => {
       await aut.cdp.send('WebAuthn.addCredential', { authenticatorId: aut.id, credential });
     await aba.goto('/');
     await expect(aba.getByTestId('status')).toHaveText(`Conectado como ${ana.nome}`);
+    await abrirConta(aba);
     await aba.getByTestId('sair').click();
     await expect(aba.getByTestId('status')).toHaveText('Sem sessão');
     await aba.getByTestId('entrar').click();
@@ -691,6 +694,7 @@ test.describe('Troca de conta com o convite na tela', () => {
     // Sai em outra aba e volta a esta; depois entra com a Bia nesta mesma aba.
     const aba = await ana.ctx.newPage();
     await aba.goto('/');
+    await abrirConta(aba);
     await aba.getByTestId('sair').click();
     await expect(aba.getByTestId('status')).toHaveText('Sem sessão');
     await aba.close();
@@ -780,6 +784,7 @@ test.describe('F15: link de recuperação junto de convite', () => {
     const ana = await pessoaNova(browser, 'Ana');
     const v = await viagemComConvite(dono);
     await ana.page.goto('/');
+    await abrirConta(ana.page);
     await ana.page.getByTestId('gerar-codigo').click();
     await expect(ana.page.getByTestId('codigo')).toHaveText(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
     const codigo = (await ana.page.getByTestId('codigo').textContent())!;

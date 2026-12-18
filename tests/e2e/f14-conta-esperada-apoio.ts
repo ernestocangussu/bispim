@@ -1,5 +1,6 @@
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { expect } from './helpers';
+import { abrirConta, abrirLista, abrirSairDaViagem } from './f16-navegar';
 
 // F14, C28 (P64): a aba antiga, que mostra a Ana, depois que outra aba do mesmo navegador trocou a sessão para a Bia.
 // Os percursos valem para o servidor de verdade (f14-conta-esperada.passkey.spec.ts) e para a API simulada nos perfis
@@ -268,7 +269,7 @@ export const PERCURSOS: Percurso[] = [
   [
     'abrir: com a lista aberta, troca na outra aba; a aba A toca na viagem da lista',
     async (a) => {
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
@@ -280,7 +281,7 @@ export const PERCURSOS: Percurso[] = [
   [
     'abrir: troca antes de abrir a tela; a aba A abre a viagem da Ana',
     async (a) => {
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
@@ -308,6 +309,7 @@ export const PERCURSOS: Percurso[] = [
       await a.abaA.goto(`/viagens/${a.juntas.id}`);
       await juntasDaAna(a);
       await vigiarMistura(a);
+      await abrirSairDaViagem(a.abaA);
       await a.abaA.getByTestId('sair-viagem').click();
       await expect(a.abaA.getByTestId('confirmar')).toBeVisible();
       const antes = await a.estado();
@@ -324,8 +326,9 @@ export const PERCURSOS: Percurso[] = [
   [
     'trocar o próprio nome: com o nome já digitado, troca na outra aba; a aba A salva',
     async (a) => {
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
+      await abrirConta(a.abaA);
       await a.abaA.getByTestId('editar-meu-nome').click();
       await a.abaA.getByTestId('campo-meu-nome').fill('Nome Novo Da Aba A');
       await vigiarMistura(a);
@@ -338,11 +341,12 @@ export const PERCURSOS: Percurso[] = [
   [
     'trocar o próprio nome: troca antes de abrir o editor; a aba A abre, digita e salva',
     async (a) => {
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
       const desde = await trocar(a);
+      await tocar(a.abaA, 'abrir-conta');
       await tocar(a.abaA, 'editar-meu-nome');
       const campo = a.abaA.getByTestId('campo-meu-nome');
       if (await campo.isVisible()) await campo.fill('Nome Novo Da Aba A', { timeout: 5000 }).catch(() => undefined);
@@ -376,7 +380,7 @@ export const PERCURSOS: Percurso[] = [
     'participar: troca antes de abrir o link; a aba A abre o convite e toca Participar (se aparecer)',
     async (a) => {
       const f = a.festa!;
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
@@ -397,7 +401,7 @@ export const PERCURSOS: Percurso[] = [
     'participar (P69): troca antes de abrir o convite da Serra; a aba A abre o link e toca Participar (se aparecer)',
     async (a) => {
       const c = a.conviteDaBia!;
-      await a.abaA.goto('/');
+      await antesDaTroca(a, () => abrirLista(a.abaA, true));
       await listaDaAna(a);
       await vigiarMistura(a, { semNomeDaSerra: true });
       const antes = await a.estado();

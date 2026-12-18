@@ -26,6 +26,7 @@ import {
   test,
   ESCREVE_BANCO,
 } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F00 no Chromium com autenticador virtual. Cada teste usa um contexto novo (sem cookies)
 // e um autenticador próprio, então os testes são independentes entre si.
@@ -48,6 +49,7 @@ test.describe('Interface da tela /', () => {
     await autenticadorVirtual(page);
     await abrir(page);
     await criarConta(page, 'Ana');
+    await abrirConta(page);
     await expect(page.getByTestId('sair')).toBeVisible();
     await expect(page.getByTestId('campo-nome')).toBeHidden();
     await expect(page.getByTestId('criar-conta')).toBeHidden();
@@ -275,6 +277,7 @@ test.describe('C1–C5: conta com passkey', () => {
     await autenticadorVirtual(page);
     await abrir(page);
     await criarConta(page, 'Ana');
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     const r = await me(page);
@@ -518,6 +521,7 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
     await autenticadorVirtual(page);
     await abrir(page);
     await criarConta(page, 'Ana');
+    await abrirConta(page);
     const caixa = await page.getByTestId('sair').boundingBox();
     expect(caixa!.height).toBeGreaterThanOrEqual(44);
   });
@@ -525,6 +529,8 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
   test('C10: com área segura de iPhone (topo 59 px, base 34 px), nada fica embaixo da Dynamic Island nem do indicador de início', async ({
     page,
   }) => {
+    // Antes da emulação: abrir a sessão do autenticador depois dela zera os env() da área segura.
+    await autenticadorVirtual(page);
     const cdp = await page.context().newCDPSession(page);
     try {
       await cdp.send(
@@ -536,7 +542,6 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
     } catch (e) {
       test.skip(true, `Chromium sem Emulation.setSafeAreaInsetsOverride: ${String(e)}`);
     }
-    await autenticadorVirtual(page);
     await abrirComConvite(page);
     // Registra se a emulação chegou ao CSS (sem viewport-fit=cover o env() continua 0 no Chromium).
     const topo = await page.evaluate(() => {
@@ -548,6 +553,7 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
       return v;
     });
     test.info().annotations.push({ type: 'env(safe-area-inset-top)', description: topo });
+    expect(topo, 'a emulação da área segura chegou ao CSS').toBe('59px');
     const verificar = async (ids: string[]) => {
       for (const id of ids) {
         const el = page.getByTestId(id);
@@ -557,9 +563,13 @@ test.describe('C10: layout com sessão (iPhone no Chromium, área segura emulada
         expect(b.y + b.height, `${id} termina embaixo do indicador de início`).toBeLessThanOrEqual(852 - 34);
       }
     };
-    await verificar(['status', 'campo-nome', 'criar-conta', 'entrar']);
+    // F16: `status` é só para o leitor de tela (não aparece, nem ocupa lugar).
+    await verificar(['campo-nome', 'criar-conta', 'entrar']);
     await criarConta(page, 'Ana');
-    await verificar(['status', 'sair']);
+    await verificar(['abrir-conta']);
+    await abrirConta(page);
+    await expect(page.getByTestId('sair')).toBeVisible();
+    await verificar(['fechar-folha', 'gerar-codigo', 'sair']);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
 import { simularF14, type Mundo } from './f14-tela-apoio';
+import { abrirConta, abrirEdicao, fecharCamada, irParaGrupo } from './f16-navegar';
 
 // F14, C17 no computador: o /admin inteiro só pelo teclado (Tab, Shift+Tab, Enter, Espaço), com a API simulada.
 // Só no Chromium: o WebKit do Playwright, como o Safari, não passa por links com Tab. O mesmo percurso, com o servidor de verdade, está em f14-tela.passkey.spec.ts.
@@ -70,9 +71,9 @@ test.describe('C17: /admin só pelo teclado', () => {
     page,
   }) => {
     await simularF14(page, (m) => void cena(m, true));
-    for (const url of ['/admin', '/admin/nova', '/admin/viagens/v1']) {
+    for (const url of ['/admin', '/admin/nova', '/admin/viagens/v1', '/admin/viagens/v1/grupo']) {
       await page.goto(url);
-      await expect(page.getByTestId('editar-meu-nome')).toBeVisible();
+      await expect(page.getByTestId('abrir-conta')).toBeVisible();
       await expect(page.getByTestId('lista-viagens').locator('a').first()).toBeVisible();
       const esperados = await tocaveis(page);
       expect(esperados.length).toBeGreaterThan(5);
@@ -129,6 +130,10 @@ test.describe('C17: /admin só pelo teclado', () => {
     const m = await simularF14(page, (m) => void cena(m));
     await page.goto('/admin/viagens/v1');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await tabAte(page, 'opcoes-viagem');
+    await page.keyboard.press('Enter');
+    await tabAte(page, 'editar-viagem', 6);
+    await page.keyboard.press('Enter');
     await tabAte(page, 'campo-membros-convidam');
     await page.keyboard.press('Space');
     await expect(page.getByTestId('campo-membros-convidam')).not.toBeChecked();
@@ -140,7 +145,7 @@ test.describe('C17: /admin só pelo teclado', () => {
 
   test('C17: convidar só com o teclado; copiar, fechar, e o foco não se perde', async ({ page }) => {
     const m = await simularF14(page, (m) => void cena(m));
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/grupo');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     await tabAte(page, 'convidar');
     await page.keyboard.press('Space');
@@ -170,13 +175,13 @@ test.describe('C17: /admin só pelo teclado', () => {
   }) => {
     const m = await simularF14(page, (m) => void cena(m));
     const [, bia, cris] = [...m.pessoas.values()];
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/grupo');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     await tabAte(page, `remover-${bia!.id}`);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('confirmar')).toBeVisible();
     // Dentro da confirmação, sem ter que atravessar a página inteira.
-    const dentro = await page.evaluate(() => document.activeElement?.closest('[role="group"]') !== null);
+    const dentro = await page.evaluate(() => document.activeElement?.closest('[role="alertdialog"]') !== null);
     expect(dentro, 'o foco devia ir para a confirmação').toBe(true);
     await tabAte(page, 'cancelar', 6);
     await page.keyboard.press('Enter');
@@ -203,7 +208,7 @@ test.describe('C17: /admin só pelo teclado', () => {
   }) => {
     const m = await simularF14(page, (m) => void cena(m));
     const bia = [...m.pessoas.values()][1]!;
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/grupo');
     await tabAte(page, `remover-${bia.id}`);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('confirmar')).toBeVisible();
@@ -216,7 +221,7 @@ test.describe('C17: /admin só pelo teclado', () => {
   test('C17: remover cancelando os convites, só pelo teclado, termina com a pessoa removida', async ({ page }) => {
     const m = await simularF14(page, (m) => void cena(m));
     const bia = [...m.pessoas.values()][1]!;
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/grupo');
     await tabAte(page, `remover-${bia.id}`);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('confirmar')).toBeVisible();
@@ -234,7 +239,7 @@ test.describe('C17: /admin só pelo teclado', () => {
   }) => {
     const m = await simularF14(page, (m) => void cena(m));
     const bia = [...m.pessoas.values()][1]!;
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/grupo');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     await tabAte(page, `transferir-${bia.id}`);
     await page.keyboard.press('Enter');
@@ -261,12 +266,17 @@ test.describe('C17: /admin só pelo teclado', () => {
     });
     await page.goto('/admin/viagens/v1');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
-    await tabAte(page, 'excluir-viagem');
+    await tabAte(page, 'opcoes-viagem');
+    await page.keyboard.press('Enter');
+    await tabAte(page, 'excluir-viagem', 6);
     await page.keyboard.press('Enter');
     await tabAte(page, 'cancelar', 6);
     await page.keyboard.press('Enter');
-    expect.soft(await focoEm(page), 'cancelar devolve o foco ao botão').toBe('excluir-viagem');
-    await tabAte(page, 'excluir-viagem');
+    // F16: se um menu abriu a confirmação, o foco volta ao botão do menu.
+    expect.soft(await focoEm(page), 'cancelar devolve o foco ao botão').toBe('opcoes-viagem');
+    await tabAte(page, 'opcoes-viagem');
+    await page.keyboard.press('Enter');
+    await tabAte(page, 'excluir-viagem', 6);
     await page.keyboard.press('Enter');
     await tabAte(page, 'confirmar', 6);
     await page.keyboard.press('Enter');
@@ -282,7 +292,9 @@ test.describe('C17: /admin só pelo teclado', () => {
     const bia = [...m.pessoas.values()][1]!;
     await page.goto('/admin');
     await expect(page.getByTestId('pessoas')).toBeVisible();
-    await tabAte(page, 'editar-meu-nome');
+    await tabAte(page, 'abrir-conta');
+    await page.keyboard.press('Enter');
+    await tabAte(page, 'editar-meu-nome', 6);
     await page.keyboard.press('Enter');
     await tabAte(page, 'campo-meu-nome', 3);
     await page.keyboard.press('ControlOrMeta+A');
@@ -290,6 +302,9 @@ test.describe('C17: /admin só pelo teclado', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('status')).toHaveText('Conectado como Aninha');
     await focoUtil(page, 'depois de trocar o próprio nome');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await focoUtil(page, 'depois de fechar a conta');
     await tabAte(page, `editar-nome-${bia.id}`);
     await page.keyboard.press('Enter');
     await tabAte(page, `campo-nome-${bia.id}`, 3);
@@ -305,7 +320,17 @@ test.describe('C17: /admin só pelo teclado', () => {
     await simularF14(page, (m) => void cena(m));
     await page.goto('/admin/viagens/v1');
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    // F16: Salvar fica na folha de edição; Convidar, na seção Grupo; Sair, na folha da conta.
+    const abrir: Record<string, () => Promise<void>> = {
+      'salvar-viagem': () => abrirEdicao(page),
+      convidar: async () => {
+        await fecharCamada(page);
+        await irParaGrupo(page);
+      },
+      sair: () => abrirConta(page),
+    };
     for (const id of ['nova-viagem', 'salvar-viagem', 'convidar', 'sair']) {
+      await abrir[id]?.();
       await tabAte(page, id);
       const visivel = await page.evaluate(() => {
         const e = document.activeElement as HTMLElement;

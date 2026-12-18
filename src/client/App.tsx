@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { App as KonstaApp, Block, BlockTitle, Button, List, ListInput, Page } from 'konsta/react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { App as KonstaApp } from 'konsta/react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { Admin } from './Admin';
 import { conviteEhDeViagem, ouvirSessao } from './api';
-import { CodigoDaConta } from './CodigoDaConta';
+import { ComCamadas } from './camadas';
+import { Casca } from './Casca';
 import {
   buscarUsuario,
   criarConta,
@@ -17,13 +17,21 @@ import {
   sair,
   type Usuario,
 } from './conta';
-import { DetalheViagem } from './DetalheViagem';
-import { Inicio } from './Inicio';
+import { Entrada } from './Entrada';
 import { ParticiparViagem } from './ParticiparViagem';
 import { codigoInicial, tirarCodigoDaUrl } from './recuperacao';
-import { caminhoDaViagem, interpretar, navegar, useLocal } from './rota';
+import {
+  caminhoDaViagem,
+  esquecerDeixados,
+  fecharConvite,
+  houveNavegacao,
+  interpretar,
+  navegar,
+  ouvirVolta,
+  useLocal,
+} from './rota';
 import { TelaRecuperar } from './TelaRecuperar';
-import { focoPerdido, MensagensContext } from './ui';
+import { Botao, Campo, focoPerdido, MensagensContext } from './ui';
 
 type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; usuario: Usuario | null };
 
@@ -38,8 +46,6 @@ function tirarConviteDaUrl() {
   url.searchParams.delete(PARAMETRO_CONVITE);
   window.history.replaceState(window.history.state, '', url);
 }
-
-const noop = () => {};
 
 const chaveDe = (usuario: Usuario, convite: string) => `${usuario.id} ${convite}`;
 
@@ -64,6 +70,10 @@ export function App() {
   const [recuperando, setRecuperando] = useState(false);
   // Código do link do dono. Com sessão, espera a pessoa sair.
   const [codigoDoLink, setCodigoDoLink] = useState<string | null>(codigoInicial);
+  // Abrir sozinho na viagem (F16, C1 a C3): só se a página carregou em `/`, sem convite nem código no endereço. Vale
+  // uma vez, e a primeira navegação encerra: quem chega a `/` pelo app quer a lista.
+  const abertura = useRef(window.location.pathname === '/' && convite === null && codigoInicial === null);
+  const podeAbrir = () => abertura.current && !houveNavegacao();
 
   // Cada navegação traz a mensagem que ela deixou (ou limpa a anterior).
   const local = useLocal();
@@ -73,24 +83,26 @@ export function App() {
     setAviso(local.aviso);
   }, [local]);
 
+  // A pessoa tocou em Sair: um 401 que chegue até a tela mudar é o efeito esperado, não "sua sessão acabou". E o
+  // resultado de um pedido de antes já não interessa: não vai para a tela de entrada (F16, C6).
+  const saindo = useRef(false);
   // Erro e aviso nunca ficam juntos: o que chega por último tira o outro.
   const mensagens = useMemo(
     () => ({
       erro: (m: string | null) => {
+        if (saindo.current) return;
         setErro(m);
         if (m) setAviso(null);
       },
       aviso: (m: string | null) => {
+        if (saindo.current) return;
         setAviso(m);
         if (m) setErro(null);
       },
     }),
     [],
   );
-  const blocoErro = useRef<HTMLDivElement>(null);
   const principal = useRef<HTMLElement>(null);
-  // A pessoa tocou em Sair: um 401 que chegue até a tela mudar é o efeito esperado, não "sua sessão acabou".
-  const saindo = useRef(false);
 
   // A navegação tirou o controle que tinha o foco (ex.: sair da viagem): a página o recebe.
   useLayoutEffect(() => {
@@ -135,6 +147,7 @@ export function App() {
     return () => {
       valendo = false;
       ouvirSessao(null);
+      esquecerDeixados();
     };
   }, [usuarioId, mensagens]);
 
@@ -150,11 +163,7 @@ export function App() {
 
   // Voltar ou avançar não recarrega a página: o convite é o do endereço. Num endereço sem convite, a tela do
   // convite sai e a da rota aparece; ao voltar a um endereço com convite, ele é conferido de novo.
-  useEffect(() => {
-    const aoNavegar = () => setConvite(lerConviteDaUrl());
-    window.addEventListener('popstate', aoNavegar);
-    return () => window.removeEventListener('popstate', aoNavegar);
-  }, []);
+  useEffect(() => ouvirVolta(() => setConvite(lerConviteDaUrl())), []);
 
   useEffect(() => {
     let ativo = true;
@@ -226,6 +235,7 @@ export function App() {
   }
 
   function largarConvite() {
+    if (convite !== null) fecharConvite(convite);
     tirarConviteDaUrl();
     setConvite(null);
   }
@@ -282,11 +292,6 @@ export function App() {
   const mensagemErro =
     erro && avisoRecuperar && erro !== avisoRecuperar ? `${erro} ${avisoRecuperar}` : (erro ?? avisoRecuperar);
 
-  // O erro fica logo abaixo do status, onde se vê sem rolar; se a tela for longa, leva o olhar até ele.
-  useEffect(() => {
-    if (mensagemErro) blocoErro.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [mensagemErro]);
-
   function trocarNome(novo: string) {
     setEstado((atual) =>
       atual.tipo === 'pronto' && atual.usuario ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo } } : atual,
@@ -295,7 +300,12 @@ export function App() {
 
   function sairDaConta() {
     saindo.current = true;
-    void executar(sair).then((saiu) => {
+    void executar(sair, () => {
+      // O endereço e a mensagem da tela anterior não ficam para quem entrar depois (C6, C39). O convite fica: quem
+      // sai com ele aberto quer usá-lo com outra conta.
+      const busca = convite !== null && lerConviteDaUrl() === convite ? window.location.search : '';
+      navegar((rotaAdmin ? '/admin' : '/') + busca, { substituir: true, outroUso: true });
+    }).then((saiu) => {
       if (!saiu) saindo.current = false;
     });
   }
@@ -304,181 +314,106 @@ export function App() {
 
   return (
     <MensagensContext.Provider value={mensagens}>
-      <KonstaApp theme="ios" safeAreas>
-        <Page>
-          <main
-            ref={principal}
-            tabIndex={-1}
-            className={`outline-none mx-auto ${usuario && rotaAdmin ? 'max-w-6xl' : 'max-w-md'}`}
-            style={{
-              paddingTop: 'max(env(safe-area-inset-top), 16px)',
-              paddingBottom: 'max(env(safe-area-inset-bottom), 16px)',
-              paddingLeft: 'env(safe-area-inset-left)',
-              paddingRight: 'env(safe-area-inset-right)',
-            }}
-          >
-            <BlockTitle large>{textos.app.titulo}</BlockTitle>
+      <ComCamadas erro={mensagemErro} aviso={aviso}>
+        <KonstaApp theme="ios" safeAreas>
+          {/* Para o leitor de tela: quem está conectado. À vista, a conta é o avatar. */}
+          <p data-testid="status" role="status" aria-live="polite" className="so-leitor">
+            {textoStatus}
+          </p>
 
-            {/* Barra da conta, no topo: quem está conectado e como sair, sem depender do tamanho da tela abaixo. */}
-            <Block>
-              <div className="flex items-center gap-3">
-                <p
-                  data-testid="status"
-                  role="status"
-                  aria-live="polite"
-                  className="min-w-0 flex-1 text-base break-words"
-                >
-                  {textoStatus}
-                </p>
-                {usuario && (
-                  <Button
-                    large
-                    rounded
-                    tonal
-                    inline
-                    data-testid="sair"
-                    disabled={ocupado}
-                    onClick={sairDaConta}
-                    className="shrink-0 px-4"
-                  >
-                    {textos.botoes.sair}
-                  </Button>
-                )}
-              </div>
-              {/* Logo abaixo do status, no mesmo bloco: onde se vê sem rolar. */}
-              {aviso && (
-                <p data-testid="aviso" role="status" className="mt-1 text-base">
-                  {aviso}
-                </p>
+          {usuario ? (
+            // Tudo o que é de uma conta recomeça quando a conta muda: nada da anterior fica na tela.
+            <Casca
+              key={usuario.id}
+              usuario={usuario}
+              rota={rota}
+              principal={principal}
+              ocupado={ocupado}
+              executar={executar}
+              aoSair={sairDaConta}
+              aoTrocarNome={trocarNome}
+              podeAbrir={podeAbrir}
+              aoDecidirAbertura={() => {
+                abertura.current = false;
+              }}
+            >
+              {convite !== null && chaveConvite !== null && participando && (
+                <ParticiparViagem
+                  key={chaveConvite}
+                  token={convite}
+                  usuario={usuario}
+                  contaNova={cadastro?.chave === chaveConvite}
+                  ocupado={ocupado}
+                  aoEntrar={aoEntrarNaViagem}
+                  aoIgnorar={() => setSemEntrada(chaveConvite)}
+                  aoRecusar={() => aoRecusarConvite(chaveConvite)}
+                  aoMudarConta={largarConvite}
+                  aoMudarSessao={(atual) => {
+                    setEstado({ tipo: 'pronto', usuario: atual });
+                    setErro(atual ? textos.participar.sessaoMudou : textos.errosApi.sem_sessao);
+                  }}
+                  aoFechar={aoFecharConvite}
+                />
               )}
-              {mensagemErro && (
-                <div ref={blocoErro} className="mt-1">
-                  <p data-testid="erro" role="alert" className="text-red-600">
-                    {mensagemErro}
-                  </p>
-                </div>
+            </Casca>
+          ) : (
+            <Entrada principal={principal} carregando={!semSessao}>
+              {semSessao && telaRecuperar && (
+                <TelaRecuperar
+                  key={codigoDoLink}
+                  codigoDoLink={codigoDoLink}
+                  ocupado={ocupado}
+                  executar={executar}
+                  aoFechar={() => mudarRecuperacao(false)}
+                />
               )}
-            </Block>
 
-            {semSessao && telaRecuperar && (
-              <TelaRecuperar
-                key={codigoDoLink}
-                codigoDoLink={codigoDoLink}
-                ocupado={ocupado}
-                executar={executar}
-                aoFechar={() => mudarRecuperacao(false)}
-              />
-            )}
-
-            {semSessao && !telaRecuperar && (
-              <>
-                {convite !== null ? (
-                  <List strong inset>
-                    <ListInput
-                      label={textos.campoNome.rotulo}
-                      input={
-                        <input
-                          data-testid="campo-nome"
-                          type="text"
-                          name="nome"
-                          autoComplete="nickname"
-                          placeholder={textos.campoNome.rotulo}
-                          aria-label={textos.campoNome.rotulo}
-                          value={nome}
-                          onChange={(e) => setNome(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !ocupado) aoCriarConta();
-                          }}
-                          className="block w-full min-h-11 bg-transparent text-[17px] outline-none"
-                        />
-                      }
+              {semSessao && !telaRecuperar && (
+                <div className="pilha">
+                  {convite !== null ? (
+                    <Campo
+                      rotulo={textos.campoNome.rotulo}
+                      valor={nome}
+                      aoMudar={setNome}
+                      testid="campo-nome"
+                      extras={{ name: 'nome', autoComplete: 'nickname' }}
+                      aoTeclar={(e) => {
+                        if (e.key === 'Enter' && !ocupado) aoCriarConta();
+                      }}
                     />
-                  </List>
-                ) : (
-                  <Block>
-                    <p data-testid="sem-convite" className="text-base">
+                  ) : (
+                    <p data-testid="sem-convite" className="text-center">
                       {textos.convite.semConvite}
                     </p>
-                  </Block>
-                )}
-                <Block className="space-y-3">
+                  )}
                   {convite !== null && (
-                    <Button large rounded data-testid="criar-conta" disabled={ocupado} onClick={aoCriarConta}>
+                    <Botao data-testid="criar-conta" disabled={ocupado} onClick={aoCriarConta}>
                       {textos.botoes.criarConta}
-                    </Button>
+                    </Botao>
                   )}
-                  {conviteRecusado && (
-                    <p data-testid="ja-tem-conta" className="text-base">
-                      {textos.convite.jaTemConta}
-                    </p>
-                  )}
-                  <Button
-                    large
-                    rounded
-                    tonal
+                  {conviteRecusado && <p data-testid="ja-tem-conta">{textos.convite.jaTemConta}</p>}
+                  <Botao
+                    tipo={convite === null ? 'cheio' : 'suave'}
                     data-testid="entrar"
                     disabled={ocupado}
                     onClick={() => void executar(entrar)}
                   >
                     {textos.botoes.entrar}
-                  </Button>
-                  <Button
-                    large
-                    rounded
-                    clear
+                  </Botao>
+                  <Botao
+                    tipo="texto"
                     data-testid="perdi-acesso"
                     disabled={ocupado}
                     onClick={() => mudarRecuperacao(true)}
                   >
                     {textos.recuperacao.perdiAcesso}
-                  </Button>
-                </Block>
-              </>
-            )}
-
-            {usuario && convite !== null && chaveConvite !== null && participando && (
-              <ParticiparViagem
-                key={chaveConvite}
-                token={convite}
-                usuario={usuario}
-                contaNova={cadastro?.chave === chaveConvite}
-                ocupado={ocupado}
-                aoEntrar={aoEntrarNaViagem}
-                aoIgnorar={() => setSemEntrada(chaveConvite)}
-                aoRecusar={() => aoRecusarConvite(chaveConvite)}
-                aoMudarConta={largarConvite}
-                aoMudarSessao={(atual) => {
-                  setEstado({ tipo: 'pronto', usuario: atual });
-                  setErro(atual ? textos.participar.sessaoMudou : textos.errosApi.sem_sessao);
-                }}
-                aoFechar={aoFecharConvite}
-              />
-            )}
-
-            {usuario && !participando && rota.tipo === 'inicio' && (
-              // Tudo o que é de uma conta recomeça quando a conta muda: nada da anterior fica na tela.
-              <Fragment key={usuario.id}>
-                <Inicio usuario={usuario} aoTrocarNome={trocarNome} />
-                <CodigoDaConta usuarioId={usuario.id} ocupado={ocupado} executar={executar} mostrarErro={setErro} />
-              </Fragment>
-            )}
-
-            {usuario && !participando && rota.tipo === 'viagem' && (
-              <DetalheViagem
-                key={`${usuario.id} ${rota.id}`}
-                id={rota.id}
-                admin={false}
-                usuario={usuario}
-                aoMudar={noop}
-              />
-            )}
-
-            {usuario && !participando && rotaAdmin && (
-              <Admin key={usuario.id} rota={rotaAdmin} usuario={usuario} aoTrocarNome={trocarNome} />
-            )}
-          </main>
-        </Page>
-      </KonstaApp>
+                  </Botao>
+                </div>
+              )}
+            </Entrada>
+          )}
+        </KonstaApp>
+      </ComCamadas>
     </MensagensContext.Provider>
   );
 }

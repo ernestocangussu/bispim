@@ -2,6 +2,7 @@ import type { Browser } from '@playwright/test';
 import { type Ambiente, gravarPedidos, PERCURSOS } from './f14-conta-esperada-apoio';
 import { aceitar, convidar, copiarPasskeys, criarViagem, pessoaNova, usoDo } from './f14-convite-apoio';
 import { aspas, autenticadorVirtual, expect, nomeUnico, sql, TEM_BANCO, test } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F14, C28 (P64), na tela, com o servidor e o banco de verdade (Chromium com passkey virtual).
 // Duas abas no mesmo contexto: a aba A mostra a Ana; a aba B sai e entra com o passkey da Bia. Sem recarregar a aba A,
@@ -50,6 +51,7 @@ async function montar(browser: Browser, comConvite: boolean) {
     async trocar() {
       await abaB.goto('/');
       await expect(abaB.getByTestId('status')).toHaveText(`Conectado como ${ana.nome}`);
+      await abrirConta(abaB);
       await abaB.getByTestId('sair').click();
       await expect(abaB.getByTestId('status')).toHaveText('Sem sessão');
       await abaB.getByTestId('entrar').click();

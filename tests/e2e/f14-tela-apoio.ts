@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Page, Request, Route } from '@playwright/test';
 import { comConta } from './f14-conta-esperada-apoio';
 import { expect } from './helpers';
+import { esperarParada } from './f16-navegar';
 
 // F14, telas: uma API simulada com estado (o WebKit do Playwright não simula passkey).
 // Segue a tabela "API" da spec. O servidor de verdade é conferido nos testes .passkey.spec.ts.
@@ -399,7 +400,8 @@ const aparece = (e: Element) => {
 };
 
 /** Alturas dos controles visíveis; as caixas de marcar valem pela caixa do rótulo. */
-export function alturasDosControles(page: Page) {
+export async function alturasDosControles(page: Page) {
+  await esperarParada(page);
   return page.evaluate(
     ([seletor, fn]) => {
       const aparece = new Function(`return ${fn}`)() as (e: Element) => boolean;
@@ -415,6 +417,7 @@ export function alturasDosControles(page: Page) {
 
 /** Nada passa da largura da tela e nenhum controle fica fora dela. */
 export async function conferirDentroDaTela(page: Page, onde: string): Promise<void> {
+  await esperarParada(page);
   const { width } = page.viewportSize()!;
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -435,14 +438,17 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
   expect(fora, `${onde}: controles fora da tela`).toEqual([]);
 }
 
-/** Abre a viagem em /viagens/:id ou /admin/viagens/:id e espera o nome. */
-export async function abrirViagem(page: Page, v: ViagemSim, admin = false): Promise<void> {
-  await page.goto(`${admin ? '/admin/viagens' : '/viagens'}/${v.id}`);
+/**
+ * Abre a viagem em /viagens/:id ou, com `admin`, em /admin/viagens/:id, e espera o nome. Com 'grupo', abre a seção dos
+ * membros e convites (F16: no computador, ela tem endereço próprio).
+ */
+export async function abrirViagem(page: Page, v: ViagemSim, admin: boolean | 'grupo' = false): Promise<void> {
+  await page.goto(`${admin ? '/admin/viagens' : '/viagens'}/${v.id}${admin === 'grupo' ? '/grupo' : ''}`);
   await expect(page.getByTestId('titulo-viagem')).toHaveText(v.nome);
 }
 
-/** Texto do painel de confirmação aberto. */
-export const painel = (page: Page) => page.getByTestId('confirmar').locator('xpath=ancestor::*[@role="group"][1]');
+/** O diálogo de confirmação aberto (F16: `alertdialog`, no lugar do painel em linha). */
+export const painel = (page: Page) => page.getByRole('alertdialog').filter({ has: page.getByTestId('confirmar') });
 
 export function dataLocal(ano: number, mes: number, dia: number, h = 12, min = 0): Date {
   return new Date(ano, mes - 1, dia, h, min);

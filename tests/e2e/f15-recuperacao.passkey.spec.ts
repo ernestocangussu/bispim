@@ -25,7 +25,8 @@ import {
   test,
   trocarIp,
 } from './helpers';
-import { conferirFaixa, ORIGEM_TESTE, rolar, TEM_SERVIDOR_TESTE } from './i01-apoio';
+import { conferirFaixa, extremos, ORIGEM_TESTE, TEM_SERVIDOR_TESTE } from './i01-apoio';
+import { abrirConta, guardarCodigo } from './f16-navegar';
 
 // F15 pela tela, no Chromium com autenticador virtual, servidor e banco de verdade. Falhas simuladas, corridas,
 // adulterações e prazos (C4, C7, C9, C10, C11) estão em tests/unit/f15-recuperacao.test.ts, no runtime dos Workers.
@@ -52,8 +53,10 @@ const contaNoBanco = async (id: string) => ({
 
 async function gerar(page: Page): Promise<string> {
   const codigo = page.getByTestId('codigo');
-  // O código anterior fica na tela até a resposta chegar.
+  // F16 (esclarecimento 6): com um código na tela, só dá para gerar outro depois de "Já guardei".
   const anterior = (await codigo.count()) ? await codigo.textContent() : '';
+  await guardarCodigo(page);
+  await abrirConta(page);
   await page.getByTestId('gerar-codigo').click();
   await expect(codigo).toHaveText(FORMATO);
   await expect(codigo).not.toHaveText(anterior || 'nenhum');
@@ -102,6 +105,7 @@ test('C1: gerar código → aparece uma vez, com copiar; some ao guardar e ao re
   await page.getByTestId('codigo-guardado').click();
   await expect(page.getByTestId('codigo')).toHaveCount(0);
   await page.reload();
+  await abrirConta(page);
   await expect(page.getByTestId('gerar-codigo')).toBeVisible();
   expect(semHifen(await page.content())).not.toContain(semHifen(codigo));
 });
@@ -157,7 +161,7 @@ test('C7: dois aparelhos tocam recuperar ao mesmo tempo → um conecta, o outro 
   for (const x of xs) await ateRecuperar(x.page, codigo, nome);
   await Promise.all(xs.map((x) => x.page.getByTestId('recuperar').click()));
   for (const x of xs)
-    await expect(x.page.getByTestId('sair').or(x.page.getByTestId('erro'))).toBeVisible({ timeout: 15_000 });
+    await expect(x.page.getByTestId('abrir-conta').or(x.page.getByTestId('erro'))).toBeVisible({ timeout: 15_000 });
   const situacoes = await Promise.all(xs.map(async (x) => (await me(x.page)).status));
   expect(situacoes.sort()).toEqual([200, 401]);
   for (const x of xs)
@@ -406,6 +410,7 @@ test('C2: a sessão virou a do Bruno em outra aba → "Este passkey é de outra 
   const bruno = await idDe(b.page);
   await context.clearCookies();
   await context.addCookies(await b.ctx.cookies());
+  await abrirConta(page);
   await page.getByTestId('gerar-codigo').click();
   await expect(page.getByTestId('erro')).toHaveText('Este passkey é de outra conta. Nada foi gerado.');
   await expect(page.getByTestId('codigo')).toHaveCount(0);
@@ -426,6 +431,7 @@ test.describe('C2: sessão com mais de 5 minutos', () => {
     const id = await idDe(page);
     await envelhecer(id);
     await page.reload();
+    await abrirConta(page);
     await expect(page.getByTestId('gerar-codigo')).toBeVisible();
     expect(await prompts(page)).toBe(0);
     const codigo = await gerar(page);
@@ -451,6 +457,7 @@ test.describe('C2: sessão com mais de 5 minutos', () => {
 
       // A pessoa cancela.
       await aut.cdp.send('WebAuthn.setUserVerified', { authenticatorId: aut.id, isUserVerified: false });
+      await abrirConta(page);
       await page.getByTestId('gerar-codigo').click();
       await expect(page.getByTestId('erro')).toHaveText('Cancelado');
       await aut.cdp.send('WebAuthn.setUserVerified', { authenticatorId: aut.id, isUserVerified: true });
@@ -459,6 +466,7 @@ test.describe('C2: sessão com mais de 5 minutos', () => {
       await expect(page.getByTestId('erro')).toHaveCount(0);
       await aut.cdp.send('WebAuthn.clearCredentials', { authenticatorId: aut.id });
       await aut.cdp.send('WebAuthn.addCredential', { authenticatorId: aut.id, credential: passkeyDoBruno! });
+      await abrirConta(page);
       await page.getByTestId('gerar-codigo').click();
       await expect(page.getByTestId('erro')).toHaveText('Cancelado', { timeout: 70_000 });
       await expect(page.getByTestId('codigo')).toHaveCount(0);
@@ -563,32 +571,19 @@ test.describe('Telas: área segura do iPhone', () => {
             await page.setViewportSize({ width, height });
             await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets } as never);
           };
-          /** Extremos dos elementos com data-testid, com a tela rolada até o fim pedido. */
-          const extremos = async (fracao: number) => {
-            await rolar(page, fracao);
-            return page.evaluate(() => {
-              const rs = [...document.querySelectorAll('[data-testid]')].map((e) => e.getBoundingClientRect());
-              return {
-                topo: Math.min(...rs.map((r) => r.top)),
-                base: Math.max(...rs.map((r) => r.bottom)),
-                esquerda: Math.min(...rs.map((r) => r.left)),
-                direita: Math.max(...rs.map((r) => r.right)),
-              };
-            });
-          };
           await girar(tela.width, tela.height, { top: TOPO, bottom: BASE, left: 0, right: 0 });
           await estado.abrir(page, origem);
-          expect((await extremos(0)).topo, 'topo').toBeGreaterThanOrEqual(TOPO);
-          expect((await extremos(1)).base, 'base').toBeLessThanOrEqual(tela.height - BASE);
+          expect((await extremos(page, 0)).topo, 'topo').toBeGreaterThanOrEqual(TOPO);
+          expect((await extremos(page, 1)).base, 'base').toBeLessThanOrEqual(tela.height - BASE);
           if (origem) await conferirFaixa(page, estado.controles);
 
           await girar(tela.height, tela.width, { top: 0, bottom: 21, left: TOPO, right: TOPO });
           if (origem) await conferirFaixa(page, estado.controles);
           else {
-            const e = await extremos(0);
+            const e = await extremos(page, 0);
             expect(e.esquerda, 'esquerda').toBeGreaterThanOrEqual(TOPO);
             expect(e.direita, 'direita').toBeLessThanOrEqual(tela.height - TOPO);
-            expect((await extremos(1)).base, 'base deitado').toBeLessThanOrEqual(tela.width - 21);
+            expect((await extremos(page, 1)).base, 'base deitado').toBeLessThanOrEqual(tela.width - 21);
           }
         });
 });

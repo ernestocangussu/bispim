@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Block, BlockTitle } from 'konsta/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { textos } from '../shared/textos';
 import { aceitarConvite, consultarConvite, ErroApi, mensagemDe, type ConviteDeViagem } from './api';
 import { buscarUsuario, type Usuario } from './conta';
@@ -35,10 +34,9 @@ interface Props {
 export function ParticiparViagem(props: Props) {
   const { token, usuario, contaNova, aoFechar } = props;
   const { erro } = useMensagens();
-  const { ocupado: trabalhando, rodar } = useTrava();
+  const { ocupado: trabalhando, rodar, vivo } = useTrava();
   const [convite, setConvite] = useState<ConviteDeViagem | null>(null);
   const [falhou, setFalhou] = useState(false);
-  const vivo = useRef(true);
   // O pai passa funções novas a cada desenho; elas não devem refazer a consulta.
   const acoes = useRef(props);
   useEffect(() => {
@@ -62,7 +60,7 @@ export function ParticiparViagem(props: Props) {
       setFalhou(true);
       erro(mensagemDe(e));
     },
-    [erro],
+    [erro, vivo],
   );
 
   const consultar = useCallback(async () => {
@@ -75,7 +73,7 @@ export function ParticiparViagem(props: Props) {
     } catch (e) {
       aoFalhar(e);
     }
-  }, [token, usuario.id, aoFalhar]);
+  }, [token, usuario.id, aoFalhar, vivo]);
 
   /** Repetir é seguro: se a entrada já valeu, a resposta é a mesma viagem. */
   const participar = useCallback(async () => {
@@ -98,16 +96,7 @@ export function ParticiparViagem(props: Props) {
       }
       aoFalhar(e);
     }
-  }, [token, usuario.id, convite, consultar, aoFalhar]);
-
-  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
-  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
-  useLayoutEffect(() => {
-    vivo.current = true;
-    return () => {
-      vivo.current = false;
-    };
-  }, []);
+  }, [token, usuario.id, convite, consultar, aoFalhar, vivo]);
 
   // O pedido continua no useEffect: antes disso, o App ainda não registrou o ouvinte da sessão.
   useEffect(() => {
@@ -127,53 +116,45 @@ export function ParticiparViagem(props: Props) {
   const naoConfirmou = contaNova && falhou && !convite?.jaParticipa;
 
   return (
-    <>
-      {(convite || naoConfirmou) && <BlockTitle>{textos.participar.titulo}</BlockTitle>}
+    <div className="pilha convite">
+      {(convite || naoConfirmou) && <p className="leve">{textos.participar.titulo}</p>}
       {convite && (
-        <Block className="space-y-2">
-          <h1 data-testid="convite-viagem" className="text-2xl font-semibold break-words">
+        <>
+          <h1 data-testid="convite-viagem" className="serifa titulo-viagem">
             {convite.viagem}
           </h1>
-          <p data-testid="convidado-por" className="text-base break-words">
-            {textos.participar.convidadoPor(convite.convidadoPor)}
-          </p>
+          <p data-testid="convidado-por">{textos.participar.convidadoPor(convite.convidadoPor)}</p>
           {convite.jaParticipa && (
-            <p data-testid="ja-participa" role="status" className="text-base font-semibold">
+            <p data-testid="ja-participa" role="status" className="font-semibold">
               {textos.errosApi.ja_participa}
             </p>
           )}
-        </Block>
+        </>
       )}
       {naoConfirmou && (
-        <Block>
-          <p data-testid="fora-da-viagem" role="status" className="text-base font-semibold">
-            {textos.participar.naoConfirmada}
-          </p>
-        </Block>
+        <p data-testid="fora-da-viagem" role="status" className="font-semibold">
+          {textos.participar.naoConfirmada}
+        </p>
       )}
-      {semConvite && !falhou && (
-        <Block>
-          <p className="text-base">{textos.viagens.carregando}</p>
-        </Block>
-      )}
+      {semConvite && !falhou && <p className="leve">{textos.viagens.carregando}</p>}
 
-      <Block className="space-y-3">
+      <div className="pilha-curta">
         {(convite ? !convite.jaParticipa : naoConfirmou) && (
-          <Botao large rounded data-testid="participar" ocupado={ocupado} onClick={() => tocar(participar)}>
+          <Botao data-testid="participar" ocupado={ocupado} onClick={() => tocar(participar)}>
             {textos.participar.botao}
           </Botao>
         )}
         {semConvite && falhou && !contaNova && (
-          <Botao large rounded data-testid="consultar-de-novo" ocupado={ocupado} onClick={() => tocar(consultar)}>
+          <Botao data-testid="consultar-de-novo" ocupado={ocupado} onClick={() => tocar(consultar)}>
             {textos.viagens.tentarDeNovo}
           </Botao>
         )}
         {(convite || falhou) && (
-          <Botao large rounded tonal data-testid="fechar-convite" ocupado={ocupado} onClick={aoFechar}>
+          <Botao tipo="suave" data-testid="fechar-convite" ocupado={ocupado} onClick={aoFechar}>
             {convite?.jaParticipa ? textos.participar.verViagens : textos.participar.agoraNao}
           </Botao>
         )}
-      </Block>
-    </>
+      </div>
+    </div>
   );
 }

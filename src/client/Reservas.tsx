@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type DragEvent, type Ref } from 'react';
 import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, TIPOS_ARQUIVO, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import {
@@ -18,11 +18,20 @@ import {
   type Membro,
   type Reserva,
 } from './api';
+import { Confirmacao } from './camadas';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
-import { Botao, Confirmacao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type DestinoDeFoco } from './ui';
+import { Icone, IconeDoTipo } from './icones';
+import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type DestinoDeFoco } from './ui';
+
+/** O que a viagem pede à lista. */
+export interface AcoesReservas {
+  /** Relê sem apagar o que está na tela, nem mexer num formulário aberto. */
+  reler: () => Promise<unknown>;
+}
 
 interface Props {
+  ref?: Ref<AcoesReservas>;
   viagemId: string;
   /** A conta que a tela mostra (P64): vai em todo pedido. */
   conta: string;
@@ -30,9 +39,13 @@ interface Props {
   membros: Membro[];
   /** A lista de reservas respondeu 404 depois de uma escrita: a viagem confere se ainda existe para a pessoa. */
   aoPerderViagem: () => void;
+  /** A lista foi lida agora (ms). */
+  aoLer: (quando: number) => void;
 }
 
-type Modo = { tipo: 'nova' } | { tipo: 'editar'; id: string } | null;
+// A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
+// meio, que faria o campo não tocado desfazer a edição de outra pessoa.
+type Modo = { tipo: 'nova' } | { tipo: 'editar'; reserva: Reserva } | null;
 
 type Pedido = { tipo: 'excluir'; reserva: Reserva } | { tipo: 'apagar'; reserva: Reserva; anexo: AnexoReserva } | null;
 
@@ -100,7 +113,7 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
  * (escolher ou arrastar), baixar e apagar anexos. Quem não pode editar uma reserva não vê os botões dela; a proteção
  * de verdade é o servidor.
  */
-export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
+export function Reservas({ ref, viagemId, conta, membros, aoPerderViagem, aoLer }: Props) {
   const { erro, aviso } = useMensagens();
   const raiz = useRef<HTMLElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
@@ -112,7 +125,7 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
     const pedido = focoAoTerminar.current;
     focoAoTerminar.current = null;
     if (pedido) pedirFoco(pedido.destinos, pedido.sempre);
-    else pedirFoco([seletorDe('confirmacao'), titulo, 'main']);
+    else pedirFoco([seletorDe('cancelar'), titulo, 'main']);
   });
   const focarAoTerminar = (destinos: DestinoDeFoco[], sempre = false) => {
     focoAoTerminar.current = { destinos, sempre };
@@ -142,12 +155,13 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
       setLista(lida);
       setFalhou(false);
       setDesatualizada(false);
+      aoLer(Date.now());
     }
     return lida;
-  }, [conta, viagemId, vivo]);
+  }, [conta, viagemId, vivo, aoLer]);
 
-  // Relê quando os membros mudam: "saiu da viagem" e quem pode editar dependem deles.
-  const chaveMembros = membros.map((m) => m.id).join(' ');
+  // Relê quando os membros ou os papéis mudam: "saiu da viagem" e quem pode editar dependem deles (P112).
+  const chaveMembros = membros.map((m) => `${m.id}:${m.papel}`).join(' ');
   useEffect(() => {
     carregar().catch((e: unknown) => {
       if (!vivo.current || telaSemConta(e)) return;
@@ -183,6 +197,8 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
       return 'velha';
     }
   }
+
+  useImperativeHandle(ref, () => ({ reler }));
 
   /** Depois de uma escrita que valeu: avisa e relê. */
   async function terminar(mensagem: string) {
@@ -268,7 +284,7 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
   }
 
   function salvar(dados: DadosCompletos) {
-    const editando = modo?.tipo === 'editar' ? lista?.find((r) => r.id === modo.id) : undefined;
+    const editando = modo?.tipo === 'editar' ? modo.reserva : undefined;
     void rodar(async () => {
       erro(null);
       aviso(null);
@@ -312,7 +328,6 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
     abridor.current = focoAtual();
     erro(null);
     aviso(null);
-    setModo(null);
     setPedido(p);
   }
 
@@ -332,6 +347,7 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
       );
       if (!ok) return;
       setPedido(null);
+      setModo((m) => (m?.tipo === 'editar' && m.reserva.id === r.id ? null : m));
       focarAoTerminar([titulo, 'main']);
       await terminar(tr.excluida);
     });
@@ -478,23 +494,7 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
   // ---- Tela ----
 
   function itemDaReserva(r: Reserva) {
-    if (modo?.tipo === 'editar' && modo.id === r.id) {
-      return (
-        <li key={r.id} data-testid={`reserva-${r.id}`}>
-          <FormReserva
-            reserva={r}
-            membros={membros}
-            fusoInicial={r.inicio.fuso}
-            ocupado={ocupado}
-            aoSalvar={salvar}
-            aoCancelar={fecharForm}
-            aoErrar={erro}
-          />
-        </li>
-      );
-    }
     const nomeDe = (p: { nome: string; ativo: boolean }) => (p.ativo ? p.nome : tr.exMembro(p.nome));
-    const excluindo = pedido?.tipo === 'excluir' && pedido.reserva.id === r.id;
     const arrastando = alvoDoArraste === r.id;
     const soltar = r.podeEditar
       ? {
@@ -515,38 +515,39 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
         key={r.id}
         data-testid={`reserva-${r.id}`}
         {...soltar}
-        className={`space-y-2 rounded-xl bg-white p-3 ${arrastando ? 'outline-2 outline-blue-500 outline-dashed' : ''}`}
+        className={`cartao reserva ${arrastando ? 'recebendo' : ''}`}
       >
-        <p className="text-sm text-gray-700">{tr.tipos[r.tipo]}</p>
-        <h4 className="text-[17px] font-semibold break-words">{r.titulo}</h4>
-        <p data-testid={`horario-${r.id}`} className="text-base">
-          {horarioDaReserva(r)}
-        </p>
-        {(r.origem || r.destino) && (
-          <p className="text-base break-words">
-            {r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino)}
-          </p>
-        )}
-        {r.localizador && <p className="text-base break-words">{tr.localizador(r.localizador)}</p>}
-        {r.detalhes && <p className="text-base break-words whitespace-pre-wrap">{r.detalhes}</p>}
-        <p data-testid={`para-quem-${r.id}`} className="text-base break-words">
-          {r.pessoas.length === 0 ? tr.grupoTodo : tr.para(r.pessoas.map(nomeDe).join(', '))}
-        </p>
-        <p className="text-sm break-words text-gray-700">{tr.cadastradaPor(nomeDe(r.criadoPor))}</p>
+        <IconeDoTipo tipo={r.tipo} />
+        <div className="pilha-curta">
+          <div>
+            <p className="mini">{tr.tipos[r.tipo]}</p>
+            <h4>{r.titulo}</h4>
+            <p data-testid={`horario-${r.id}`} className="horario">
+              {horarioDaReserva(r)}
+            </p>
+            {(r.origem || r.destino) && (
+              <p>{r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino)}</p>
+            )}
+            {r.localizador && <p>{tr.localizador(r.localizador)}</p>}
+            {r.detalhes && <p className="whitespace-pre-wrap">{r.detalhes}</p>}
+            <p data-testid={`para-quem-${r.id}`} className="leve">
+              {r.pessoas.length === 0 ? tr.grupoTodo : tr.para(r.pessoas.map(nomeDe).join(', '))}
+            </p>
+            <p className="mini">{tr.cadastradaPor(nomeDe(r.criadoPor))}</p>
+          </div>
 
-        {r.anexos.length > 0 && (
-          <ul className="space-y-2">
-            {r.anexos.map((a) => {
-              const apagando = pedido?.tipo === 'apagar' && pedido.anexo.id === a.id;
-              return (
-                <li key={a.id} data-testid={`anexo-${a.id}`} className="space-y-2 rounded-lg bg-gray-50 p-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 break-all">{a.nome}</span>
-                    <span className="text-sm text-gray-700">{ta.tamanho(a.tamanho)}</span>
+          {r.anexos.length > 0 && (
+            <ul className="anexos">
+              {r.anexos.map((a) => (
+                <li key={a.id} data-testid={`anexo-${a.id}`}>
+                  <Icone nome="file-text" />
+                  <p>
+                    {a.nome} <span className="mini">{ta.tamanho(a.tamanho)}</span>
+                  </p>
+                  <div className="acoes">
                     <Botao
-                      rounded
-                      tonal
-                      inline
+                      tipo="suave"
+                      curto
                       data-testid={`baixar-${a.id}`}
                       aria-label={ta.baixarA(a.nome)}
                       ocupado={ocupado}
@@ -554,11 +555,10 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
                     >
                       {ta.baixar}
                     </Botao>
-                    {r.podeEditar && !apagando && (
+                    {r.podeEditar && (
                       <Botao
-                        rounded
-                        tonal
-                        inline
+                        tipo="perigo"
+                        curto
                         data-testid={`apagar-anexo-${a.id}`}
                         aria-label={ta.apagarA(a.nome)}
                         ocupado={ocupado}
@@ -568,74 +568,63 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
                       </Botao>
                     )}
                   </div>
-                  {apagando && (
-                    <Confirmacao
-                      titulo={ta.confirmarApagar(a.nome)}
-                      texto={ta.efeitoApagar}
-                      rotulo={ta.botaoApagar}
-                      ocupado={ocupado}
-                      aoConfirmar={() => apagar(r, a)}
-                      aoCancelar={cancelarPedido}
-                    />
-                  )}
                 </li>
-              );
-            })}
-          </ul>
-        )}
+              ))}
+            </ul>
+          )}
 
-        {envio?.reservaId === r.id && (
-          <div role="status" className="space-y-1">
-            <p className="text-sm break-all">{ta.enviando(envio.nome, envio.i, envio.n)}</p>
-            <progress
-              data-testid="progresso-envio"
-              aria-label={ta.enviando(envio.nome, envio.i, envio.n)}
-              max={envio.total || 1}
-              value={envio.enviados}
-              className="w-full"
-            />
-          </div>
-        )}
-
-        {r.podeEditar && (
-          <div className="space-y-2">
-            <label className="block space-y-1">
-              <span className="text-sm text-gray-700">{ta.escolher}</span>
-              <input
-                type="file"
-                multiple
-                accept={ACEITOS}
-                data-testid={`anexar-${r.id}`}
-                aria-label={ta.anexar(r.titulo)}
-                // O WebKit não leva o Tab a campos de arquivo por padrão; tabIndex 0 o põe na ordem do teclado (C19).
-                tabIndex={0}
-                onChange={(e) => {
-                  const arquivos = Array.from(e.target.files ?? []);
-                  // Limpo: escolher o mesmo arquivo de novo dispara outra vez.
-                  e.target.value = '';
-                  if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
-                }}
-                className="block min-h-11 w-full text-base file:mr-3 file:min-h-11 file:rounded-full file:border-0 file:bg-blue-100 file:px-4 file:text-blue-700"
+          {envio?.reservaId === r.id && (
+            <div role="status">
+              <p className="mini">{ta.enviando(envio.nome, envio.i, envio.n)}</p>
+              <progress
+                data-testid="progresso-envio"
+                aria-label={ta.enviando(envio.nome, envio.i, envio.n)}
+                max={envio.total || 1}
+                value={envio.enviados}
+                className="w-full"
               />
-            </label>
-            <p className="text-sm text-gray-700">{ta.arrastar}</p>
-            {!excluindo && (
-              <div className="flex flex-wrap gap-2">
+            </div>
+          )}
+
+          {r.podeEditar && (
+            <>
+              <div className="acoes">
+                {/* O campo cobre o botão inteiro, transparente: continua um campo de verdade, para o teclado e para
+                    soltar arquivos. */}
+                <label className={`bt bt-suave bt-arquivo ${ocupado ? 'opacity-50' : ''}`}>
+                  <Icone nome="paperclip" />
+                  {ta.escolher}
+                  <input
+                    type="file"
+                    multiple
+                    accept={ACEITOS}
+                    data-testid={`anexar-${r.id}`}
+                    aria-label={ta.anexar(r.titulo)}
+                    // O WebKit não leva o Tab a campos de arquivo por padrão; tabIndex 0 o põe na ordem do teclado (C19).
+                    tabIndex={0}
+                    onChange={(e) => {
+                      const arquivos = Array.from(e.target.files ?? []);
+                      // Limpo: escolher o mesmo arquivo de novo dispara outra vez.
+                      e.target.value = '';
+                      if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
+                    }}
+                  />
+                </label>
                 <Botao
-                  rounded
-                  tonal
-                  inline
+                  tipo="suave"
+                  curto
+                  icone="pencil"
                   data-testid={`editar-reserva-${r.id}`}
                   aria-label={tr.editarA(r.titulo)}
                   ocupado={ocupado}
-                  onClick={() => abrirForm({ tipo: 'editar', id: r.id })}
+                  onClick={() => abrirForm({ tipo: 'editar', reserva: r })}
                 >
                   {tr.editar}
                 </Botao>
                 <Botao
-                  rounded
-                  tonal
-                  inline
+                  tipo="perigo"
+                  curto
+                  icone="trash-2"
                   data-testid={`excluir-reserva-${r.id}`}
                   aria-label={tr.excluirA(r.titulo)}
                   ocupado={ocupado}
@@ -644,104 +633,76 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
                   {tr.excluir}
                 </Botao>
               </div>
-            )}
-            {excluindo && (
-              <Confirmacao
-                titulo={tr.confirmarExcluir(r.titulo)}
-                texto={tr.efeitoExcluir}
-                rotulo={tr.botaoExcluir}
-                ocupado={ocupado}
-                aoConfirmar={() => excluir(r)}
-                aoCancelar={cancelarPedido}
-              />
-            )}
-          </div>
-        )}
+              <p className="mini">{ta.arrastar}</p>
+            </>
+          )}
+        </div>
       </li>
     );
   }
 
+  const carregarDeNovo = (
+    <Botao
+      tipo="suave"
+      data-testid="carregar-reservas"
+      ocupado={ocupado}
+      onClick={() =>
+        void rodar(async () => {
+          await reler();
+        })
+      }
+    >
+      {tr.carregarDeNovo}
+    </Botao>
+  );
+
   function conteudo() {
     if (!lista) {
       return falhou ? (
-        <div className="space-y-2 px-4">
-          <p className="text-base">{tr.naoCarregou}</p>
-          <Botao
-            large
-            rounded
-            tonal
-            data-testid="carregar-reservas"
-            ocupado={ocupado}
-            onClick={() =>
-              void rodar(async () => {
-                await reler();
-              })
-            }
-          >
-            {tr.carregarDeNovo}
-          </Botao>
+        <div className="pilha-curta">
+          <p>{tr.naoCarregou}</p>
+          {carregarDeNovo}
         </div>
       ) : (
-        <p className="px-4 text-base">{tr.carregando}</p>
+        <p className="leve">{tr.carregando}</p>
       );
     }
     return (
       <>
         {desatualizada && (
-          <div role="status" className="space-y-2 px-4">
-            <p className="text-base">{textos.viagem.desatualizada}</p>
-            <Botao
-              large
-              rounded
-              tonal
-              data-testid="carregar-reservas"
-              ocupado={ocupado}
-              onClick={() =>
-                void rodar(async () => {
-                  await reler();
-                })
-              }
-            >
-              {tr.carregarDeNovo}
-            </Botao>
+          <div role="status" className="cartao pilha-curta">
+            <p>{textos.viagem.desatualizada}</p>
+            {carregarDeNovo}
           </div>
         )}
-        <div className="px-4">
-          {modo?.tipo === 'nova' ? (
-            <FormReserva
-              membros={membros}
-              fusoInicial={fusoInicial()}
-              ocupado={ocupado}
-              aoSalvar={salvar}
-              aoCancelar={fecharForm}
-              aoErrar={erro}
-            />
-          ) : (
-            <Botao
-              large
-              rounded
-              data-testid="nova-reserva"
-              ocupado={ocupado}
-              onClick={() => abrirForm({ tipo: 'nova' })}
-            >
-              {tr.nova}
-            </Botao>
-          )}
-        </div>
+        {/* Sempre neste lugar: dentro da lista, uma releitura que tirasse a reserva, ou a mudasse de dia, apagaria o
+            que está sendo digitado. */}
+        {modo && (
+          <FormReserva
+            key={modo.tipo === 'editar' ? modo.reserva.id : 'nova'}
+            reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
+            membros={membros}
+            fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
+            ocupado={ocupado}
+            aoSalvar={salvar}
+            aoCancelar={fecharForm}
+            aoErrar={erro}
+          />
+        )}
         {lista.length === 0 ? (
-          <p className="px-4 text-base">{tr.nenhuma}</p>
+          <p className="vazio">{tr.nenhuma}</p>
         ) : (
           agruparPorDia(lista).map(({ dia, reservas }) => (
             <section
               key={dia}
               data-testid={`dia-${dia}`}
               aria-labelledby={`dia-${viagemId}-${dia}`}
-              className="space-y-2"
+              className="pilha-curta"
             >
-              <h3 id={`dia-${viagemId}-${dia}`} className="px-4 font-semibold">
+              <h3 id={`dia-${viagemId}-${dia}`} className="serifa titulo-dia">
                 {tituloDoDia(dia)}
               </h3>
-              <ul className="space-y-2 px-4">{reservas.map(itemDaReserva)}</ul>
+              <ul className="pilha-curta">{reservas.map(itemDaReserva)}</ul>
             </section>
           ))
         )}
@@ -750,11 +711,44 @@ export function Reservas({ viagemId, conta, membros, aoPerderViagem }: Props) {
   }
 
   return (
-    <section ref={raiz} data-testid="reservas" aria-labelledby={`reservas-${viagemId}`} className="space-y-3">
-      <h2 ref={titulo} id={`reservas-${viagemId}`} tabIndex={-1} className="px-4 text-lg font-semibold outline-none">
-        {tr.titulo}
-      </h2>
+    <section ref={raiz} data-testid="reservas" aria-labelledby={`reservas-${viagemId}`} className="pilha">
+      <div className="titulo-com-acao">
+        <h2 ref={titulo} id={`reservas-${viagemId}`} tabIndex={-1} className="titulo-secao">
+          {tr.titulo}
+        </h2>
+        {lista && modo?.tipo !== 'nova' && (
+          <Botao
+            curto
+            icone="plus"
+            data-testid="nova-reserva"
+            ocupado={ocupado}
+            onClick={() => abrirForm({ tipo: 'nova' })}
+          >
+            {tr.nova}
+          </Botao>
+        )}
+      </div>
       {conteudo()}
+      {pedido?.tipo === 'excluir' && (
+        <Confirmacao
+          titulo={tr.confirmarExcluir(pedido.reserva.titulo)}
+          texto={tr.efeitoExcluir}
+          rotulo={tr.botaoExcluir}
+          ocupado={ocupado}
+          aoConfirmar={() => excluir(pedido.reserva)}
+          aoCancelar={cancelarPedido}
+        />
+      )}
+      {pedido?.tipo === 'apagar' && (
+        <Confirmacao
+          titulo={ta.confirmarApagar(pedido.anexo.nome)}
+          texto={ta.efeitoApagar}
+          rotulo={ta.botaoApagar}
+          ocupado={ocupado}
+          aoConfirmar={() => apagar(pedido.reserva, pedido.anexo)}
+          aoCancelar={cancelarPedido}
+        />
+      )}
     </section>
   );
 }

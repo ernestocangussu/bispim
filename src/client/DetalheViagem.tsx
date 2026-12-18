@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Block, Button } from 'konsta/react';
 import { textos } from '../shared/textos';
 import {
   abrirViagem,
@@ -19,18 +18,34 @@ import {
   type Membro,
   type Viagem,
 } from './api';
+import { Camada, Confirmacao } from './camadas';
 import type { Usuario } from './conta';
 import { formatarData } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
-import { Reservas } from './Reservas';
-import { navegar, useLocal } from './rota';
+import { Icone } from './icones';
+import { Reservas, type AcoesReservas } from './Reservas';
+import { deixarViagem, navegar, useLocal } from './rota';
+import { useReleitura } from './useReleitura';
 import { esquecerViagem } from './useViagens';
-import { Botao, Confirmacao, focoAtual, focoPerdido, Link, seletorDe, useFoco, useMensagens, useTrava } from './ui';
+import {
+  Avatar,
+  Botao,
+  BotaoRedondo,
+  focoAtual,
+  focoPerdido,
+  seletorDe,
+  useFoco,
+  useMensagens,
+  useTrava,
+  useVivo,
+} from './ui';
 
 interface Props {
   id: string;
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
+  /** No computador, a seção à vista. No iPhone, a viagem é uma tela só. */
+  secao?: 'reservas' | 'grupo';
   usuario: Usuario;
   /** A viagem mudou de um jeito que aparece na lista (nome, datas, membros, papel). */
   aoMudar: () => void;
@@ -48,18 +63,78 @@ type Pedido =
 const telaSemConta = (e: unknown) => e instanceof ErroApi && (e.status === 401 || e.codigo === 'conta_mudou');
 
 const formatoVencimento = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
+const formatoHora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 function Secao({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
-    <section className="space-y-2">
-      <h2 className="px-4 text-lg font-semibold">{titulo}</h2>
+    <section className="pilha-curta">
+      <h2 className="titulo-secao">{titulo}</h2>
       {children}
     </section>
   );
 }
 
+/** O link recém-criado. Só existe aqui, na memória da tela: some ao fechar, trocar de viagem ou sair da tela. */
+function LinkDoConvite({
+  link,
+  viagem,
+  ocupado,
+  aoFechar,
+}: {
+  link: string;
+  viagem: string;
+  ocupado: boolean;
+  aoFechar: () => void;
+}) {
+  const { erro } = useMensagens();
+  const vivo = useVivo();
+  const [copiado, setCopiado] = useState(false);
+
+  // Copiar e compartilhar precisam rodar direto no toque, sem esperar nada antes: é a regra do iPhone.
+  async function copiar() {
+    setCopiado(false);
+    erro(null);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiado(true);
+    } catch {
+      if (vivo.current) erro(textos.erros.naoCopiouLink);
+    }
+  }
+
+  async function compartilhar() {
+    erro(null);
+    try {
+      await navigator.share({ text: `${textos.convites.textoCompartilhar(viagem)} ${link}` });
+    } catch (e) {
+      if (!vivo.current || (e instanceof Error && e.name === 'AbortError')) return;
+      erro(textos.erros.naoCompartilhouLink);
+    }
+  }
+
+  return (
+    <div className="cartao pilha-curta">
+      <p data-testid="link-convite" className="link-convite">
+        {link}
+      </p>
+      <p className="leve">{textos.convites.validade}</p>
+      <Botao data-testid="copiar-link" ocupado={ocupado} onClick={() => void copiar()}>
+        {copiado ? textos.convites.copiado : textos.convites.copiar}
+      </Botao>
+      {typeof navigator.share === 'function' && (
+        <Botao tipo="suave" data-testid="compartilhar-link" ocupado={ocupado} onClick={() => void compartilhar()}>
+          {textos.convites.compartilhar}
+        </Botao>
+      )}
+      <Botao tipo="texto" data-testid="fechar-link" onClick={aoFechar}>
+        {textos.convites.fechar}
+      </Botao>
+    </div>
+  );
+}
+
 /** Uma viagem aberta: dados, membros, convites e as ações de cada papel. Use `key` com a conta e o id. */
-export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
+export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
   const { erro, aviso } = useMensagens();
   // A conta que esta tela mostra (P64): vai em todo pedido. Com `key` pela conta, não muda durante a vida da tela.
   const conta = usuario.id;
@@ -67,15 +142,19 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
   const titulo = useRef<HTMLHeadingElement>(null);
   const pedirFoco = useFoco(raiz);
   // Depois de cada ação, se o controle com o foco sumiu: a confirmação ainda aberta, o título, a página.
-  const { ocupado, rodar, vivo } = useTrava(() => pedirFoco([seletorDe('confirmacao'), titulo, 'main']));
+  const { ocupado, rodar, vivo } = useTrava(() => pedirFoco([seletorDe('cancelar'), titulo, 'main']));
   const [atual, setAtual] = useState<Atual | null>(null);
   const [falhou, setFalhou] = useState(false);
   // Uma escrita valeu, mas a releitura não chegou: o que está na tela pode ser o de antes.
   const [desatualizada, setDesatualizada] = useState(false);
+  // Quando cada parte foi lida pela última vez (ms). No iPhone, as reservas não aparecem, e não contam.
+  const [lidaEm, setLidaEm] = useState<number | null>(null);
+  const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
+  const reservas = useRef<AcoesReservas>(null);
   const [pedido, setPedido] = useState<Pedido | null>(null);
-  // O link só existe aqui, na memória da tela: some ao fechar, trocar de viagem ou sair da tela.
+  const [menu, setMenu] = useState(false);
+  const [editando, setEditando] = useState(false);
   const [convite, setConvite] = useState<ConviteNovo | null>(null);
-  const [copiado, setCopiado] = useState(false);
   const [versao, setVersao] = useState(0);
   // O botão que abriu a confirmação: cancelar devolve o foco a ele.
   const abridor = useRef<string | null>(null);
@@ -99,6 +178,7 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
       setAtual(lido);
       setFalhou(false);
       setDesatualizada(false);
+      setLidaEm(Date.now());
       // Um link cancelado (um, todos, por remover, transferir ou desligar a opção) ou já usado não fica na tela.
       setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
     }
@@ -113,6 +193,7 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
       aoMudarAtual.current();
       // A pessoa já foi para outra tela: não a leva de volta.
       if (!vivo.current) return;
+      deixarViagem(id);
       navegar(
         casa,
         mensagem
@@ -206,6 +287,7 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
     erro(mensagemDe(e));
     if (e instanceof ErroApi && (e.status === 403 || e.status === 409)) {
       setPedido(null);
+      setEditando(false);
       pedirFoco([titulo, 'main']);
       await reler();
     }
@@ -241,6 +323,7 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
   async function depois(mensagem?: string, deConvite = false) {
     if (!deConvite) {
       setPedido(null);
+      setEditando(false);
       // A confirmação some já neste desenho, com o foco nela; a releitura ainda vai demorar. Sem isto, o foco
       // fica no corpo da página até a ação terminar (e quem usa o teclado volta ao começo se teclar antes).
       pedirFoco([titulo, 'main']);
@@ -253,36 +336,38 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
     if ((await reler()) === 'velha') aviso(textos.viagem.gravouSemAtualizar(mensagem));
   }
 
+  /**
+   * Relê tudo o que está na tela, sem apagar nada dela. Se a viagem não veio, as reservas não são pedidas: um aviso
+   * de tela desatualizada basta, e quem foi removido já está a caminho da lista.
+   */
+  async function relerTudo(): Promise<void> {
+    if ((await reler()) === 'ok' && vivo.current) await reservas.current?.reler();
+  }
+
   function atualizar() {
     void rodar(async () => {
       erro(null);
-      try {
-        await carregar();
-      } catch (e) {
-        aoFalharAoAbrir(e);
-      }
+      await relerTudo();
     });
   }
 
+  // O que está na tela é tão velho quanto a parte lida há mais tempo.
+  const leitura = admin && reservasLidasEm !== null && lidaEm !== null ? Math.min(lidaEm, reservasLidasEm) : lidaEm;
+  useReleitura(leitura, relerTudo);
+
   if (!atual) {
     return falhou ? (
-      <Block>
-        <Button
-          large
-          rounded
-          tonal
-          onClick={() => {
-            erro(null);
-            carregar().catch(aoFalharAoAbrir);
-          }}
-        >
-          {textos.viagens.tentarDeNovo}
-        </Button>
-      </Block>
+      <Botao
+        tipo="suave"
+        onClick={() => {
+          erro(null);
+          carregar().catch(aoFalharAoAbrir);
+        }}
+      >
+        {textos.viagens.tentarDeNovo}
+      </Botao>
     ) : (
-      <Block>
-        <p className="text-base">{textos.viagens.carregando}</p>
-      </Block>
+      <p className="leve">{textos.viagens.carregando}</p>
     );
   }
 
@@ -342,7 +427,6 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
   function convidar() {
     tentar(
       async () => {
-        setCopiado(false);
         const novo = await criarConvite(conta, id);
         if (vivo.current) setConvite(novo);
       },
@@ -365,28 +449,6 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
       () => depois(undefined, true),
       (a) => a.convites.length === 0,
     );
-  }
-
-  // Copiar e compartilhar precisam rodar direto no toque, sem esperar nada antes: é a regra do iPhone.
-  async function copiar(link: string) {
-    setCopiado(false);
-    erro(null);
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopiado(true);
-    } catch {
-      erro(textos.erros.naoCopiouLink);
-    }
-  }
-
-  async function compartilhar(link: string) {
-    erro(null);
-    try {
-      await navigator.share({ text: `${textos.convites.textoCompartilhar(v.nome)} ${link}` });
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') return;
-      erro(textos.erros.naoCompartilhouLink);
-    }
   }
 
   /**
@@ -419,6 +481,13 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
     setPedido(p);
   }
 
+  /** Escolha no menu "…": ele fecha, e o foco volta ao botão dele quando o que abriu fechar. */
+  function doMenu(acao: () => void) {
+    setMenu(false);
+    acao();
+    abridor.current = 'opcoes-viagem';
+  }
+
   // ---- Confirmações ----
 
   function confirmacaoDe(p: Pedido): ReactNode {
@@ -437,11 +506,9 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
           texto={textos.viagem.efeitoRemover(p.membro.nome)}
           extra={
             n > 0 && (
-              <div className="space-y-3">
-                <p data-testid="convites-pendentes" className="text-base">
-                  {textos.viagem.pendentes(n)}
-                </p>
-                <Botao large rounded tonal data-testid="cancelar-convites" ocupado={ocupado} onClick={cancelarTodos}>
+              <div className="pilha-curta">
+                <p data-testid="convites-pendentes">{textos.viagem.pendentes(n)}</p>
+                <Botao tipo="suave" data-testid="cancelar-convites" ocupado={ocupado} onClick={cancelarTodos}>
                   {textos.viagem.cancelarTodos}
                 </Botao>
               </div>
@@ -460,6 +527,7 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
           titulo={textos.viagem.confirmarTransferir(p.membro.nome)}
           texto={textos.viagem.efeitoTransferir(p.membro.nome)}
           rotulo={textos.viagem.botaoTransferir}
+          perigo={false}
           ocupado={ocupado}
           aoConfirmar={() => transferir(p.membro)}
           aoCancelar={cancelar}
@@ -492,89 +560,45 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
 
   const unico = v.membros.length === 1;
 
-  return (
-    <div ref={raiz} className="space-y-4">
-      {!admin && (
-        <div className="px-4">
-          <Link para="/" className="inline-flex min-h-11 items-center text-[17px] text-blue-600">
-            {textos.viagens.voltar}
-          </Link>
-        </div>
-      )}
-
-      <div className="space-y-1 px-4">
-        <h1
-          ref={titulo}
-          data-testid="titulo-viagem"
-          tabIndex={-1}
-          className="text-2xl font-semibold break-words outline-none"
-        >
+  const cabecalho = (
+    <header className="cabeca">
+      <div>
+        <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="serifa titulo-viagem">
           {v.nome}
         </h1>
-        <p className="text-base">{textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim))}</p>
-        <p className="text-base">{textos.viagem.seuPapel(textos.viagens.papel[v.papel])}</p>
-        <p className="text-base">
+        <p>{textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim))}</p>
+        <p className="leve">
+          {textos.viagem.seuPapel(textos.viagens.papel[v.papel])}{' '}
           {v.membrosConvidam ? textos.viagem.membrosConvidam : textos.viagem.soCriadorConvida}
         </p>
       </div>
-
-      {desatualizada && (
-        <div data-testid="tela-desatualizada" role="status" className="space-y-2 px-4">
-          <p className="text-base">{textos.viagem.desatualizada}</p>
-          <Botao large rounded tonal data-testid="atualizar-viagem" ocupado={ocupado} onClick={atualizar}>
-            {textos.viagem.atualizar}
-          </Botao>
-        </div>
-      )}
-
-      {admin && souCriador && (
-        <Secao titulo={textos.formViagem.titulo}>
-          <FormViagem
-            key={versao}
-            inicial={{
-              nome: v.nome,
-              dataInicio: v.dataInicio,
-              dataFim: v.dataFim,
-              membrosConvidam: v.membrosConvidam,
-            }}
-            comOpcao
-            rotuloSalvar={textos.formViagem.salvar}
-            ocupado={ocupado}
-            aoSalvar={salvar}
-          />
-        </Secao>
-      )}
-
       {admin && (
-        <Reservas
-          viagemId={id}
-          conta={conta}
-          membros={v.membros}
-          aoPerderViagem={() => {
-            void reler();
-          }}
-        />
+        <BotaoRedondo rotulo={textos.viagem.opcoes} data-testid="opcoes-viagem" onClick={() => setMenu(true)}>
+          <Icone nome="ellipsis" />
+        </BotaoRedondo>
       )}
+    </header>
+  );
 
+  const grupo = (
+    <>
       <Secao titulo={textos.viagem.membros(v.membros.length)}>
-        <ul data-testid="lista-membros" className="space-y-2 px-4">
+        <ul data-testid="lista-membros" className="grupo">
           {v.membros.map((m) => {
             const eu = m.id === usuario.id;
-            const meu =
-              pedido && (pedido.tipo === 'remover' || pedido.tipo === 'transferir') && pedido.membro.id === m.id;
             return (
-              <li key={m.id} data-testid={`membro-${m.id}`} className="space-y-2 rounded-xl bg-white p-3">
-                <p className="text-[17px] break-words">
+              <li key={m.id} data-testid={`membro-${m.id}`} className="item">
+                <Avatar pessoa={m} />
+                <p>
                   {m.nome}
                   {eu && ` (${textos.viagem.voce})`}
-                  <span className="block text-sm text-gray-700">{textos.viagens.papel[m.papel]}</span>
+                  <span className="mini block">{textos.viagens.papel[m.papel]}</span>
                 </p>
-                {souCriador && !eu && !meu && (
-                  <div className="space-y-2">
+                {souCriador && !eu && (
+                  <div className="acoes">
                     <Botao
-                      large
-                      rounded
-                      tonal
+                      tipo="suave"
+                      curto
                       data-testid={`transferir-${m.id}`}
                       aria-label={textos.viagem.transferirPara(m.nome)}
                       ocupado={ocupado}
@@ -583,9 +607,8 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
                       {textos.viagem.transferir}
                     </Botao>
                     <Botao
-                      large
-                      rounded
-                      tonal
+                      tipo="perigo"
+                      curto
                       data-testid={`remover-${m.id}`}
                       aria-label={textos.viagem.removerA(m.nome)}
                       ocupado={ocupado}
@@ -595,7 +618,6 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
                     </Botao>
                   </div>
                 )}
-                {meu && pedido && confirmacaoDe(pedido)}
               </li>
             );
           })}
@@ -603,71 +625,44 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
       </Secao>
 
       {v.podeConvidar && (
-        <Secao titulo={textos.convites.convidar}>
-          <div className="space-y-3 px-4">
-            <Botao large rounded data-testid="convidar" ocupado={ocupado} onClick={convidar}>
-              {textos.convites.convidar}
-            </Botao>
-            {convite && (
-              <div className="space-y-3 rounded-xl bg-white p-3">
-                <p data-testid="link-convite" className="font-mono text-sm break-all select-all">
-                  {convite.link}
-                </p>
-                <p className="text-base">{textos.convites.validade}</p>
-                <Botao
-                  large
-                  rounded
-                  data-testid="copiar-link"
-                  ocupado={ocupado}
-                  onClick={() => void copiar(convite.link)}
-                >
-                  {copiado ? textos.convites.copiado : textos.convites.copiar}
-                </Botao>
-                {typeof navigator.share === 'function' && (
-                  <Botao
-                    large
-                    rounded
-                    tonal
-                    data-testid="compartilhar-link"
-                    ocupado={ocupado}
-                    onClick={() => void compartilhar(convite.link)}
-                  >
-                    {textos.convites.compartilhar}
-                  </Botao>
-                )}
-                <Button
-                  large
-                  rounded
-                  clear
-                  data-testid="fechar-link"
-                  onClick={() => {
-                    setConvite(null);
-                    pedirFoco([seletorDe('convidar'), titulo], true);
-                  }}
-                >
-                  {textos.convites.fechar}
-                </Button>
-              </div>
-            )}
-          </div>
-        </Secao>
+        <div className="pilha-curta">
+          <Botao
+            icone="user-plus"
+            curto={admin}
+            className={admin ? 'self-start' : ''}
+            data-testid="convidar"
+            ocupado={ocupado}
+            onClick={convidar}
+          >
+            {textos.convites.convidar}
+          </Botao>
+          {convite && (
+            <LinkDoConvite
+              key={convite.id}
+              link={convite.link}
+              viagem={v.nome}
+              ocupado={ocupado}
+              aoFechar={() => {
+                setConvite(null);
+                pedirFoco([seletorDe('convidar'), titulo], true);
+              }}
+            />
+          )}
+        </div>
       )}
 
       {(v.podeConvidar || convites.length > 0) && (
         <Secao titulo={textos.convites.pendentesTitulo}>
           {convites.length === 0 ? (
-            <p className="px-4 text-base">{textos.convites.nenhum}</p>
+            <p className="leve">{textos.convites.nenhum}</p>
           ) : (
-            <ul data-testid="lista-convites" className="space-y-2 px-4">
+            <ul data-testid="lista-convites" className="grupo">
               {convites.map((c) => (
-                <li key={c.id} data-testid={`convite-${c.id}`} className="space-y-2 rounded-xl bg-white p-3">
-                  <p className="text-base break-words">
-                    {textos.convites.criadoPor(nomeDe(c.criadoPor), formatoVencimento.format(c.expiraEm))}
-                  </p>
+                <li key={c.id} data-testid={`convite-${c.id}`} className="item">
+                  <p>{textos.convites.criadoPor(nomeDe(c.criadoPor), formatoVencimento.format(c.expiraEm))}</p>
                   <Botao
-                    large
-                    rounded
-                    tonal
+                    tipo="suave"
+                    curto
                     data-testid={`cancelar-convite-${c.id}`}
                     ocupado={ocupado}
                     onClick={() => cancelarUm(c)}
@@ -681,47 +676,137 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
         </Secao>
       )}
 
-      <div className="space-y-3 px-4">
-        {souCriador ? (
-          <p className="text-base">{textos.viagem.criadorNaoSai}</p>
-        ) : (
-          pedido?.tipo !== 'sair' && (
-            <Botao
-              large
-              rounded
-              tonal
-              data-testid="sair-viagem"
-              ocupado={ocupado}
-              onClick={() => abrir({ tipo: 'sair' })}
-            >
-              {textos.viagem.sair}
-            </Botao>
-          )
-        )}
-        {pedido?.tipo === 'sair' && confirmacaoDe(pedido)}
+      {souCriador ? (
+        <p className="leve">{textos.viagem.criadorNaoSai}</p>
+      ) : (
+        !admin && (
+          <Botao tipo="perigo" data-testid="sair-viagem" ocupado={ocupado} onClick={() => abrir({ tipo: 'sair' })}>
+            {textos.viagem.sair}
+          </Botao>
+        )
+      )}
+    </>
+  );
 
-        {admin && souCriador && (
-          <>
-            {unico ? (
-              pedido?.tipo !== 'excluir' && (
-                <Botao
-                  large
-                  rounded
-                  tonal
+  return (
+    <div ref={raiz} className="pilha">
+      {cabecalho}
+
+      {desatualizada && (
+        <div data-testid="tela-desatualizada" role="status" className="cartao pilha-curta">
+          <p>{textos.viagem.desatualizada}</p>
+          <Botao tipo="suave" data-testid="atualizar-viagem" ocupado={ocupado} onClick={atualizar}>
+            {textos.viagem.atualizar}
+          </Botao>
+        </div>
+      )}
+
+      {admin && (
+        // Fora da vista, e não desmontada: ver o grupo não apaga uma reserva sendo digitada nem corta um envio.
+        <div hidden={secao !== 'reservas'}>
+          <Reservas
+            ref={reservas}
+            viagemId={id}
+            conta={conta}
+            membros={v.membros}
+            aoLer={setReservasLidasEm}
+            aoPerderViagem={() => {
+              void reler();
+            }}
+          />
+        </div>
+      )}
+
+      {(!admin || secao === 'grupo') && grupo}
+
+      <footer className="atualizado">
+        {leitura !== null && <p className="mini">{textos.viagem.atualizadoAs(formatoHora.format(leitura))}</p>}
+        <Botao tipo="texto" curto data-testid="atualizar" ocupado={ocupado} onClick={atualizar}>
+          {textos.viagem.atualizar}
+        </Botao>
+      </footer>
+
+      {menu && (
+        <Camada
+          tipo="menu"
+          titulo={textos.viagem.opcoes}
+          testid="menu"
+          ancora="opcoes-viagem"
+          aoFechar={() => setMenu(false)}
+        >
+          {souCriador ? (
+            <>
+              <button
+                type="button"
+                data-testid="editar-viagem"
+                onClick={() =>
+                  doMenu(() => {
+                    erro(null);
+                    aviso(null);
+                    setEditando(true);
+                  })
+                }
+              >
+                <Icone nome="pencil" />
+                {textos.viagem.editar}
+              </button>
+              {unico ? (
+                <button
+                  type="button"
                   data-testid="excluir-viagem"
-                  ocupado={ocupado}
-                  onClick={() => abrir({ tipo: 'excluir' })}
+                  className="menu-perigo"
+                  onClick={() => doMenu(() => abrir({ tipo: 'excluir' }))}
                 >
+                  <Icone nome="trash-2" />
                   {textos.viagem.excluir}
-                </Botao>
-              )
-            ) : (
-              <p className="text-base">{textos.viagem.soExcluiSozinho}</p>
-            )}
-            {pedido?.tipo === 'excluir' && confirmacaoDe(pedido)}
-          </>
-        )}
-      </div>
+                </button>
+              ) : (
+                <p className="leve">{textos.viagem.soExcluiSozinho}</p>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              data-testid="sair-viagem"
+              className="menu-perigo"
+              onClick={() => doMenu(() => abrir({ tipo: 'sair' }))}
+            >
+              <Icone nome="log-out" />
+              {textos.viagem.sair}
+            </button>
+          )}
+        </Camada>
+      )}
+
+      {editando && (
+        <Camada
+          tipo="folha"
+          titulo={textos.formViagem.titulo}
+          testid="folha"
+          travada={ocupado}
+          foraFecha={false}
+          aoFechar={() => {
+            erro(null);
+            setEditando(false);
+          }}
+        >
+          <FormViagem
+            key={versao}
+            inicial={{
+              nome: v.nome,
+              dataInicio: v.dataInicio,
+              dataFim: v.dataFim,
+              membrosConvidam: v.membrosConvidam,
+            }}
+            comOpcao
+            rotuloSalvar={textos.formViagem.salvar}
+            ocupado={ocupado}
+            aoSalvar={salvar}
+          />
+        </Camada>
+      )}
+
+      {pedido && confirmacaoDe(pedido)}
     </div>
   );
 }
