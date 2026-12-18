@@ -765,9 +765,25 @@ test.describe('Casos de borda na tela', () => {
     await expect.poll(() => m.porId('r1')!.anexos.map((a) => a.nome)).toContain(nome);
     const a = m.porId('r1')!.anexos.find((x) => x.nome === nome)!;
     await expect(page.getByTestId(`anexo-${a.id}`)).toContainText(nome);
+    // O link do download é criado, clicado e removido na hora: o ouvinte guarda o nome que o app entrega ao navegador.
+    await page.evaluate(() => {
+      const nomes: string[] = [];
+      (window as unknown as { nomesBaixados: string[] }).nomesBaixados = nomes;
+      document.addEventListener(
+        'click',
+        (e) => {
+          if (e.target instanceof HTMLAnchorElement && e.target.hasAttribute('download')) nomes.push(e.target.download);
+        },
+        true,
+      );
+    });
     const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`baixar-${a.id}`).click()]);
+    const entregues = await page.evaluate(() => (window as unknown as { nomesBaixados: string[] }).nomesBaixados);
+    expect(entregues, 'nome entregue pelo app ao navegador').toEqual([nome]);
     // O WebKit no macOS entrega o nome do download decomposto (NFD: "a" + til); o nome é o mesmo para quem lê.
-    expect(d.suggestedFilename().normalize('NFC')).toBe(nome);
+    // O WebKit do Playwright no Linux troca espaço por "_" (o app entrega o nome exato, conferido acima): só lá, aceita.
+    const aceitos = process.platform === 'linux' ? [nome, nome.replaceAll(' ', '_')] : [nome];
+    expect(aceitos).toContain(d.suggestedFilename().normalize('NFC'));
   });
 
   test('B5: sem internet no meio do envio → "Sem conexão" e nada gravado', async ({ page }) => {
