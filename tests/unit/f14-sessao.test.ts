@@ -193,9 +193,19 @@ let consultado: Promise<Convite> | undefined;
 const conviteDeTerceiro = () =>
   (consultado ??= conta('Anfitrião').then(async (p) => p.convidar(await p.criarViagem('Viagem do anfitrião'))));
 
-/** Faz o pedido com o cookie dado; nenhuma resposta pode ser 5xx nem mexer no cookie de sessão. */
-async function pedirCom(cookie: string | null, metodo: string, caminho: string, corpo: unknown, rotulo: string) {
-  const r = await new Pessoa().pedir(metodo, caminho, corpo, { Cookie: cookie });
+/**
+ * Faz o pedido com o cookie dado; nenhuma resposta pode ser 5xx nem mexer no cookie de sessão.
+ * `conta`: o `X-Conta` (P64), a conta que a tela mostraria; as rotas que não o conferem o ignoram.
+ */
+async function pedirCom(
+  cookie: string | null,
+  metodo: string,
+  caminho: string,
+  corpo: unknown,
+  rotulo: string,
+  conta: string | null = null,
+) {
+  const r = await new Pessoa().pedir(metodo, caminho, corpo, { Cookie: cookie, 'X-Conta': conta });
   const onde = `${rotulo}: ${metodo} ${caminho}`;
   expect(r.status, `${onde} ${r.texto.slice(0, 200)}`).toBeLessThan(500);
   expect(
@@ -210,10 +220,12 @@ async function recusam(a: Alvo, cookie: string | null, rotulo: string) {
   const { token } = await conviteDeTerceiro();
   const antes = await foto();
   for (const [metodo, caminho, corpo] of rotas(a)) {
-    const { r, onde } = await pedirCom(cookie, metodo, caminho, corpo, rotulo);
+    // Com o X-Conta que uma tela antiga mandaria: a sessão é conferida antes da conta (P64).
+    const { r, onde } = await pedirCom(cookie, metodo, caminho, corpo, rotulo, a.pessoa.id);
     expect.soft([r.status, r.json], onde).toEqual([401, { erro: 'sem_sessao' }]);
   }
-  const c = await pedirCom(cookie, 'POST', '/api/convites/consultar', { token }, rotulo);
+  // Sem sessão válida, consultar ignora o X-Conta (P69).
+  const c = await pedirCom(cookie, 'POST', '/api/convites/consultar', { token }, rotulo, a.pessoa.id);
   expect.soft([c.r.status, c.r.json], c.onde).toEqual([200, { deViagem: true }]);
   const k = await pedirCom(cookie, 'POST', '/api/recuperacao/consultar', { codigo: 'errado' }, rotulo);
   expect.soft([k.r.status, k.r.json], k.onde).toEqual([404, { erro: 'codigo_invalido' }]);
@@ -224,21 +236,22 @@ async function recusam(a: Alvo, cookie: string | null, rotulo: string) {
 async function aceitam(a: Alvo, cookie: string, rotulo: string) {
   const { token } = await conviteDeTerceiro();
   const antes = await sessoes();
-  const l = await pedirCom(cookie, 'GET', '/api/viagens', undefined, rotulo);
+  const l = await pedirCom(cookie, 'GET', '/api/viagens', undefined, rotulo, a.pessoa.id);
   expect
     .soft([l.r.status, (l.r.json as unknown as { id: string }[] | null)?.map?.((v) => v.id)], l.onde)
     .toEqual([200, [a.viagem]]);
   for (const [metodo, caminho, corpo, comSessao] of rotas(a)) {
-    const { r, onde } = await pedirCom(cookie, metodo, caminho, corpo, rotulo);
+    const { r, onde } = await pedirCom(cookie, metodo, caminho, corpo, rotulo, a.pessoa.id);
     expect.soft(r.status, `${onde} ${r.texto.slice(0, 200)}`).toBe(comSessao);
     if (caminho === '/api/me') expect.soft(r.json?.id, onde).toBe(a.pessoa.id);
   }
-  const v = await pedirCom(cookie, 'GET', `/api/viagens/${a.viagem}`, undefined, rotulo);
+  const v = await pedirCom(cookie, 'GET', `/api/viagens/${a.viagem}`, undefined, rotulo, a.pessoa.id);
   expect.soft([v.r.status, v.r.json?.papel], v.onde).toEqual([200, 'criador']);
   // A conta certa: com a sessão de outra pessoa seria 409 outra_conta.
   const g = await pedirCom(cookie, 'POST', '/api/recuperacao/codigo', { usuarioId: a.pessoa.id }, rotulo);
   expect.soft([201, 403], `${g.onde} ${g.r.texto}`).toContain(g.r.status);
-  const c = await pedirCom(cookie, 'POST', '/api/convites/consultar', { token }, rotulo);
+  // Com sessão, consultar confere o X-Conta (P69).
+  const c = await pedirCom(cookie, 'POST', '/api/convites/consultar', { token }, rotulo, a.pessoa.id);
   expect
     .soft([c.r.status, c.r.json], c.onde)
     .toEqual([200, { deViagem: true, viagem: 'Viagem do anfitrião', convidadoPor: 'Anfitrião', jaParticipa: false }]);
@@ -250,10 +263,14 @@ async function aceitam(a: Alvo, cookie: string, rotulo: string) {
 /** A rota do app antes da referência; depois, todas as rotas contra o que a referência disse. */
 async function comparar(cookie: string | null, pessoas: Alvo[], rotulo: string): Promise<string | null> {
   const antes = await sessoes();
-  const { r } = await pedirCom(cookie, 'GET', '/api/viagens', undefined, rotulo);
+  // X-Conta (P64) da primeira pessoa: 200 se a sessão for dela, 409 conta_mudou se for de outra, 401 sem sessão.
+  const primeira = pessoas[0]!.pessoa.id;
+  const { r } = await pedirCom(cookie, 'GET', '/api/viagens', undefined, rotulo, primeira);
   expect(await sessoes(), `${rotulo}: a leitura alterou uma sessão`).toEqual(antes);
   const id = await referencia(cookie, rotulo);
-  expect(r.status, `${rotulo}: o Better Auth ${id ? 'aceita' : 'recusa'}`).toBe(id ? 200 : 401);
+  expect(r.status, `${rotulo}: o Better Auth ${id ? 'aceita' : 'recusa'}`).toBe(
+    id === null ? 401 : id === primeira ? 200 : 409,
+  );
   const quem = pessoas.find((p) => p.pessoa.id === id);
   if (quem) await aceitam(quem, cookie!, rotulo);
   else await recusam(pessoas[0]!, cookie, rotulo);
@@ -628,7 +645,9 @@ it('C27: cada rota lê a sessão com uma só consulta ao banco; sem cookie váli
   for (const [metodo, caminho, corpo, comSessao] of rotas(a)) {
     const onde = `${metodo} ${caminho}`;
     sqls = [];
-    expect((await p.pedir(metodo, caminho, corpo, { Cookie: par(a.valor) })).status, onde).toBe(comSessao);
+    expect((await p.pedir(metodo, caminho, corpo, { Cookie: par(a.valor), 'X-Conta': a.pessoa.id })).status, onde).toBe(
+      comSessao,
+    );
     expect.soft(daSessao(), onde).toHaveLength(1);
     // O Better Auth lê a conta numa segunda consulta, só pelo id.
     expect
@@ -639,7 +658,9 @@ it('C27: cada rota lê a sessão com uma só consulta ao banco; sem cookie váli
       .toEqual([]);
     for (const cookie of [null, par(trocar(a.valor, 0)), par(await assinado(base64url(new Uint8Array(24))))]) {
       sqls = [];
-      expect((await p.pedir(metodo, caminho, corpo, { Cookie: cookie })).status, onde).toBe(401);
+      expect((await p.pedir(metodo, caminho, corpo, { Cookie: cookie, 'X-Conta': a.pessoa.id })).status, onde).toBe(
+        401,
+      );
       expect.soft(sqls.length, `${onde} com ${cookie}: ${sqls.join(' | ')}`).toBeLessThanOrEqual(1);
     }
   }

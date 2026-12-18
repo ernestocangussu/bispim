@@ -136,10 +136,13 @@ export function criarRotasConvites(obterAuth: () => Auth) {
   const rotas = new Hono<ComSessao>();
   rotas.use('*', exigirOrigem);
 
+  // Sem sessão (ou com cookie inválido), responde como antes e ignora o X-Conta. Com sessão, confere a conta
+  // esperada (P64, P69) antes do corpo e do convite: 409 sem ler mais nada nem gravar.
   rotas.post('/consultar', async (c) => {
+    const sessao = await lerSessao(obterAuth(), c.env, c.req.raw);
+    if (sessao && c.req.raw.headers.get('x-conta') !== sessao.userId) return c.json({ erro: 'conta_mudou' }, 409);
     const token = await lerTexto(c.req.raw, 'token');
     if (token === null) return c.json({ erro: 'corpo_invalido' }, 400);
-    const sessao = await lerSessao(obterAuth(), c.env, c.req.raw);
     const convite = await consultarConvite(c.env.DB, token, sessao?.userId ?? null);
     return convite ? c.json(convite) : c.json({ erro: 'convite_invalido' }, 404);
   });

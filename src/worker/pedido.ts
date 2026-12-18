@@ -8,10 +8,16 @@ export interface ComSessao {
   Variables: { userId: string };
 }
 
+/**
+ * Sessão (401) e conta esperada (P64, 409): o cabeçalho `X-Conta` traz a conta que a tela mostra. Ausente, com mais
+ * de um valor (chegam juntos, separados por vírgula) ou diferente da conta da sessão: 409, antes de ler o corpo,
+ * conferir permissão ou ler qualquer dado. Comparação exata. Toda rota que usa este middleware confere a conta.
+ */
 export function exigirSessao(obterAuth: () => Auth): MiddlewareHandler<ComSessao> {
   return async (c, next) => {
     const sessao = await lerSessao(obterAuth(), c.env, c.req.raw);
     if (!sessao) return c.json({ erro: 'sem_sessao' }, 401);
+    if (c.req.raw.headers.get('x-conta') !== sessao.userId) return c.json({ erro: 'conta_mudou' }, 409);
     c.set('userId', sessao.userId);
     await next();
   };

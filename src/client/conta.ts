@@ -26,6 +26,9 @@ export class ErroJaConectado extends ErroConta {}
 /** A sessão não é mais a que a tela mostrava: saiu, venceu ou é de outra conta. */
 export class ErroSessaoMudou extends ErroConta {}
 
+/** Convite que não cria conta: errado, vencido, usado ou já reservado, talvez por esta mesma pessoa. */
+export class ErroConviteInvalido extends ErroConta {}
+
 /** Código de recuperação errado, usado ou vencido, ou consulta feita há mais de 10 minutos. */
 export class ErroCodigoInvalido extends ErroConta {}
 
@@ -62,12 +65,12 @@ export async function json<T>(resposta: Response): Promise<T> {
       code?: unknown;
     };
     if (corpo.code === 'NOME_INVALIDO' && typeof corpo.message === 'string') mensagem = corpo.message;
-    if (corpo.code === 'CONVITE_INVALIDO') mensagem = textos.erros.conviteInvalido;
     codigo = corpo.code;
   } catch {
     // corpo não é JSON
   }
   if (codigo === 'JA_CONECTADO') throw new ErroJaConectado(textos.erros.jaConectado);
+  if (codigo === 'CONVITE_INVALIDO') throw new ErroConviteInvalido(textos.erros.conviteInvalido);
   if (codigo === 'CODIGO_INVALIDO') throw new ErroCodigoInvalido(textos.erros.codigoInvalido);
   throw new ErroConta(mensagem);
 }
