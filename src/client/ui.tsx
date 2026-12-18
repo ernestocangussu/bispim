@@ -88,7 +88,9 @@ export function useTrava(aoTerminar?: () => void) {
   const [ocupado, setOcupado] = useState(false);
   // A ação pode terminar depois de a pessoa sair da tela: aí, nada de mensagem nem de navegação.
   const vivo = useRef(true);
-  useEffect(() => {
+  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
+  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
+  useLayoutEffect(() => {
     vivo.current = true;
     return () => {
       vivo.current = false;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Block, BlockTitle } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { aceitarConvite, consultarConvite, ErroApi, mensagemDe, type ConviteDeViagem } from './api';
@@ -100,12 +100,18 @@ export function ParticiparViagem(props: Props) {
     }
   }, [token, usuario.id, convite, consultar, aoFalhar]);
 
-  useEffect(() => {
+  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
+  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
+  useLayoutEffect(() => {
     vivo.current = true;
-    void rodar(contaNova ? participar : consultar);
     return () => {
       vivo.current = false;
     };
+  }, []);
+
+  // O pedido continua no useEffect: antes disso, o App ainda não registrou o ouvinte da sessão.
+  useEffect(() => {
+    void rodar(contaNova ? participar : consultar);
     // Só ao abrir: a `key` recomeça a tela quando a conta ou o convite mudam.
   }, []);
 

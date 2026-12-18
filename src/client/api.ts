@@ -2,6 +2,7 @@
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
+import type { TipoArquivo, TipoReserva } from '../shared/reserva';
 import type { Papel } from '../shared/viagem';
 
 export interface ResumoViagem {
@@ -131,6 +132,44 @@ export function guardarSessaoNaTela() {
   };
 }
 
+/** Lê o corpo JSON de um texto, ou {} se não for JSON. */
+function lerCorpoErro(texto: string): CorpoErro {
+  try {
+    const corpo: unknown = JSON.parse(texto);
+    return typeof corpo === 'object' && corpo !== null ? (corpo as CorpoErro) : {};
+  } catch {
+    return {};
+  }
+}
+
+interface CorpoErro {
+  erro?: unknown;
+  mensagem?: unknown;
+}
+
+/** O erro de uma resposta que não é 2xx, avisando a tela da sessão perdida (401) ou da conta trocada (409). */
+function erroDoStatus(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTela | null): ErroApi {
+  if (status === 429) return new ErroApi(textos.errosApi.muitas_tentativas, 429, 'muitas_tentativas');
+  if (status === 401) avisarSessaoPerdida(ouvinte);
+  if (status === 409 && corpoErro.erro === 'conta_mudou') avisarContaMudou(ouvinte);
+  const mensagem =
+    corpoErro.erro === 'nome_invalido' && typeof corpoErro.mensagem === 'string'
+      ? corpoErro.mensagem
+      : mensagemDoCodigo(corpoErro.erro);
+  return new ErroApi(mensagem, status, typeof corpoErro.erro === 'string' ? corpoErro.erro : null);
+}
+
+async function erroDaResposta(resposta: Response, ouvinte: SessaoNaTela | null): Promise<ErroApi> {
+  if (resposta.status === 429) return erroDoStatus(429, {}, ouvinte);
+  let texto = '';
+  try {
+    texto = await resposta.text();
+  } catch {
+    // sem corpo
+  }
+  return erroDoStatus(resposta.status, lerCorpoErro(texto), ouvinte);
+}
+
 /**
  * `conta`: a conta que a tela mostra (P64). Vai no `X-Conta`; com a sessão de outra conta a API responde 409
  * `conta_mudou` sem gravar nada. É a da tela, não a lida agora: senão a conferência não protege nada.
@@ -155,22 +194,7 @@ async function pedir<T>(conta: string | null, metodo: string, caminho: string, c
     // fetch só rejeita por falha de rede. Numa escrita, ela pode ter sido gravada.
     throw leitura ? new ErroSemConexao() : new ErroRespostaPerdida();
   }
-  if (resposta.status === 429) throw new ErroApi(textos.errosApi.muitas_tentativas, 429, 'muitas_tentativas');
-  if (!resposta.ok) {
-    let corpoErro: { erro?: unknown; mensagem?: unknown } = {};
-    try {
-      corpoErro = (await resposta.json()) as typeof corpoErro;
-    } catch {
-      // sem corpo JSON
-    }
-    if (resposta.status === 401) avisarSessaoPerdida(ouvinte);
-    if (resposta.status === 409 && corpoErro.erro === 'conta_mudou') avisarContaMudou(ouvinte);
-    const mensagem =
-      corpoErro.erro === 'nome_invalido' && typeof corpoErro.mensagem === 'string'
-        ? corpoErro.mensagem
-        : mensagemDoCodigo(corpoErro.erro);
-    throw new ErroApi(mensagem, resposta.status, typeof corpoErro.erro === 'string' ? corpoErro.erro : null);
-  }
+  if (!resposta.ok) throw await erroDaResposta(resposta, ouvinte);
   if (resposta.status === 204) return undefined as T;
   try {
     return (await resposta.json()) as T;
@@ -245,3 +269,138 @@ export const trocarMeuNome = (conta: string, nome: string) => pedir<Pessoa>(cont
 export const listarPessoas = (conta: string) => pedir<Pessoa[]>(conta, 'GET', '/api/pessoas');
 export const trocarNomeDaPessoa = (conta: string, id: string, nome: string) =>
   pedir<Pessoa>(conta, 'PATCH', `/api/pessoas/${encodeURIComponent(id)}`, { nome });
+
+// ---- Reservas e anexos (F03) ----
+
+export interface PontaReserva {
+  local: string;
+  fuso: string;
+  utc: number;
+}
+
+/** `ativo`: membro ativo da viagem agora. */
+export interface PessoaReserva {
+  id: string;
+  nome: string;
+  ativo: boolean;
+}
+
+export interface AnexoReserva {
+  id: string;
+  nome: string;
+  tipo: TipoArquivo;
+  tamanho: number;
+}
+
+export interface Reserva {
+  id: string;
+  tipo: TipoReserva;
+  titulo: string;
+  inicio: PontaReserva;
+  fim: PontaReserva | null;
+  origem: string | null;
+  destino: string | null;
+  localizador: string | null;
+  detalhes: string | null;
+  pessoas: PessoaReserva[];
+  criadoPor: PessoaReserva;
+  podeEditar: boolean;
+  anexos: AnexoReserva[];
+}
+
+export interface PontaDigitada {
+  local: string;
+  fuso: string;
+}
+
+/** Corpo do POST (tipo, título e início obrigatórios) e do PATCH (só o que muda; `null` apaga um opcional). */
+export interface DadosReserva {
+  tipo?: TipoReserva;
+  titulo?: string;
+  inicio?: PontaDigitada;
+  fim?: PontaDigitada | null;
+  origem?: string | null;
+  destino?: string | null;
+  localizador?: string | null;
+  detalhes?: string | null;
+  pessoas?: string[];
+}
+
+const rotaReservas = (id: string) => `${rota(id)}/reservas`;
+const rotaReserva = (id: string, reservaId: string) => `${rotaReservas(id)}/${encodeURIComponent(reservaId)}`;
+const rotaAnexo = (id: string, reservaId: string, anexoId: string) =>
+  `${rotaReserva(id, reservaId)}/anexos/${encodeURIComponent(anexoId)}`;
+
+export const listarReservas = (conta: string, id: string) => pedir<Reserva[]>(conta, 'GET', rotaReservas(id));
+export const criarReserva = (conta: string, id: string, dados: DadosReserva) =>
+  pedir<{ id: string }>(conta, 'POST', rotaReservas(id), dados);
+export const editarReserva = (conta: string, id: string, reservaId: string, dados: DadosReserva) =>
+  pedir<{ ok: true }>(conta, 'PATCH', rotaReserva(id, reservaId), dados);
+export const excluirReserva = (conta: string, id: string, reservaId: string) =>
+  pedir<void>(conta, 'DELETE', rotaReserva(id, reservaId));
+export const apagarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
+  pedir<void>(conta, 'DELETE', rotaAnexo(id, reservaId, anexoId));
+
+/**
+ * Baixa o arquivo por `fetch`, com o `X-Conta` (abrir a URL direto não leva o cabeçalho). O 503
+ * `anexo_indisponivel` chega como ErroApi com esse código: a tela escolhe o texto pelo número de tentativas.
+ */
+export async function baixarAnexo(conta: string, id: string, reservaId: string, anexoId: string): Promise<Blob> {
+  if (navigator.onLine === false) throw new ErroSemConexao();
+  const ouvinte = sessaoNaTela;
+  let resposta: Response;
+  try {
+    resposta = await fetch(rotaAnexo(id, reservaId, anexoId), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'x-conta': conta },
+    });
+  } catch {
+    throw new ErroSemConexao();
+  }
+  if (!resposta.ok) throw await erroDaResposta(resposta, ouvinte);
+  try {
+    return await resposta.blob();
+  } catch {
+    // A conexão caiu no meio do arquivo.
+    throw new ErroSemConexao();
+  }
+}
+
+/**
+ * Envia um arquivo por XMLHttpRequest: o `fetch` não informa o progresso do envio. O nome vai na URL, e o
+ * navegador põe o Content-Length. Sem resposta (rede caiu, ou a resposta se perdeu): ErroRespostaPerdida, e a tela
+ * relê a lista antes de dizer o que houve.
+ */
+export function enviarAnexo(
+  conta: string,
+  id: string,
+  reservaId: string,
+  arquivo: File,
+  aoProgredir: (enviados: number, total: number) => void,
+): Promise<AnexoReserva> {
+  if (navigator.onLine === false) return Promise.reject(new ErroSemConexao());
+  const ouvinte = sessaoNaTela;
+  return new Promise((pronto, falhou) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${rotaReserva(id, reservaId)}/anexos?nome=${encodeURIComponent(arquivo.name)}`);
+    xhr.setRequestHeader('x-conta', conta);
+    xhr.responseType = 'text';
+    xhr.upload.onprogress = (e) => aoProgredir(e.loaded, e.lengthComputable ? e.total : arquivo.size);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          pronto(JSON.parse(xhr.responseText) as AnexoReserva);
+        } catch {
+          falhou(new ErroRespostaPerdida());
+        }
+        return;
+      }
+      falhou(erroDoStatus(xhr.status, lerCorpoErro(xhr.responseText), ouvinte));
+    };
+    xhr.onerror = () => falhou(new ErroRespostaPerdida());
+    xhr.onabort = () => falhou(new ErroRespostaPerdida());
+    xhr.ontimeout = () => falhou(new ErroRespostaPerdida());
+    xhr.send(arquivo);
+  });
+}

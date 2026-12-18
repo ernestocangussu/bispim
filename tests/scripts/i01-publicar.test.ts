@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { CHECKS_EXIGIDOS, motivosParaRecusar, situacaoDoCi } from '../../scripts/publicar.ts';
+import {
+  CHECKS_EXIGIDOS,
+  jsoncParaJson,
+  motivosDaConfiguracao,
+  motivosParaRecusar,
+  situacaoDoCi,
+} from '../../scripts/publicar.ts';
 import {
   HOSTIS,
   iniciar,
@@ -475,5 +481,87 @@ describe.concurrent('Interface: variáveis, conta e argumentos', () => {
     expect(r.codigo, r.saida).toBe(0);
     expect(r.chamadas).toEqual([]);
     expect(r.stdout).toBe('');
+  });
+});
+
+// F03 (P84, P91, P95): o deploy confere o namespace KV ANEXOS de cada ambiente no wrangler.jsonc.
+describe('F03 (P84/P91/P95): namespaces ANEXOS no wrangler.jsonc', () => {
+  const REAL = readFileSync(path.join(RAIZ, 'wrangler.jsonc'), 'utf8');
+  const ids = [...REAL.matchAll(/"binding":\s*"ANEXOS",\s*"id":\s*"([^"]+)"/g)].map((x) => x[1]!);
+  const [PROD, TESTE] = ids as [string, string];
+  /** wrangler.jsonc real com o id do ANEXOS do teste trocado. */
+  const comIdDoTeste = (id: string) => {
+    const t = REAL.replace(`"binding": "ANEXOS", "id": "${TESTE}"`, `"binding": "ANEXOS", "id": "${id}"`);
+    expect(t, 'troca do id no texto').not.toBe(REAL);
+    return t;
+  };
+  const config = (texto: string) => JSON.parse(jsoncParaJson(texto)) as unknown;
+  const motivos = (texto: string) => motivosDaConfiguracao(config(texto) as never);
+
+  it('controle: o wrangler.jsonc real tem dois ANEXOS (produção e teste), diferentes, e passa sem motivo', () => {
+    expect(ids).toHaveLength(2);
+    expect(PROD).not.toBe(TESTE);
+    expect(motivos(REAL)).toEqual([]);
+  });
+
+  it('P84: o mesmo namespace ANEXOS na produção e no teste → motivo de recusa', () => {
+    const m = motivos(comIdDoTeste(PROD));
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/ANEXOS/);
+  });
+
+  it('P84: sem ANEXOS no teste → motivo de recusa', () => {
+    const sem = REAL.replace(`"kv_namespaces": [{ "binding": "ANEXOS", "id": "${TESTE}" }],`, '');
+    expect(sem).not.toBe(REAL);
+    expect(motivos(sem).join(' ')).toMatch(/ANEXOS/);
+  });
+
+  it('P91: id provisório (000000…) no ANEXOS → motivo de recusa', () => {
+    expect(motivos(comIdDoTeste('0'.repeat(32))).join(' ')).toMatch(/provis|000000/i);
+    expect(motivos(comIdDoTeste(`000000${TESTE.slice(6)}`)).join(' ')).toMatch(/provis|000000/i);
+  });
+
+  it('P95: jsoncParaJson tira vírgula final e comentários só fora das aspas', () => {
+    expect(JSON.parse(jsoncParaJson('{ "a": "x,}", "b": [1, 2,], }'))).toEqual({ a: 'x,}', b: [1, 2] });
+    expect(JSON.parse(jsoncParaJson('{ "a": "x, ]", /* c */ "b": "// não", // fim\n }'))).toEqual({
+      a: 'x, ]',
+      b: '// não',
+    });
+    expect(JSON.parse(jsoncParaJson('{ "a": "aspas \\" , }" , }'))).toEqual({ a: 'aspas " , }' });
+  });
+
+  it.concurrent(
+    'P84: npm run deploy:teste com o mesmo ANEXOS nos dois ambientes → recusa antes de qualquer etapa',
+    async () => {
+      const r = await teste({ branch: 'feat/x', gitSemRede: true, ghFalha: true, wrangler: comIdDoTeste(PROD) });
+      expect(r.codigo, r.saida).toBe(1);
+      expect(r.saida).toMatch(/ANEXOS/);
+      expect(wranglers(r), 'nenhum comando do wrangler').toEqual([]);
+      semSobras(r);
+    },
+  );
+
+  it.concurrent(
+    'P84: npm run deploy com o mesmo ANEXOS nos dois ambientes → recusa antes de qualquer etapa',
+    async () => {
+      const r = await producao({ wrangler: comIdDoTeste(PROD) });
+      expect(r.codigo, r.saida).toBe(1);
+      expect(r.saida).toMatch(/ANEXOS/);
+      expect(wranglers(r), 'nenhum comando do wrangler').toEqual([]);
+      semSobras(r);
+    },
+  );
+
+  it.concurrent('P91: npm run deploy com id provisório no ANEXOS → recusa antes de qualquer etapa', async () => {
+    const r = await producao({ wrangler: comIdDoTeste('0'.repeat(32)) });
+    expect(r.codigo, r.saida).toBe(1);
+    expect(r.saida).toMatch(/provis|000000/i);
+    expect(wranglers(r)).toEqual([]);
+    semSobras(r);
+  });
+
+  it.concurrent('controle: o mesmo wrangler.jsonc real, por esse caminho (commit novo), publica', async () => {
+    const r = await producao({ wrangler: `${REAL}\n` });
+    expect(r.codigo, r.saida).toBe(0);
   });
 });

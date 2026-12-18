@@ -32,8 +32,8 @@ export interface Chamada {
   caminho: string;
   corpo: unknown;
 }
-/** null = a rede cai (a requisição é abortada). */
-export type Resp = { status: number; json?: unknown } | null;
+/** null = a rede cai (a requisição é abortada). `corpo`: resposta binária (com `cabecalhos`), no lugar de `json`. */
+export type Resp = { status: number; json?: unknown; corpo?: Buffer; cabecalhos?: Record<string, string> } | null;
 
 interface Regra {
   casa: RegExp;
@@ -187,8 +187,8 @@ export class Mundo {
     return { status: 409, json: { erro: 'conta_mudou' } };
   }
 
-  /** O que o servidor responderia; aplica a escrita no estado. */
-  responder(metodo: string, caminho: string, corpo: unknown): Resp {
+  /** O que o servidor responderia; aplica a escrita no estado. `req`: o pedido original (busca e corpo binário). */
+  responder(metodo: string, caminho: string, corpo: unknown, _req?: Request): Resp {
     this.lembrarMembros();
     const eu = this.eu;
     if (caminho === '/api/auth/sign-out') {
@@ -337,9 +337,10 @@ export class Mundo {
       if (!regra.resp) return rota.abort('internetdisconnected');
       return rota.fulfill({ status: regra.resp.status, json: regra.resp.json ?? undefined });
     }
-    const r = this.responder(metodo, pathname, corpo);
+    const r = this.responder(metodo, pathname, corpo, req);
     if (regra?.modo === 'perder') return rota.abort('internetdisconnected');
     if (!r) return rota.abort('internetdisconnected');
+    if (r.corpo) return rota.fulfill({ status: r.status, body: r.corpo, headers: r.cabecalhos });
     return rota.fulfill({ status: r.status, json: r.json ?? undefined });
   }
 }

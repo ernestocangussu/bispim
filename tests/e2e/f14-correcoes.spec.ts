@@ -1,5 +1,6 @@
 import type { Page, Response } from '@playwright/test';
 import { irNoApp } from './f14-conta-esperada-apoio';
+import { ACEITAR, caminhoDo, cenaConvite, CONSULTAR } from './f14-convite-simulado';
 import { expect, test } from './helpers';
 import {
   abrirViagem,
@@ -149,6 +150,105 @@ const vistos = (page: Page) =>
 const respostaDe = (metodo: string, caminho: RegExp) => (r: Response) =>
   r.request().method() === metodo && caminho.test(new URL(r.url()).pathname);
 
+/**
+ * Prende os pedidos `chave` ("MÉTODO /caminho") dentro da página e entrega a falha no instante em que o status vira
+ * "Sem sessão": numa microtarefa logo depois do desenho, antes de qualquer outra tarefa do navegador. Pela rede
+ * (page.route) a resposta só às vezes cai nessa janela. `falha`: o status HTTP, ou 'rede' (o fetch é rejeitado).
+ * Chame antes de abrir a tela.
+ */
+async function falharAoSair(page: Page, chave: string, falha: 401 | 500 | 'rede'): Promise<void> {
+  await page.addInitScript(
+    ({ chave, falha }) => {
+      const w = window as unknown as { __presos: number; __entregues: number };
+      w.__presos = 0;
+      w.__entregues = 0;
+      // `Response`, neste arquivo, é o tipo do Playwright; aqui é a resposta do navegador.
+      type Resposta = Awaited<ReturnType<typeof fetch>>;
+      const original = window.fetch;
+      window.fetch = (alvo, opcoes) => {
+        const pedido = alvo instanceof Request ? alvo : null;
+        const metodo = (opcoes?.method ?? pedido?.method ?? 'GET').toUpperCase();
+        const { pathname } = new URL(pedido?.url ?? String(alvo), location.href);
+        if (`${metodo} ${pathname}` !== chave) return original(alvo, opcoes);
+        w.__presos++;
+        return new Promise<Resposta>((responder, rejeitar) => {
+          const vigia = new MutationObserver(() => {
+            if (document.querySelector('[data-testid="status"]')?.textContent?.trim() !== 'Sem sessão') return;
+            vigia.disconnect();
+            if (falha === 'rede') {
+              w.__entregues++;
+              return rejeitar(new TypeError('Load failed'));
+            }
+            const corpo = JSON.stringify({ erro: falha === 401 ? 'sem_sessao' : 'interno' });
+            // Só conta como entregue quando o app lê o corpo.
+            const text = () => {
+              w.__entregues++;
+              return Promise.resolve(corpo);
+            };
+            // Objeto simples: ler o corpo de uma Response de verdade pode passar da janela.
+            responder({ ok: false, status: falha, text } as Resposta);
+          });
+          vigia.observe(document, { subtree: true, childList: true, characterData: true });
+        });
+      };
+    },
+    { chave, falha },
+  );
+}
+const presos = (page: Page) => page.evaluate(() => (window as unknown as { __presos: number }).__presos);
+const entregues = (page: Page) => page.evaluate(() => (window as unknown as { __entregues: number }).__entregues);
+
+/**
+ * A sessão acaba no servidor antes do primeiro pedido `chave`: ele recebe 401 sem passar pela rede, logo em seguida ao
+ * envio (o mais cedo possível), e daí em diante toda chamada à API recebe 401. Chame antes de abrir a tela.
+ */
+async function sessaoAcabaNoPrimeiro(page: Page, chave: string): Promise<void> {
+  await page.addInitScript((chave) => {
+    const w = window as unknown as { __lidos401: number };
+    w.__lidos401 = 0;
+    let acabou = false;
+    type Resposta = Awaited<ReturnType<typeof fetch>>;
+    const original = window.fetch;
+    window.fetch = (alvo, opcoes) => {
+      const pedido = alvo instanceof Request ? alvo : null;
+      const metodo = (opcoes?.method ?? pedido?.method ?? 'GET').toUpperCase();
+      const { pathname } = new URL(pedido?.url ?? String(alvo), location.href);
+      if (`${metodo} ${pathname}` === chave) acabou = true;
+      if (!acabou || !pathname.startsWith('/api/')) return original(alvo, opcoes);
+      const text = () => {
+        w.__lidos401++;
+        return Promise.resolve('{"erro":"sem_sessao"}');
+      };
+      return Promise.resolve({ ok: false, status: 401, text } as Resposta);
+    };
+  }, chave);
+}
+
+/** A tela voltou ao login, com o aviso de sessão encerrada. */
+async function voltouAoLogin(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __lidos401: number }).__lidos401), 'o app não leu o 401')
+    .toBeGreaterThan(0);
+  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  await expect(page.getByTestId('entrar')).toBeVisible();
+  await expect(page.getByTestId('erro')).toHaveText('Sua sessão acabou. Entre de novo.');
+}
+
+/** Com o pedido já preso: sai da conta, confere que a falha foi entregue e que a tela de entrada não mostra mensagem. */
+async function sairSemMensagem(page: Page): Promise<void> {
+  await expect.poll(() => presos(page), 'o pedido não ficou preso').toBeGreaterThan(0);
+  expect(await entregues(page), 'a falha chegou antes de sair').toBe(0);
+  await vigiarTela(page);
+  await page.getByTestId('sair').click();
+  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  await expect.poll(() => entregues(page), 'a falha não foi entregue ao app').toBe(await presos(page));
+  // Dá tempo para a tela reagir à resposta antes de conferir o que ela mostra.
+  await page.waitForTimeout(600);
+  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  expect((await vistos(page)).mensagens, 'mensagens que apareceram depois de sair').toEqual([]);
+  await expect(page.locator('body')).not.toContainText(SESSAO_ACABOU);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('Sessão: 401 atrasado e Sair', () => {
   test('401 de um pedido antigo, que chega depois de sair e entrar de novo, não derruba a sessão nova', async ({
@@ -211,6 +311,86 @@ test.describe('Sessão: 401 atrasado e Sair', () => {
     await expect(page.locator('body')).not.toContainText(SESSAO_ACABOU);
     expect((await vistos(page)).mensagens.join(' | ')).not.toContain(SESSAO_ACABOU);
     expect(m.eu).toBeNull();
+  });
+
+  test('P114: 401 de um pedido antigo, entregue no instante em que "Sem sessão" aparece → nenhuma mensagem', async ({
+    page,
+  }) => {
+    const m = await simularF14(page, (m) => void cenario(m));
+    await falharAoSair(page, 'PATCH /api/me', 401);
+    await page.goto('/');
+    await expect(page.getByTestId('viagem-praia')).toBeVisible();
+    await page.getByTestId('editar-meu-nome').click();
+    await page.getByTestId('campo-meu-nome').fill('Aninha');
+    await page.getByTestId('salvar-meu-nome').click();
+    await sairSemMensagem(page);
+    expect(m.eu).toBeNull();
+  });
+
+  for (const { nome, falha } of [
+    { nome: 'erro 500', falha: 500 as const },
+    { nome: 'sem rede', falha: 'rede' as const },
+  ]) {
+    test(`P114: a lista de viagens falha (${nome}) no instante em que "Sem sessão" aparece → nenhuma mensagem`, async ({
+      page,
+    }) => {
+      await simularF14(page, (m) => void cenario(m));
+      await falharAoSair(page, 'GET /api/viagens', falha);
+      await page.goto('/');
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+      await sairSemMensagem(page);
+    });
+
+    test(`P114: a viagem aberta falha (${nome}) no instante em que "Sem sessão" aparece → nenhuma mensagem`, async ({
+      page,
+    }) => {
+      await simularF14(page, (m) => void cenario(m));
+      await falharAoSair(page, 'GET /api/viagens/praia', falha);
+      await page.goto('/viagens/praia');
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+      await sairSemMensagem(page);
+    });
+
+    test(`P114: a consulta do convite falha (${nome}) no instante em que "Sem sessão" aparece → nenhuma mensagem`, async ({
+      page,
+    }) => {
+      const { c } = await cenaConvite(page);
+      await falharAoSair(page, `POST ${CONSULTAR}`, falha);
+      await page.goto(caminhoDo(c));
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana Clara');
+      await sairSemMensagem(page);
+    });
+
+    test(`P114: participar por convite falha (${nome}) no instante em que "Sem sessão" aparece → nenhuma mensagem`, async ({
+      page,
+    }) => {
+      const { c } = await cenaConvite(page);
+      await falharAoSair(page, `POST ${ACEITAR}`, falha);
+      await page.goto(caminhoDo(c));
+      await page.getByTestId('participar').click();
+      await sairSemMensagem(page);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('Sessão: 401 já na primeira leitura, ao abrir o app', () => {
+  test('P114: 401 na primeira leitura da lista de viagens → volta ao login com "Sua sessão acabou. Entre de novo."', async ({
+    page,
+  }) => {
+    await simularF14(page, (m) => void cenario(m));
+    await sessaoAcabaNoPrimeiro(page, 'GET /api/viagens');
+    await page.goto('/');
+    await voltouAoLogin(page);
+  });
+
+  test('P114: 401 na primeira consulta do convite → volta ao login com "Sua sessão acabou. Entre de novo."', async ({
+    page,
+  }) => {
+    const { c } = await cenaConvite(page);
+    await sessaoAcabaNoPrimeiro(page, `POST ${CONSULTAR}`);
+    await page.goto(caminhoDo(c));
+    await voltouAoLogin(page);
   });
 });
 

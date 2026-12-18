@@ -1,0 +1,418 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Page, Request } from '@playwright/test';
+import { ERRO_404, Mundo, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
+
+// F03, telas: a API de reservas e anexos simulada com estado, por cima da API simulada da F14 (o WebKit do Playwright
+// não simula passkey). Segue a seção "API" da spec da F03. O servidor de verdade está em f03-anexos.passkey.spec.ts e,
+// pela API, em tests/unit/f03-*.
+
+export interface Ponta {
+  local: string;
+  fuso: string;
+}
+export interface AnexoSim {
+  id: string;
+  nome: string;
+  tipo: string;
+  tamanho: number;
+  bytes: Buffer;
+  enviadoPor: string;
+}
+export interface ReservaSim {
+  id: string;
+  viagemId: string;
+  criadoPor: string;
+  tipo: string;
+  titulo: string;
+  inicio: Ponta & { utc: number };
+  fim: (Ponta & { utc: number }) | null;
+  origem: string | null;
+  destino: string | null;
+  localizador: string | null;
+  detalhes: string | null;
+  pessoas: string[];
+  anexos: AnexoSim[];
+}
+
+export const TIPOS_RESERVA = [
+  'voo',
+  'trem',
+  'onibus',
+  'traslado',
+  'hospedagem',
+  'evento',
+  'atracao',
+  'restaurante',
+  'outro',
+] as const;
+export const CONTENT_TYPE: Record<string, string> = {
+  pdf: 'application/pdf',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  pkpass: 'application/vnd.apple.pkpass',
+};
+const EXTENSAO: Record<string, string> = {
+  pdf: 'pdf',
+  jpg: 'jpeg',
+  jpeg: 'jpeg',
+  png: 'png',
+  webp: 'webp',
+  heic: 'heic',
+  pkpass: 'pkpass',
+};
+export const MIB = 1024 * 1024;
+
+/** Deslocamento (ms) do fuso no instante `t`. */
+function deslocamento(fuso: string, t: number): number {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: fuso,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+      .formatToParts(t)
+      .map((x) => [x.type, x.value]),
+  );
+  return Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!, +p.second!) - t;
+}
+
+/** Conversão independente da do app: AAAA-MM-DD(THH:MM) no fuso → ms UTC; null = inválido. */
+export function utcDe(local: string, fuso: string): number | 'hora_inexistente' | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(local);
+  if (!m) return null;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: fuso });
+  } catch {
+    return null;
+  }
+  const [a, me, d, h = '00', mi = '00'] = m.slice(1);
+  const alvo = Date.UTC(+a!, +me! - 1, +d!, +h, +mi);
+  const x = new Date(alvo);
+  if (x.getUTCFullYear() !== +a! || x.getUTCMonth() !== +me! - 1 || x.getUTCDate() !== +d! || +h > 23 || +mi > 59)
+    return null;
+  // As duas leituras possíveis; a primeira (a menor) que bate com o relógio local.
+  const candidatos = [alvo - deslocamento(fuso, alvo - 36e5 * 14), alvo - deslocamento(fuso, alvo + 36e5 * 14)]
+    .filter((t) => t + deslocamento(fuso, t) === alvo)
+    .sort((p, q) => p - q);
+  return candidatos[0] ?? 'hora_inexistente';
+}
+
+const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
+const OPCIONAIS = ['origem', 'destino', 'localizador', 'detalhes'] as const;
+const MAX: Record<(typeof OPCIONAIS)[number], number> = { origem: 120, destino: 120, localizador: 40, detalhes: 2000 };
+const CAMPOS = new Set(['tipo', 'titulo', 'inicio', 'fim', 'pessoas', ...OPCIONAIS]);
+
+export class MundoF03 extends Mundo {
+  reservas: ReservaSim[] = [];
+
+  /** Reserva pronta no estado (sem passar pela API). */
+  reserva(
+    v: ViagemSim,
+    autor: Pessoa,
+    o: Partial<Omit<ReservaSim, 'inicio' | 'fim'>> & { inicio: Ponta; fim?: Ponta },
+  ) {
+    const ponta = (p: Ponta) => ({ ...p, utc: utcDe(p.local, p.fuso) as number });
+    const r: ReservaSim = {
+      id: o.id ?? randomUUID(),
+      viagemId: v.id,
+      criadoPor: autor.id,
+      tipo: o.tipo ?? 'voo',
+      titulo: o.titulo ?? 'Reserva',
+      inicio: ponta(o.inicio),
+      fim: o.fim ? ponta(o.fim) : null,
+      origem: o.origem ?? null,
+      destino: o.destino ?? null,
+      localizador: o.localizador ?? null,
+      detalhes: o.detalhes ?? null,
+      pessoas: o.pessoas ?? [],
+      anexos: o.anexos ?? [],
+    };
+    this.reservas.push(r);
+    return r;
+  }
+
+  anexo(r: ReservaSim, autor: Pessoa, nome: string, bytes: Buffer | string = 'conteúdo'): AnexoSim {
+    const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+    const a = {
+      id: randomUUID(),
+      nome,
+      tipo: EXTENSAO[nome.split('.').pop()!.toLowerCase()]!,
+      tamanho: b.length,
+      bytes: b,
+      enviadoPor: autor.id,
+    };
+    r.anexos.push(a);
+    return a;
+  }
+
+  porId(id: string): ReservaSim | undefined {
+    return this.reservas.find((r) => r.id === id);
+  }
+
+  private podeEditar(v: ViagemSim, r: ReservaSim, eu: string): boolean {
+    return v.criadorId === eu || (r.criadoPor === eu && v.ativos.includes(eu));
+  }
+
+  private item(v: ViagemSim, r: ReservaSim, eu: string) {
+    const quem = (id: string) => ({ id, nome: this.pessoas.get(id)?.nome ?? 'Alguém', ativo: v.ativos.includes(id) });
+    return {
+      id: r.id,
+      tipo: r.tipo,
+      titulo: r.titulo,
+      inicio: r.inicio,
+      fim: r.fim,
+      origem: r.origem,
+      destino: r.destino,
+      localizador: r.localizador,
+      detalhes: r.detalhes,
+      pessoas: r.pessoas.map(quem),
+      criadoPor: quem(r.criadoPor),
+      podeEditar: this.podeEditar(v, r, eu),
+      anexos: r.anexos.map(({ id, nome, tipo, tamanho }) => ({ id, nome, tipo, tamanho })),
+    };
+  }
+
+  /** Lista na ordem da API: início em UTC, dia todo antes de hora marcada, id. */
+  ordenadas(v: ViagemSim): ReservaSim[] {
+    return this.reservas
+      .filter((r) => r.viagemId === v.id)
+      .sort(
+        (a, b) =>
+          a.inicio.utc - b.inicio.utc ||
+          Number(a.inicio.local.includes('T')) - Number(b.inicio.local.includes('T')) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+  }
+
+  /** Confere e aplica o corpo de POST/PATCH; devolve o erro ou null. */
+  private aplicar(v: ViagemSim, r: ReservaSim, c: Record<string, unknown>, novo: boolean): Resp | null {
+    if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
+    for (const k of Object.keys(c)) if (!CAMPOS.has(k)) return erro(400, 'corpo_invalido');
+    const x = structuredClone({ ...r, anexos: [] }) as ReservaSim;
+    if (novo || 'tipo' in c) {
+      if (!TIPOS_RESERVA.includes(c.tipo as never)) return erro(400, 'tipo_invalido');
+      x.tipo = c.tipo as string;
+    }
+    if (novo || 'titulo' in c) {
+      const t = typeof c.titulo === 'string' ? c.titulo.trim() : '';
+      const n = [...new Intl.Segmenter('pt', { granularity: 'grapheme' }).segment(t)].length;
+      if (n < 1 || n > 80) return erro(400, 'titulo_invalido');
+      x.titulo = t;
+    }
+    const ponta = (p: unknown): (Ponta & { utc: number }) | Resp => {
+      const q = p as Ponta | null;
+      if (!q || typeof q !== 'object' || typeof q.local !== 'string' || typeof q.fuso !== 'string')
+        return erro(400, 'datas_invalidas');
+      const u = utcDe(q.local, q.fuso);
+      if (u === null) return erro(400, 'datas_invalidas');
+      if (u === 'hora_inexistente') return erro(400, 'hora_inexistente');
+      return { local: q.local, fuso: q.fuso, utc: u };
+    };
+    if (novo || 'inicio' in c) {
+      const p = ponta(c.inicio);
+      if (!p || 'status' in p) return p;
+      x.inicio = p;
+    }
+    if ('fim' in c) {
+      if (c.fim === null) x.fim = null;
+      else {
+        const p = ponta(c.fim);
+        if (!p || 'status' in p) return p;
+        x.fim = p;
+      }
+    }
+    if (x.fim && x.fim.utc < x.inicio.utc) return erro(400, 'datas_invalidas');
+    for (const k of OPCIONAIS) {
+      if (!(k in c)) continue;
+      const val = c[k];
+      if (val === null || val === undefined) x[k] = null;
+      else if (typeof val !== 'string') return erro(400, 'corpo_invalido');
+      else if (val.length > MAX[k]) return erro(400, 'texto_longo');
+      else x[k] = val;
+    }
+    if ('pessoas' in c) {
+      const p = c.pessoas;
+      if (!Array.isArray(p) || p.length > 20 || new Set(p).size !== p.length) return erro(400, 'pessoas_invalidas');
+      for (const id of p)
+        if (typeof id !== 'string' || !(v.ativos.includes(id) || r.pessoas.includes(id)))
+          return erro(400, 'pessoas_invalidas');
+      x.pessoas = p as string[];
+    }
+    Object.assign(r, { ...x, anexos: r.anexos });
+    return null;
+  }
+
+  override responder(metodo: string, caminho: string, corpo: unknown, req?: Request): Resp {
+    const m = /^\/api\/viagens\/([^/]+)\/reservas(?:\/([^/]+)(?:\/anexos(?:\/([^/]+))?)?)?$/.exec(caminho);
+    if (!m) return super.responder(metodo, caminho, corpo, req);
+    const eu = this.eu;
+    if (!eu) return { status: 401, json: { erro: 'sem_sessao' } };
+    const v = this.viagemPorId(m[1]!);
+    if (!v || !v.ativos.includes(eu.id)) return ERRO_404;
+    const [, , reservaId, anexoId] = m;
+    const c = (corpo ?? {}) as Record<string, unknown>;
+
+    if (!reservaId) {
+      if (metodo === 'GET') return { status: 200, json: this.ordenadas(v).map((r) => this.item(v, r, eu.id)) };
+      if (metodo !== 'POST') return ERRO_404;
+      const r: ReservaSim = {
+        id: randomUUID(),
+        viagemId: v.id,
+        criadoPor: eu.id,
+        tipo: '',
+        titulo: '',
+        inicio: { local: '', fuso: '', utc: 0 },
+        fim: null,
+        origem: null,
+        destino: null,
+        localizador: null,
+        detalhes: null,
+        pessoas: [],
+        anexos: [],
+      };
+      const e = this.aplicar(v, r, c, true);
+      if (e) return e;
+      if (this.reservas.filter((x) => x.viagemId === v.id).length >= 300) return erro(409, 'limite_de_reservas');
+      this.reservas.push(r);
+      return { status: 201, json: { id: r.id } };
+    }
+    const r = this.porId(reservaId);
+    if (!r || r.viagemId !== v.id) return ERRO_404;
+    const pode = this.podeEditar(v, r, eu.id);
+
+    if (m[0].endsWith('/anexos') && metodo === 'POST') {
+      const u = new URL(req!.url());
+      const nome = u.searchParams.get('nome') ?? '';
+      // O WebKit do Playwright não entrega ao page.route o corpo de um XHR com File (postDataBuffer() = null). Nesse
+      // caso o tamanho vem do Content-Length, e os bytes ficam desconhecidos aqui: os testes os conferem pelo que a
+      // página entregou ao XMLHttpRequest (enviadosPelaPagina). O caminho pela rede está em f03-anexos.passkey.spec.ts.
+      const lido = req!.postDataBuffer();
+      const tamanho = lido ? lido.length : Number(req!.headers()['content-length'] ?? NaN);
+      const bytes = lido ?? Buffer.from(`(bytes do envio de ${nome}, não expostos pelo WebKit)`);
+      // eslint-disable-next-line no-control-regex
+      if (!nome || nome.length > 120 || /[/\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\u200e\u200f]/.test(nome))
+        return erro(400, 'nome_de_arquivo_invalido');
+      const tipo = EXTENSAO[nome.includes('.') ? nome.split('.').pop()!.toLowerCase() : ''];
+      if (!tipo) return erro(400, 'tipo_de_arquivo');
+      if (!pode) return erro(403, 'sem_permissao');
+      if (tamanho === 0) return erro(400, 'arquivo_vazio');
+      if (tamanho > 15 * MIB) return erro(413, 'arquivo_grande');
+      if (r.anexos.length >= 10) return erro(409, 'limite_de_anexos');
+      const a: AnexoSim = {
+        id: randomUUID(),
+        nome,
+        tipo,
+        tamanho: Number.isFinite(tamanho) ? tamanho : bytes.length,
+        bytes,
+        enviadoPor: eu.id,
+      };
+      r.anexos.push(a);
+      return { status: 201, json: { id: a.id, nome, tipo, tamanho: a.tamanho } };
+    }
+    if (anexoId) {
+      const a = r.anexos.find((x) => x.id === anexoId);
+      if (!a) return ERRO_404;
+      if (metodo === 'GET')
+        return {
+          status: 200,
+          corpo: a.bytes,
+          cabecalhos: {
+            'Content-Type': CONTENT_TYPE[a.tipo]!,
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(a.nome).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          },
+        };
+      if (metodo !== 'DELETE') return ERRO_404;
+      if (!pode) return erro(403, 'sem_permissao');
+      r.anexos = r.anexos.filter((x) => x !== a);
+      return { status: 204 };
+    }
+    if (metodo === 'PATCH') {
+      // Corpo antes da permissão (regras gerais da F14).
+      const copia = structuredClone({ ...r, anexos: [] }) as ReservaSim;
+      const e = this.aplicar(v, copia, c, false);
+      if (e) return e;
+      if (!pode) return erro(403, 'sem_permissao');
+      Object.assign(r, { ...copia, anexos: r.anexos });
+      return { status: 200, json: { ok: true } };
+    }
+    if (metodo === 'DELETE') {
+      if (!pode) return erro(403, 'sem_permissao');
+      this.reservas = this.reservas.filter((x) => x !== r);
+      return { status: 204 };
+    }
+    return ERRO_404;
+  }
+}
+
+/** Instala a API simulada da F03 (com a da F14). Chame antes de abrir a tela. */
+export async function simularF03(page: Page, preparo?: (m: MundoF03) => void): Promise<MundoF03> {
+  const m = new MundoF03();
+  preparo?.(m);
+  await page.route('**/api/**', (r) => m.tratar(r));
+  // Guarda o que a página entrega ao XMLHttpRequest (o corpo do envio), para conferir os bytes sem depender da rede.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __envios: { url: string; corpo: unknown }[] };
+    w.__envios = [];
+    const abrir = XMLHttpRequest.prototype.open;
+    const enviar = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (this: XMLHttpRequest & { __url?: string }, ...a: unknown[]) {
+      this.__url = String(a[1]);
+      return (abrir as (...x: unknown[]) => void).apply(this, a);
+    } as typeof XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest & { __url?: string }, corpo) {
+      w.__envios.push({ url: this.__url ?? '', corpo });
+      return enviar.call(this, corpo);
+    };
+  });
+  return m;
+}
+
+/** Envios por XMLHttpRequest feitos pela página: nome (do ?nome=), tamanho e SHA-256 do corpo entregue. */
+export function enviadosPelaPagina(page: Page) {
+  return page.evaluate(async () => {
+    const w = window as unknown as { __envios: { url: string; corpo: unknown }[] };
+    const saida: { nome: string | null; tamanho: number; sha: string; tipoDoCorpo: string }[] = [];
+    for (const e of w.__envios) {
+      const c = e.corpo;
+      const buf =
+        c instanceof Blob
+          ? await c.arrayBuffer()
+          : c instanceof ArrayBuffer
+            ? c
+            : ArrayBuffer.isView(c)
+              ? (c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) as ArrayBuffer)
+              : new TextEncoder().encode(String(c ?? '')).buffer;
+      const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))]
+        .map((x) => x.toString(16).padStart(2, '0'))
+        .join('');
+      saida.push({
+        nome: new URL(e.url, location.href).searchParams.get('nome'),
+        tamanho: buf.byteLength,
+        sha,
+        tipoDoCorpo: Object.prototype.toString.call(c),
+      });
+    }
+    return saida;
+  });
+}
+
+export const sha256 = (b: Buffer | Uint8Array) => createHash('sha256').update(b).digest('hex');
+
+/** Padrões dos pedidos, para regras, comportas e contagens. */
+export const LISTA = /^GET \/api\/viagens\/[^/]+\/reservas$/;
+export const CRIAR = /^POST \/api\/viagens\/[^/]+\/reservas$/;
+export const EDITAR = /^PATCH \/api\/viagens\/[^/]+\/reservas\/[^/]+$/;
+export const EXCLUIR = /^DELETE \/api\/viagens\/[^/]+\/reservas\/[^/]+$/;
+export const ENVIAR = /^POST \/api\/viagens\/[^/]+\/reservas\/[^/]+\/anexos$/;
+export const BAIXAR = /^GET \/api\/viagens\/[^/]+\/reservas\/[^/]+\/anexos\/[^/]+$/;
+export const APAGAR_ANEXO = /^DELETE \/api\/viagens\/[^/]+\/reservas\/[^/]+\/anexos\/[^/]+$/;

@@ -427,8 +427,8 @@ describe('B1, B2, B7: ordem, datas fora da viagem e duas edições', () => {
   });
 
   it('B2: reserva fora das datas da viagem é aceita', async () => {
-    const c = await cenario(); // viagem de 01/02 a 20/02/2027
-    for (const local of ['2027-01-31T23:00', '2026-12-31', '2027-03-15T10:00'])
+    const c = await cenario(); // viagem de 10/01 a 20/01/2027 (P96)
+    for (const local of ['2027-01-09T23:00', '2027-01-31T23:00', '2026-12-31', '2027-03-15T10:00'])
       exigir(
         await c.autor.pedir(
           'POST',
@@ -439,7 +439,20 @@ describe('B1, B2, B7: ordem, datas fora da viagem e duas edições', () => {
         undefined,
         local,
       );
-    expect(await lista(c.outro, c.viagem)).toHaveLength(3);
+    expect(await lista(c.outro, c.viagem)).toHaveLength(4);
+  });
+
+  it('P96: as datas do C6 e do B1 (14 e 15/01/2027) ficam dentro da viagem do cenário, e o B2 usa datas fora dela', async () => {
+    const c = await cenario();
+    const v = await c.outro.pedir('GET', V(c.viagem));
+    exigir(v, 200);
+    const { dataInicio, dataFim } = v.json as { dataInicio: string; dataFim: string };
+    for (const d of ['2027-01-14', '2027-01-15']) {
+      expect(d >= dataInicio && d <= dataFim, `${d} dentro de ${dataInicio}..${dataFim}`).toBe(true);
+    }
+    for (const d of ['2027-01-09', '2027-01-31', '2026-12-31', '2027-03-15']) {
+      expect(d < dataInicio || d > dataFim, `${d} fora de ${dataInicio}..${dataFim}`).toBe(true);
+    }
   });
 
   it('B7: duas edições da mesma reserva: a última vence; ao mesmo tempo, vence uma delas inteira', async () => {
