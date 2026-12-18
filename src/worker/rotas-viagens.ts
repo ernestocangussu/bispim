@@ -5,6 +5,7 @@ import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
 import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { apagarDepois, registrarRotasReservas } from './rotas-reservas';
 import { lerSessao } from './sessao';
 import {
   abrirViagem,
@@ -95,7 +96,13 @@ export function criarRotasViagens(obterAuth: () => Auth) {
     return recusa ? recusar(c, recusa) : c.json({ ok: true });
   });
 
-  rotas.delete('/:id', async (c) => semConteudo(c, await excluirViagem(c.env.DB, c.req.param('id'), c.get('userId'))));
+  rotas.delete('/:id', async (c) => {
+    const resultado = await excluirViagem(c.env.DB, c.req.param('id'), c.get('userId'));
+    if (typeof resultado === 'string') return recusar(c, resultado);
+    // Reservas e anexos saíram pela cascata; os arquivos saem do KV depois da resposta (F03).
+    apagarDepois(c, resultado.chaves);
+    return c.body(null, 204);
+  });
 
   rotas.post('/:id/convites', async (c) => {
     const convite = await convidar(c.env.DB, c.req.param('id'), c.get('userId'));
@@ -128,6 +135,8 @@ export function criarRotasViagens(obterAuth: () => Auth) {
     const recusa = await transferirViagem(c.env.DB, c.req.param('id'), c.get('userId'), alvoId);
     return recusa ? recusar(c, recusa) : c.json({ ok: true });
   });
+
+  registrarRotasReservas(rotas);
 
   return rotas;
 }
