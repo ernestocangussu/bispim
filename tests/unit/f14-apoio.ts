@@ -9,6 +9,11 @@ export class Pessoa extends Aparelho {
   id = '';
   nome = '';
 
+  /** O `X-Conta` (P64) é a conta desta pessoa; sem id conhecido, a última lida em /api/me. */
+  override contaEsperada(): string {
+    return this.id || this.contaMostrada;
+  }
+
   override pedir(...args: Parameters<Aparelho['pedir']>): Promise<Resposta> {
     this.ip = ip();
     return super.pedir(...args);

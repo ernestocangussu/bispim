@@ -69,6 +69,8 @@ export async function simular(
         return s.conectado
           ? r.fulfill({ status: 200, json: { id: 'id-de-teste', nome: s.nome } })
           : r.fulfill({ status: 401, json: { erro: 'sem_sessao' } });
+      case '/api/viagens':
+        return r.fulfill({ status: 200, json: [] });
       case '/api/recuperacao':
         return r.fulfill({
           status: 200,
