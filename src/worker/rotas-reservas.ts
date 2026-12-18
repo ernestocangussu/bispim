@@ -190,7 +190,7 @@ export function registrarRotasReservas(rotas: Hono<ComSessao>) {
     if (!nomeDeArquivoValido(nome)) return c.json({ erro: 'nome_de_arquivo_invalido' }, 400);
     const tipo = tipoDoArquivo(nome);
     if (!tipo) return c.json({ erro: 'tipo_de_arquivo' }, 400);
-    // O tamanho vem do Content-Length; os bytes recebidos são contados no caminho para o KV (arquivos.ts).
+    // O tamanho vem do Content-Length; o FixedLengthStream em arquivos.ts recusa bytes a mais ou a menos.
     const declarado = c.req.header('content-length');
     if (declarado === undefined || !/^\d{1,15}$/.test(declarado)) return c.json({ erro: 'tamanho_ausente' }, 411);
     const tamanho = Number(declarado);

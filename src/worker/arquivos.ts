@@ -5,12 +5,18 @@
 export type Guardado = 'ok' | 'tamanho_errado' | 'falha';
 
 /**
- * Grava o corpo em fluxo, sem carregá-lo inteiro na memória. Os bytes são copiados à mão para um FixedLengthStream
- * (nativo do runtime) e contados no caminho: com bytes a mais, o pedaço excedente é recusado; com bytes a menos ou
- * fluxo cortado, o fechamento é recusado. Nos dois casos o put falha e o KV não grava o valor.
+ * Grava o corpo em fluxo, sem carregá-lo inteiro na memória e sem nenhum pedaço passar pelo JS: `pipeTo` de um fluxo
+ * nativo (o corpo do pedido) para um FixedLengthStream (também nativo) é bombeado pelo runtime, fora do isolate, e o KV
+ * lê o lado legível. O JS faz um número fixo de chamadas por envio; o CPU não cresce com o tamanho (C15).
  *
- * Nenhum erro é lançado dentro de um TransformStream em JS: lá, o erro rejeitava promessas internas do runtime que
- * ninguém observava ("Uncaught (in promise)"). Aqui toda promessa tem dono.
+ * O FixedLengthStream confere o tamanho: bytes a mais fazem a escrita falhar (o tubo rejeita); bytes a menos fazem o
+ * fechamento falhar. O tubo usa `preventClose` e o fechamento é feito aqui, porque a falha do fechamento automático do
+ * `pipeTo` não chega à promessa do tubo (código do workerd). Em toda falha o lado legível dá erro, o put falha e o KV
+ * não grava o valor.
+ *
+ * Classificação: se o put falha, o tubo é abortado com um motivo próprio (solta o tubo, que pode estar esperando o KV
+ * ler). Tubo rejeitado com esse motivo = o KV parou primeiro (`falha`); outra falha do tubo ou do fechamento, ou o put
+ * recusado pela contagem do FixedLengthStream, veio da entrada (`tamanho_errado`). Toda promessa tem dono.
  */
 export async function guardar(
   kv: KVNamespace,
@@ -19,38 +25,20 @@ export async function guardar(
   tamanho: number,
 ): Promise<Guardado> {
   const ponte = new FixedLengthStream(tamanho);
-  const escritor = ponte.writable.getWriter();
-  const leitor = corpo.getReader();
-  const calar = (): void => {
-    escritor.closed.catch(() => undefined);
-    escritor.ready.catch(() => undefined);
-    leitor.closed.catch(() => undefined);
-  };
-  calar();
-
-  let tamanhoErrado = false;
-  const bomba = (async (): Promise<void> => {
-    let recebidos = 0;
+  const parar = new AbortController();
+  const motivo = new Error('anexos: o KV parou de ler');
+  const tubo = (async (): Promise<'ok' | 'entrada' | 'kv'> => {
     try {
-      for (;;) {
-        const { done, value } = await leitor.read();
-        if (done) break;
-        recebidos += value.byteLength;
-        if (recebidos > tamanho) {
-          tamanhoErrado = true;
-          leitor.cancel().catch(() => undefined);
-          // Bytes a mais: o FixedLengthStream recusa este pedaço e o put falha.
-          await escritor.write(value).catch(() => undefined);
-          break;
-        }
-        await escritor.write(value);
-      }
-      if (recebidos !== tamanho) tamanhoErrado = true;
-    } catch {
-      // Fluxo de entrada cortado ou KV desistiu de ler: o put abaixo falha e decide a resposta.
+      await corpo.pipeTo(ponte.writable, { preventClose: true, signal: parar.signal });
+    } catch (erro) {
+      return erro === motivo ? 'kv' : 'entrada';
     }
-    // Fecha sempre, sem abort: com bytes a menos o FixedLengthStream recusa o fechamento e o put falha.
-    await escritor.close().catch(() => undefined);
+    try {
+      await ponte.writable.close();
+    } catch (erro) {
+      return erro === motivo ? 'kv' : 'entrada';
+    }
+    return 'ok';
   })();
 
   let gravou = false;
@@ -60,12 +48,16 @@ export async function guardar(
     gravou = true;
   } catch (erro) {
     erroPut = erro;
-    // O KV parou de ler: libera a bomba, que pode estar esperando um write.
-    await Promise.allSettled([escritor.abort(erro), leitor.cancel(erro)]);
-    calar();
+    // O KV parou: solta o tubo (preso numa escrita) ou o fechamento (preso esperando leitura).
+    parar.abort(motivo);
+    ponte.writable.abort(motivo).catch(() => undefined);
   }
-  await bomba;
-  if (tamanhoErrado) return 'tamanho_errado';
+  const fim = await tubo;
+  if (fim === 'entrada') return 'tamanho_errado';
+  // Corpo que termina antes do Content-Length pode fechar o tubo sem erro e chegar ao put só como a recusa do
+  // runtime à contagem de bytes (visto no Miniflare). Só a mensagem distingue isso de uma falha do KV; se o texto
+  // mudar, a resposta vira 503 em vez de 400, e nada é gravado do mesmo jeito.
+  if (!gravou && erroPut instanceof Error && /FixedLengthStream/.test(erroPut.message)) return 'tamanho_errado';
   if (gravou) return 'ok';
   console.error('anexos: falha ao guardar', erroPut);
   return 'falha';
