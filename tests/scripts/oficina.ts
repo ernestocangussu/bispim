@@ -77,6 +77,11 @@ export interface Cenario {
   entrada?: string;
   /** Na etapa parada, o sinal vira saída 0 (como uma ferramenta que trata o Ctrl+C). */
   sinalViraSucesso?: boolean;
+  /**
+   * Conteúdo do wrangler.jsonc, gravado num commit novo na branch atual antes do comando (a pasta fica limpa). Na main,
+   * o commit também vai para o origin, para a main local e a do GitHub continuarem iguais.
+   */
+  wrangler?: string;
 }
 
 export interface Chamada {
@@ -344,6 +349,11 @@ export async function iniciar(
   if (c.branch === null) await git(projeto, 'checkout', '--quiet', '--detach');
   else if (c.branch !== 'main') await git(projeto, 'switch', '--quiet', '-c', c.branch);
   if (c.remotoDiferente) await git(origin, 'update-ref', 'refs/heads/main', m.shaOutro);
+  if (c.wrangler !== undefined) {
+    await writeFile(path.join(projeto, 'wrangler.jsonc'), c.wrangler);
+    await git(projeto, 'commit', '--quiet', '-am', 'wrangler.jsonc do cenário');
+    if (c.branch === 'main' && !c.gitSemRede) await git(projeto, 'push', '--quiet', 'origin', 'main');
+  }
   if (c.mudanca) await appendFile(path.join(projeto, c.mudanca), 'mudança sem commit');
   await writeFile(path.join(projeto, '.dev.vars'), 'ORIGIN=http://localhost:8787\n');
   if (c.gitFalha) await rm(path.join(projeto, '.git'), { recursive: true });

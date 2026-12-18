@@ -91,7 +91,26 @@ export function jsoncParaJson(texto: string): string {
       i++;
     } else saida += c;
   }
-  return saida.replace(/,(\s*[}\]])/g, '$1');
+  return semVirgulasFinais(saida);
+}
+
+/** Tira as vírgulas finais (antes de `}` ou `]`) que estão fora das aspas. O texto já vem sem comentários. */
+function semVirgulasFinais(texto: string): string {
+  const fecha = /\s*[}\]]/y;
+  let saida = '';
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!;
+    if (c === '"') {
+      let fim = i + 1;
+      while (fim < texto.length && texto[fim] !== '"') fim += texto[fim] === '\\' ? 2 : 1;
+      saida += texto.slice(i, fim + 1);
+      i = fim;
+    } else {
+      fecha.lastIndex = i + 1;
+      if (c !== ',' || !fecha.test(texto)) saida += c;
+    }
+  }
+  return saida;
 }
 
 /** Id do namespace KV ligado ao binding ANEXOS num ambiente do wrangler.jsonc; null se não houver. */
@@ -111,6 +130,10 @@ export function motivosDaConfiguracao(config: unknown): string[] {
   const producao = idDosAnexos(config);
   const teste = idDosAnexos((config as { env?: { teste?: unknown } } | undefined)?.env?.teste);
   if (!producao || !teste) return ['o wrangler.jsonc precisa de um namespace KV ANEXOS na produção e no teste.'];
+  // Ids provisórios (000000…) são de exemplo: publicar com eles falharia ou apontaria para o namespace errado.
+  const provisorios = [producao, teste].filter((id) => id.startsWith('000000'));
+  if (provisorios.length > 0)
+    return ['o wrangler.jsonc ainda tem um id provisório (000000…) no namespace KV ANEXOS; ponha o id real.'];
   if (producao === teste)
     return ['o namespace KV ANEXOS da produção e o do teste são o mesmo; precisam ser diferentes.'];
   return [];

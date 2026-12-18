@@ -254,7 +254,8 @@ export interface Cenario {
 /** Viagem com criador, autor (membro), outro membro, ex-membro, estranho e alguém sem sessão. */
 export async function cenario(e: Env = env): Promise<Cenario> {
   const criador = await pessoa('Criador', e);
-  const viagem = await criador.criarViagem('Lisboa', '2027-02-01', '2027-02-20');
+  // P96: a viagem cobre as datas das reservas do C6 e do B1 (14 e 15/01), para o B2 não decidir esses testes.
+  const viagem = await criador.criarViagem('Lisboa', '2027-01-10', '2027-01-20');
   const autor = await entrarPor(criador, viagem, await pessoa('Autor', e));
   const outro = await entrarPor(criador, viagem, await pessoa('Outro', e));
   const ex = await entrarPor(criador, viagem, await pessoa('Ex', e));

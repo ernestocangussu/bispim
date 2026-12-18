@@ -22,6 +22,7 @@ import {
 import type { Usuario } from './conta';
 import { formatarData } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
+import { Reservas } from './Reservas';
 import { navegar, useLocal } from './rota';
 import { esquecerViagem } from './useViagens';
 import { Botao, Confirmacao, focoAtual, focoPerdido, Link, seletorDe, useFoco, useMensagens, useTrava } from './ui';
@@ -542,6 +543,17 @@ export function DetalheViagem({ id, admin, usuario, aoMudar }: Props) {
             aoSalvar={salvar}
           />
         </Secao>
+      )}
+
+      {admin && (
+        <Reservas
+          viagemId={id}
+          conta={conta}
+          membros={v.membros}
+          aoPerderViagem={() => {
+            void reler();
+          }}
+        />
       )}
 
       <Secao titulo={textos.viagem.membros(v.membros.length)}>
