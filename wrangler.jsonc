@@ -38,10 +38,9 @@
     },
   ],
   // Anexos das reservas (F03): um namespace do Workers KV por ambiente. O Worker só o acessa por src/worker/arquivos.ts.
-  // PROVISÓRIO: os ids abaixo (produção e teste) ainda não são namespaces reais. Antes da primeira publicação, crie
-  // os dois com `wrangler kv namespace create` e troque os ids por PR. Os dois precisam ser diferentes
+  // Namespace "bispim-anexos" (produção). O de teste é outro, "bispim-anexos-teste"; os dois precisam ser diferentes
   // (scripts/publicar.ts confere).
-  "kv_namespaces": [{ "binding": "ANEXOS", "id": "00000000000000000000000000000f03" }],
+  "kv_namespaces": [{ "binding": "ANEXOS", "id": "c30b288662c14a6fb9696884730b705d" }],
   // Teto da soma dos anexos neste ambiente, em MiB. O KV gratuito tem 1 GB por conta, dividido com o teste (150).
   "vars": { "ANEXOS_MAX_MB": 600 },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
@@ -83,8 +82,8 @@
           "migrations_dir": "migrations",
         },
       ],
-      // PROVISÓRIO, como o da produção: troque pelo id do namespace de teste quando ele for criado.
-      "kv_namespaces": [{ "binding": "ANEXOS", "id": "00000000000000000000000000001f03" }],
+      // Namespace "bispim-anexos-teste".
+      "kv_namespaces": [{ "binding": "ANEXOS", "id": "0d9a3c3fb118498d9fd8e38c14e1277a" }],
       "vars": { "ANEXOS_MAX_MB": 150 },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [
