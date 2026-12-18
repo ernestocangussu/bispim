@@ -30,10 +30,10 @@ export const exigirOrigem: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   await next();
 };
 
-/** Nenhuma resposta fica em cache, nem as de erro. */
+/** Nenhuma resposta fica em cache, nem as de erro. Uma rota pode pôr um valor próprio, desde que tenha no-store. */
 export const semCache: MiddlewareHandler = async (c, next) => {
   await next();
-  c.header('cache-control', 'no-store');
+  if (!/\bno-store\b/.test(c.res.headers.get('cache-control') ?? '')) c.header('cache-control', 'no-store');
 };
 
 /** Corpo JSON, se for um objeto e couber no limite (em caracteres); null se não. */
@@ -58,8 +58,9 @@ const CORPO_COM_NOME_MAX = 10_000;
 export async function lerCampos<Campo extends string>(
   req: Request,
   campos: readonly Campo[],
+  max = CORPO_COM_NOME_MAX,
 ): Promise<Partial<Record<Campo, unknown>> | null> {
-  const corpo = await lerCorpo(req, CORPO_COM_NOME_MAX);
+  const corpo = await lerCorpo(req, max);
   if (!corpo || !Object.keys(corpo).every((c) => (campos as readonly string[]).includes(c))) return null;
   return corpo as Partial<Record<Campo, unknown>>;
 }

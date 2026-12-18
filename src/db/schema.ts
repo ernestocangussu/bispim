@@ -168,5 +168,81 @@ export const recuperacao = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.tipo] })],
 );
 
+// Reserva (F03): voo, hotel, passeio... Horários guardados como digitados (hora local + fuso IANA) e em UTC (ms),
+// calculado no servidor; dia todo = 00:00 local.
+export const reserva = sqliteTable(
+  'reserva',
+  {
+    id: text('id').primaryKey(),
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    criadoPor: text('criado_por')
+      .notNull()
+      .references(() => user.id),
+    tipo: text('tipo').notNull(),
+    titulo: text('titulo').notNull(),
+    inicioLocal: text('inicio_local').notNull(),
+    inicioFuso: text('inicio_fuso').notNull(),
+    inicioUtc: integer('inicio_utc').notNull(),
+    // Os três nulos ou os três preenchidos.
+    fimLocal: text('fim_local'),
+    fimFuso: text('fim_fuso'),
+    fimUtc: integer('fim_utc'),
+    origem: text('origem'),
+    destino: text('destino'),
+    localizador: text('localizador'),
+    detalhes: text('detalhes'),
+    criadoEm: integer('criado_em').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+  },
+  (t) => [
+    index('reserva_viagem_inicio_idx').on(t.viagemId, t.inicioUtc),
+    index('reserva_criado_por_idx').on(t.criadoPor),
+  ],
+);
+
+// "Para quem" é a reserva. Sem linhas = o grupo todo.
+export const reservaPessoa = sqliteTable(
+  'reserva_pessoa',
+  {
+    reservaId: text('reserva_id')
+      .notNull()
+      .references(() => reserva.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id),
+  },
+  (t) => [primaryKey({ columns: [t.reservaId, t.userId] }), index('reserva_pessoa_user_id_idx').on(t.userId)],
+);
+
+// Anexo de uma reserva (F03). O arquivo fica no KV (binding ANEXOS) com a chave `chave`, que nunca sai na API.
+// O D1 é a fonte da verdade: chave no KV sem linha aqui não é visível para ninguém.
+export const anexo = sqliteTable(
+  'anexo',
+  {
+    id: text('id').primaryKey(),
+    reservaId: text('reserva_id')
+      .notNull()
+      .references(() => reserva.id, { onDelete: 'cascade' }),
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    chave: text('chave').notNull().unique(),
+    nome: text('nome').notNull(),
+    tipo: text('tipo').notNull(),
+    tamanho: integer('tamanho').notNull(),
+    enviadoPor: text('enviado_por')
+      .notNull()
+      .references(() => user.id),
+    criadoEm: integer('criado_em').notNull(),
+  },
+  (t) => [
+    index('anexo_reserva_id_idx').on(t.reservaId),
+    // Com `tamanho`, o índice cobre a soma por viagem e a soma do ambiente (que o percorre inteiro, sem ler a tabela).
+    index('anexo_viagem_id_tamanho_idx').on(t.viagemId, t.tamanho),
+  ],
+);
+
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

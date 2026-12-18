@@ -11,7 +11,7 @@
 // Roda direto no Node (>= 22.18), sem compilar: só sintaxe TypeScript que o Node apaga.
 // Importar este arquivo não executa nada.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,50 @@ export function situacaoDoCi(resposta: unknown): EstadoPublicacao['ci'] {
   if (exigidos.some((c) => c.status === 'completed' && c.conclusion !== 'success')) return 'vermelho';
   if (exigidos.some((c) => c.status !== 'completed')) return 'pendente';
   return CHECKS_EXIGIDOS.every((nome) => exigidos.some((c) => c.name === nome)) ? 'verde' : 'desconhecido';
+}
+
+/** Texto JSONC (comentários e vírgulas finais) como JSON. Os textos entre aspas passam intactos. */
+export function jsoncParaJson(texto: string): string {
+  let saida = '';
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!;
+    if (c === '"') {
+      let fim = i + 1;
+      while (fim < texto.length && texto[fim] !== '"') fim += texto[fim] === '\\' ? 2 : 1;
+      saida += texto.slice(i, fim + 1);
+      i = fim;
+    } else if (c === '/' && texto[i + 1] === '/') {
+      while (i < texto.length && texto[i] !== '\n') i++;
+      saida += '\n';
+    } else if (c === '/' && texto[i + 1] === '*') {
+      i = texto.indexOf('*/', i + 2);
+      if (i < 0) break;
+      i++;
+    } else saida += c;
+  }
+  return saida.replace(/,(\s*[}\]])/g, '$1');
+}
+
+/** Id do namespace KV ligado ao binding ANEXOS num ambiente do wrangler.jsonc; null se não houver. */
+function idDosAnexos(ambiente: unknown): string | null {
+  const lista = (ambiente as { kv_namespaces?: unknown } | undefined)?.kv_namespaces;
+  if (!Array.isArray(lista)) return null;
+  const ligados = (lista as { binding?: unknown; id?: unknown }[]).filter((kv) => kv?.binding === 'ANEXOS');
+  return ligados.length === 1 && typeof ligados[0]!.id === 'string' && ligados[0]!.id ? ligados[0]!.id : null;
+}
+
+/**
+ * Motivos para não publicar pela configuração (wrangler.jsonc já lido como objeto): o binding ANEXOS (F03) precisa
+ * existir na produção e no teste, com namespaces diferentes. Com o mesmo, o teste gravaria e apagaria os anexos da
+ * produção. Lista vazia = pode publicar.
+ */
+export function motivosDaConfiguracao(config: unknown): string[] {
+  const producao = idDosAnexos(config);
+  const teste = idDosAnexos((config as { env?: { teste?: unknown } } | undefined)?.env?.teste);
+  if (!producao || !teste) return ['o wrangler.jsonc precisa de um namespace KV ANEXOS na produção e no teste.'];
+  if (producao === teste)
+    return ['o namespace KV ANEXOS da produção e o do teste são o mesmo; precisam ser diferentes.'];
+  return [];
 }
 
 /** Função, e não constante: importar o módulo não calcula nada. */
@@ -280,6 +324,22 @@ async function publicar(alvo: Alvo): Promise<number> {
       { cwd: raiz(), grupo: true },
     );
     if (!registrada) return false;
+
+    // A configuração conferida é a do commit publicado, na cópia.
+    let configuracao: string[];
+    try {
+      configuracao = motivosDaConfiguracao(
+        JSON.parse(jsoncParaJson(readFileSync(join(pasta, 'wrangler.jsonc'), 'utf8'))),
+      );
+    } catch {
+      configuracao = ['não foi possível ler o wrangler.jsonc.'];
+    }
+    if (configuracao.length > 0) {
+      console.error(`\n${comando}: nada foi publicado.`);
+      for (const motivo of configuracao) console.error(`  - ${motivo}`);
+      return false;
+    }
+
     if (!(await npm('dependências', ['ci']))) return false;
     if (!(await npm('checagens', ['run', 'check']))) return false;
     if (!(await npm('build', ['run', build]))) return false;

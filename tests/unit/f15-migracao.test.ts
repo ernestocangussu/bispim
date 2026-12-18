@@ -3,8 +3,9 @@ import { expect, it } from 'vitest';
 import { Aparelho } from './aparelho';
 import { consulta, criarConvite } from './helpers';
 
-// Migrações 0002 e 0003 sobre um banco que já tem contas. As contas são criadas pelo app, com passkeys de verdade;
-// depois o esquema volta ao da 0001 (a 0002 e a 0003 só acrescentam tabelas e colunas) e elas são aplicadas de novo.
+// Migrações 0002 em diante sobre um banco que já tem contas. As contas são criadas pelo app, com passkeys de verdade;
+// depois o esquema volta ao da 0001 (as migrações seguintes só acrescentam tabelas e colunas) e elas são aplicadas de
+// novo. As tabelas da F03 (0004) também saem, para que nenhuma migração precise ser reaplicável sobre si mesma.
 
 const TABELAS = ['user', 'session', 'account', 'verification', 'passkey', 'convite'];
 async function dados() {
@@ -15,11 +16,11 @@ async function dados() {
 const esquema = async () =>
   (
     await env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE name LIKE 'recuperacao%' OR name IN ('viagem', 'membro')",
+      "SELECT name FROM sqlite_master WHERE name LIKE 'recuperacao%' OR name IN ('viagem', 'membro', 'reserva', 'reserva_pessoa', 'anexo')",
     ).all<{ name: string }>()
   ).results;
 
-it('migrações 0002 e 0003: preservam usuários, passkeys, sessões e convites; as contas antigas entram, geram código e recuperam, e o convite antigo ainda cria conta', async () => {
+it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites; as contas antigas entram, geram código e recuperam, e o convite antigo ainda cria conta', async () => {
   const nome0002 = env.TEST_MIGRATIONS.map((m) => m.name).find((n) => n.startsWith('0002'));
   expect(nome0002).toBeDefined();
   const ana = new Aparelho();
@@ -31,6 +32,9 @@ it('migrações 0002 e 0003: preservam usuários, passkeys, sessões e convites;
 
   // Volta ao esquema da 0001.
   for (const c of [
+    'DROP TABLE anexo',
+    'DROP TABLE reserva_pessoa',
+    'DROP TABLE reserva',
     'DROP INDEX convite_viagem_id_idx',
     'DROP INDEX convite_usado_por_idx',
     'DROP INDEX convite_criado_por_idx',

@@ -1,0 +1,256 @@
+// Rotas /api/viagens/:id/reservas (F03). Registradas no roteador das viagens, que já aplica semCache, exigirOrigem e
+// exigirSessao (com o X-Conta), nesta ordem, antes do corpo e da permissão.
+import type { Context, Hono } from 'hono';
+import { conferirNome } from '../shared/nome';
+import {
+  ARQUIVO_MAX_BYTES,
+  BYTES_POR_MB,
+  contarTexto,
+  DETALHES_MAX,
+  LOCAL_MAX,
+  LOCALIZADOR_MAX,
+  localParaUtc,
+  nomeDeArquivoValido,
+  PESSOAS_MAX,
+  TIPOS_ARQUIVO,
+  TIPOS_RESERVA,
+  tipoDoArquivo,
+  TITULO_MAX,
+  type TipoReserva,
+} from '../shared/reserva';
+import { apagar, guardar, ler } from './arquivos';
+import { lerCampos, type ComSessao } from './pedido';
+import {
+  abrirAnexo,
+  conferirAnexo,
+  criarReserva,
+  editarReserva,
+  excluirAnexo,
+  excluirReserva,
+  listarReservas,
+  registrarAnexo,
+  type DadosReserva,
+  type Ponta,
+  type RecusaReserva,
+} from './reservas';
+
+const STATUS = {
+  nao_encontrado: 404,
+  sem_permissao: 403,
+  datas_invalidas: 400,
+  pessoas_invalidas: 400,
+  limite_de_reservas: 409,
+  limite_de_anexos: 409,
+  espaco_da_viagem: 409,
+  espaco_esgotado: 507,
+} as const satisfies Record<RecusaReserva, number>;
+
+type C = Context<ComSessao>;
+
+const recusar = (c: C, erro: RecusaReserva) => c.json({ erro }, STATUS[erro]);
+
+/** Roda a tarefa depois da resposta. Sem contexto de execução (chamada direta ao app), roda sem esperar. */
+function depois(c: C, tarefa: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(tarefa);
+  } catch {
+    void tarefa;
+  }
+}
+
+/** Apaga as chaves no KV depois da resposta; as falhas vão para o log (arquivos.ts). */
+export const apagarDepois = (c: C, chaves: string[]) => {
+  if (chaves.length > 0) depois(c, apagar(c.env.ANEXOS, chaves));
+};
+
+/** Teto da soma dos anexos no ambiente, em bytes. Sem um número válido em ANEXOS_MAX_MB, nada é aceito. */
+function tetoDoAmbiente(env: Env): number {
+  const mb = Number(env.ANEXOS_MAX_MB);
+  return Number.isFinite(mb) && mb > 0 ? mb * BYTES_POR_MB : 0;
+}
+
+// ---- Corpo da reserva ----
+
+type ErroDeDados =
+  | 'corpo_invalido'
+  | 'tipo_invalido'
+  | 'titulo_invalido'
+  | 'datas_invalidas'
+  | 'hora_inexistente'
+  | 'texto_longo'
+  | 'pessoas_invalidas';
+
+const CAMPOS = ['tipo', 'titulo', 'inicio', 'fim', 'origem', 'destino', 'localizador', 'detalhes', 'pessoas'] as const;
+const TEXTOS = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX } as const;
+// Folga para um texto longo demais ainda receber texto_longo, e não corpo_invalido.
+const CORPO_RESERVA_MAX = 60_000;
+
+/** `{local, fuso}` com a hora convertida para UTC. */
+function lerPonta(bruto: unknown): Ponta | ErroDeDados {
+  if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) return 'datas_invalidas';
+  if (!Object.keys(bruto).every((k) => k === 'local' || k === 'fuso')) return 'corpo_invalido';
+  const { local, fuso } = bruto as { local?: unknown; fuso?: unknown };
+  if (typeof local !== 'string' || typeof fuso !== 'string') return 'datas_invalidas';
+  const utc = localParaUtc(local, fuso);
+  if (utc === null) return 'datas_invalidas';
+  if (utc === 'hora_inexistente') return 'hora_inexistente';
+  return { local, fuso, utc };
+}
+
+/** Confere os campos presentes. No POST, tipo, título e início são obrigatórios. */
+async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva | ErroDeDados> {
+  const corpo = await lerCampos(req, CAMPOS, CORPO_RESERVA_MAX);
+  if (!corpo) return 'corpo_invalido';
+  const dados: DadosReserva = {};
+  if (corpo.tipo !== undefined || criando) {
+    if (!TIPOS_RESERVA.includes(corpo.tipo as TipoReserva)) return 'tipo_invalido';
+    dados.tipo = corpo.tipo as TipoReserva;
+  }
+  if (corpo.titulo !== undefined || criando) {
+    const titulo = conferirNome(corpo.titulo, TITULO_MAX);
+    if (!('nome' in titulo)) return 'titulo_invalido';
+    dados.titulo = titulo.nome;
+  }
+  if (corpo.inicio !== undefined || criando) {
+    const inicio = lerPonta(corpo.inicio);
+    if (typeof inicio === 'string') return inicio;
+    dados.inicio = inicio;
+  }
+  if (corpo.fim !== undefined) {
+    if (corpo.fim === null) dados.fim = null;
+    else {
+      const fim = lerPonta(corpo.fim);
+      if (typeof fim === 'string') return fim;
+      dados.fim = fim;
+    }
+  }
+  // Com as duas pontas no pedido, confere aqui; com uma só, no UPDATE (reservas.ts).
+  if (dados.inicio && dados.fim && dados.fim.utc < dados.inicio.utc) return 'datas_invalidas';
+  for (const [campo, max] of Object.entries(TEXTOS) as [keyof typeof TEXTOS, number][]) {
+    const valor = corpo[campo];
+    if (valor === undefined) continue;
+    if (valor !== null && typeof valor !== 'string') return 'corpo_invalido';
+    const texto = valor?.trim() || null;
+    if (texto !== null && contarTexto(texto, max) > max) return 'texto_longo';
+    dados[campo] = texto;
+  }
+  if (corpo.pessoas !== undefined) {
+    const pessoas = corpo.pessoas ?? [];
+    if (
+      !Array.isArray(pessoas) ||
+      pessoas.length > PESSOAS_MAX ||
+      !pessoas.every((p) => typeof p === 'string') ||
+      new Set(pessoas).size !== pessoas.length
+    ) {
+      return 'pessoas_invalidas';
+    }
+    dados.pessoas = pessoas as string[];
+  }
+  return dados;
+}
+
+// ---- Download ----
+
+/** Percent-encoding da RFC 5987, inclusive os caracteres que o encodeURIComponent deixa passar. */
+const rfc5987 = (nome: string) =>
+  encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+export function registrarRotasReservas(rotas: Hono<ComSessao>) {
+  const ids = (c: C) => [c.req.param('id')!, c.get('userId')] as const;
+
+  rotas.get('/:id/reservas', async (c) => {
+    const lista = await listarReservas(c.env.DB, ...ids(c));
+    return lista ? c.json(lista) : recusar(c, 'nao_encontrado');
+  });
+
+  rotas.post('/:id/reservas', async (c) => {
+    const dados = await lerReserva(c.req.raw, true);
+    if (typeof dados === 'string') return c.json({ erro: dados }, 400);
+    const { tipo, titulo, inicio } = dados;
+    const criada = await criarReserva(c.env.DB, ...ids(c), { ...dados, tipo: tipo!, titulo: titulo!, inicio: inicio! });
+    return typeof criada === 'string' ? recusar(c, criada) : c.json(criada, 201);
+  });
+
+  rotas.patch('/:id/reservas/:reservaId', async (c) => {
+    const dados = await lerReserva(c.req.raw, false);
+    if (typeof dados === 'string') return c.json({ erro: dados }, 400);
+    const recusa = await editarReserva(c.env.DB, ...ids(c), c.req.param('reservaId'), dados);
+    return recusa ? recusar(c, recusa) : c.json({ ok: true });
+  });
+
+  rotas.delete('/:id/reservas/:reservaId', async (c) => {
+    const resultado = await excluirReserva(c.env.DB, ...ids(c), c.req.param('reservaId'));
+    if (typeof resultado === 'string') return recusar(c, resultado);
+    apagarDepois(c, resultado.chaves);
+    return c.body(null, 204);
+  });
+
+  rotas.post('/:id/reservas/:reservaId/anexos', async (c) => {
+    const nome = c.req.query('nome');
+    if (!nomeDeArquivoValido(nome)) return c.json({ erro: 'nome_de_arquivo_invalido' }, 400);
+    const tipo = tipoDoArquivo(nome);
+    if (!tipo) return c.json({ erro: 'tipo_de_arquivo' }, 400);
+    // O tamanho vem do Content-Length; os bytes recebidos são contados no caminho para o KV (arquivos.ts).
+    const declarado = c.req.header('content-length');
+    if (declarado === undefined || !/^\d{1,15}$/.test(declarado)) return c.json({ erro: 'tamanho_ausente' }, 411);
+    const tamanho = Number(declarado);
+    if (tamanho > ARQUIVO_MAX_BYTES) return c.json({ erro: 'arquivo_grande' }, 413);
+    if (tamanho === 0) return c.json({ erro: 'arquivo_vazio' }, 400);
+    const corpo = c.req.raw.body;
+    if (!corpo) return c.json({ erro: 'tamanho_errado' }, 400);
+
+    const [viagemId, userId] = ids(c);
+    const reservaId = c.req.param('reservaId');
+    const teto = tetoDoAmbiente(c.env);
+    const antes = await conferirAnexo(c.env.DB, viagemId, userId, reservaId, tamanho, teto);
+    if (antes) return recusar(c, antes);
+
+    const anexo = { id: crypto.randomUUID(), chave: crypto.randomUUID(), nome, tipo, tamanho };
+    const guardado = await guardar(c.env.ANEXOS, anexo.chave, corpo, tamanho);
+    if (guardado !== 'ok') {
+      // O KV não deve ter gravado um fluxo interrompido; apagar garante, antes da resposta.
+      await apagar(c.env.ANEXOS, [anexo.chave]);
+      return guardado === 'tamanho_errado'
+        ? c.json({ erro: 'tamanho_errado' }, 400)
+        : c.json({ erro: 'falha_ao_guardar' }, 503);
+    }
+
+    let recusa: RecusaReserva | null;
+    try {
+      recusa = await registrarAnexo(c.env.DB, viagemId, userId, reservaId, anexo, teto);
+    } catch (erro) {
+      await apagar(c.env.ANEXOS, [anexo.chave]);
+      throw erro;
+    }
+    if (recusa) {
+      // Reserva apagada, permissão perdida ou limite atingido durante o envio: o arquivo sai na hora.
+      await apagar(c.env.ANEXOS, [anexo.chave]);
+      return recusar(c, recusa);
+    }
+    return c.json({ id: anexo.id, nome, tipo, tamanho }, 201);
+  });
+
+  rotas.get('/:id/reservas/:reservaId/anexos/:anexoId', async (c) => {
+    const anexo = await abrirAnexo(c.env.DB, ...ids(c), c.req.param('reservaId'), c.req.param('anexoId'));
+    if (!anexo) return recusar(c, 'nao_encontrado');
+    // Linha no D1 sem o arquivo no KV: ainda não chegou a este local (consistência do KV), ou se perdeu.
+    const corpo = await ler(c.env.ANEXOS, anexo.chave);
+    if (!corpo) return c.json({ erro: 'anexo_indisponivel' }, 503);
+    return new Response(corpo, {
+      headers: {
+        'content-type': TIPOS_ARQUIVO[anexo.tipo].contentType,
+        'content-disposition': `attachment; filename*=UTF-8''${rfc5987(anexo.nome)}`,
+        'content-security-policy': "sandbox; default-src 'none'",
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, no-store',
+      },
+    });
+  });
+
+  rotas.delete('/:id/reservas/:reservaId/anexos/:anexoId', async (c) => {
+    const resultado = await excluirAnexo(c.env.DB, ...ids(c), c.req.param('reservaId'), c.req.param('anexoId'));
+    if (typeof resultado === 'string') return recusar(c, resultado);
+    apagarDepois(c, resultado.chaves);
+    return c.body(null, 204);
+  });
+}

@@ -1,0 +1,475 @@
+// Reservas e anexos (F03). Como na F14, a permissão é conferida no mesmo SQL que lê ou grava: nas escritas, a
+// primeira consulta do batch só explica a recusa; quem decide é a condição de cada comando.
+// Parâmetros fixos em todos os comandos: ?1 viagem, ?2 quem pede, ?3 reserva, ?4 lista "para quem" (JSON) ou anexo.
+import {
+  ANEXOS_POR_RESERVA_MAX,
+  ANEXOS_POR_VIAGEM_MAX,
+  ESPACO_POR_VIAGEM_BYTES,
+  RESERVAS_POR_VIAGEM_MAX,
+  type TipoArquivo,
+  type TipoReserva,
+} from '../shared/reserva';
+import { AGORA } from './convite';
+import { ACESSO, EU, mudou, primeira } from './viagens';
+
+export type RecusaReserva =
+  | 'nao_encontrado'
+  | 'sem_permissao'
+  | 'datas_invalidas'
+  | 'pessoas_invalidas'
+  | 'limite_de_reservas'
+  | 'limite_de_anexos'
+  | 'espaco_da_viagem'
+  | 'espaco_esgotado';
+
+/** Comando com os valores ?1..?N que ele usa: o D1 recusa valores além do maior índice do texto. */
+function comando(db: D1Database, sql: string, valores: unknown[]) {
+  let maior = 0;
+  for (const [, n] of sql.matchAll(/\?(\d+)/g)) maior = Math.max(maior, Number(n));
+  return db.prepare(sql).bind(...valores.slice(0, maior).map((v) => (v === undefined ? null : v)));
+}
+
+/** A reserva `r` está nesta viagem e quem pede (?2) é o criador da viagem ou o autor dela, membro ativo. */
+const POSSO_EDITAR = `EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR r.criado_por = ?2))`;
+/** Membro ativo, linha a linha. */
+const ATIVO = (userId: string) =>
+  `EXISTS (SELECT 1 FROM membro m WHERE m.viagem_id = ?1 AND m.user_id = ${userId} AND m.saiu_em IS NULL)`;
+/** Cada id de ?4 é membro ativo ou já está em "para quem" da reserva ?3. */
+const PESSOAS_OK = `((SELECT count(*) FROM json_each(?4) j WHERE ${ATIVO('j.value')}
+    OR EXISTS (SELECT 1 FROM reserva_pessoa rp WHERE rp.reserva_id = ?3 AND rp.user_id = j.value))
+  = json_array_length(?4))`;
+/** Acesso de ?2 à viagem ?1, com a reserva ?3 dela em `r` (nula se não existe). Sem linha: 404. */
+const COM_RESERVA = `${EU} LEFT JOIN reserva r ON r.id = ?3 AND r.viagem_id = v.id WHERE v.id = ?1`;
+
+interface Diagnostico {
+  criador: number;
+  existe: number;
+  autor: number | null;
+}
+
+/** 404 se a viagem ou a reserva não existem para quem pede; 403 se ela não edita a reserva. */
+function recusaDeEdicao(d: Diagnostico | undefined): RecusaReserva | null {
+  if (!d || !d.existe) return 'nao_encontrado';
+  return d.criador || d.autor ? null : 'sem_permissao';
+}
+
+const DIAGNOSTICO = `v.criador_id = ?2 AS criador, r.id IS NOT NULL AS existe, r.criado_por = ?2 AS autor`;
+
+// ---- Reservas ----
+
+export interface Ponta {
+  local: string;
+  fuso: string;
+  utc: number;
+}
+
+export interface DadosReserva {
+  tipo?: TipoReserva;
+  titulo?: string;
+  inicio?: Ponta;
+  fim?: Ponta | null;
+  origem?: string | null;
+  destino?: string | null;
+  localizador?: string | null;
+  detalhes?: string | null;
+  pessoas?: string[];
+}
+
+interface LinhaReserva {
+  id: string;
+  tipo: TipoReserva;
+  titulo: string;
+  inicioLocal: string;
+  inicioFuso: string;
+  inicioUtc: number;
+  fimLocal: string | null;
+  fimFuso: string | null;
+  fimUtc: number | null;
+  origem: string | null;
+  destino: string | null;
+  localizador: string | null;
+  detalhes: string | null;
+  autorId: string;
+  autorNome: string;
+  autorAtivo: number;
+}
+
+interface PessoaDaReserva {
+  reservaId: string;
+  id: string;
+  nome: string;
+  ativo: number;
+}
+
+interface AnexoDaLista {
+  reservaId: string;
+  id: string;
+  nome: string;
+  tipo: TipoArquivo;
+  tamanho: number;
+}
+
+/** Reservas da viagem, na ordem da spec; null se a pessoa não é membro ativo. */
+export async function listarReservas(db: D1Database, viagemId: string, userId: string) {
+  const valores = [viagemId, userId];
+  const [acesso, reservas, pessoas, anexos] = await db.batch([
+    comando(db, `SELECT v.criador_id = ?2 AS criador FROM ${ACESSO}`, valores),
+    comando(
+      db,
+      `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
+         r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
+         r.destino, r.localizador, r.detalhes, r.criado_por AS autorId, u.name AS autorNome,
+         ${ATIVO('r.criado_por')} AS autorAtivo
+       FROM reserva r JOIN "user" u ON u.id = r.criado_por
+       WHERE r.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
+       ORDER BY r.inicio_utc, length(r.inicio_local) > 10, r.id`,
+      valores,
+    ),
+    comando(
+      db,
+      `SELECT rp.reserva_id AS reservaId, u.id, u.name AS nome, ${ATIVO('u.id')} AS ativo
+       FROM reserva r JOIN reserva_pessoa rp ON rp.reserva_id = r.id JOIN "user" u ON u.id = rp.user_id
+       WHERE r.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
+       ORDER BY u.name, u.id`,
+      valores,
+    ),
+    comando(
+      db,
+      `SELECT a.reserva_id AS reservaId, a.id, a.nome, a.tipo, a.tamanho FROM anexo a
+       WHERE a.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
+       ORDER BY a.criado_em, a.id`,
+      valores,
+    ),
+  ]);
+  const eu = primeira<{ criador: number }>(acesso);
+  if (!eu) return null;
+  const porReserva = <T extends { reservaId: string }>(linhas: T[]) => {
+    const mapa = new Map<string, Omit<T, 'reservaId'>[]>();
+    for (const { reservaId, ...resto } of linhas) {
+      const lista = mapa.get(reservaId) ?? [];
+      lista.push(resto);
+      mapa.set(reservaId, lista);
+    }
+    return mapa;
+  };
+  const pessoasPor = porReserva(pessoas?.results as unknown as PessoaDaReserva[]);
+  const anexosPor = porReserva(anexos?.results as unknown as AnexoDaLista[]);
+  return (reservas?.results as unknown as LinhaReserva[]).map((r) => ({
+    id: r.id,
+    tipo: r.tipo,
+    titulo: r.titulo,
+    inicio: { local: r.inicioLocal, fuso: r.inicioFuso, utc: r.inicioUtc },
+    fim:
+      r.fimLocal !== null && r.fimFuso !== null && r.fimUtc !== null
+        ? { local: r.fimLocal, fuso: r.fimFuso, utc: r.fimUtc }
+        : null,
+    origem: r.origem,
+    destino: r.destino,
+    localizador: r.localizador,
+    detalhes: r.detalhes,
+    pessoas: (pessoasPor.get(r.id) ?? []).map((p) => ({ id: p.id, nome: p.nome, ativo: !!p.ativo })),
+    criadoPor: { id: r.autorId, nome: r.autorNome, ativo: !!r.autorAtivo },
+    podeEditar: !!eu.criador || r.autorId === userId,
+    anexos: anexosPor.get(r.id) ?? [],
+  }));
+}
+
+/** Id da reserva nova, ou a recusa. `dados` já vem conferido, com tipo, título e início. */
+export async function criarReserva(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  dados: DadosReserva & Required<Pick<DadosReserva, 'tipo' | 'titulo' | 'inicio'>>,
+): Promise<{ id: string } | RecusaReserva> {
+  const id = crypto.randomUUID();
+  const { inicio, fim } = dados;
+  const valores = [
+    viagemId,
+    userId,
+    id,
+    JSON.stringify(dados.pessoas ?? []),
+    dados.tipo,
+    dados.titulo,
+    inicio.local,
+    inicio.fuso,
+    inicio.utc,
+    fim?.local,
+    fim?.fuso,
+    fim?.utc,
+    dados.origem,
+    dados.destino,
+    dados.localizador,
+    dados.detalhes,
+  ];
+  const RESERVAS = `(SELECT count(*) FROM reserva WHERE viagem_id = ?1)`;
+  const [leitura, criada] = await db.batch([
+    comando(db, `SELECT ${RESERVAS} AS reservas, ${PESSOAS_OK} AS pessoasOk FROM ${ACESSO}`, valores),
+    comando(
+      db,
+      `INSERT INTO reserva (id, viagem_id, criado_por, tipo, titulo, inicio_local, inicio_fuso, inicio_utc, fim_local,
+         fim_fuso, fim_utc, origem, destino, localizador, detalhes, criado_em, atualizado_em)
+       SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ${AGORA}, ${AGORA}
+       WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX} AND ${PESSOAS_OK}`,
+      valores,
+    ),
+    // Só se a reserva acabou de ser criada neste batch.
+    comando(
+      db,
+      `INSERT INTO reserva_pessoa (reserva_id, user_id)
+       SELECT r.id, j.value FROM reserva r, json_each(?4) j WHERE r.id = ?3 AND r.viagem_id = ?1`,
+      valores,
+    ),
+  ]);
+  const d = primeira<{ reservas: number; pessoasOk: number }>(leitura);
+  if (!d) return 'nao_encontrado';
+  if (mudou(criada)) return { id };
+  if (d.reservas >= RESERVAS_POR_VIAGEM_MAX) return 'limite_de_reservas';
+  return 'pessoas_invalidas';
+}
+
+const COLUNAS = {
+  tipo: 'tipo',
+  titulo: 'titulo',
+  origem: 'origem',
+  destino: 'destino',
+  localizador: 'localizador',
+  detalhes: 'detalhes',
+} as const;
+
+/** Grava os campos presentes; `null` apaga um opcional; `pessoas` substitui a lista inteira. */
+export async function editarReserva(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+  edicao: DadosReserva,
+): Promise<RecusaReserva | null> {
+  const valores: unknown[] = [viagemId, userId, reservaId, JSON.stringify(edicao.pessoas ?? [])];
+  const valor = (v: unknown) => `?${valores.push(v)}`;
+  const sets: string[] = [];
+  for (const [campo, coluna] of Object.entries(COLUNAS) as [keyof typeof COLUNAS, string][]) {
+    if (edicao[campo] !== undefined) sets.push(`${coluna} = ${valor(edicao[campo])}`);
+  }
+  let novoInicio = 'r.inicio_utc';
+  if (edicao.inicio) {
+    const { local, fuso, utc } = edicao.inicio;
+    novoInicio = valor(utc);
+    sets.push(`inicio_local = ${valor(local)}`, `inicio_fuso = ${valor(fuso)}`, `inicio_utc = ${novoInicio}`);
+  }
+  let novoFim = 'r.fim_utc';
+  if (edicao.fim === null) {
+    novoFim = 'NULL';
+    sets.push('fim_local = NULL', 'fim_fuso = NULL', 'fim_utc = NULL');
+  } else if (edicao.fim) {
+    const { local, fuso, utc } = edicao.fim;
+    novoFim = valor(utc);
+    sets.push(`fim_local = ${valor(local)}`, `fim_fuso = ${valor(fuso)}`, `fim_utc = ${novoFim}`);
+  }
+  // Conferida aqui porque o pedido pode trazer só uma das pontas. Não muda com o UPDATE: cada ponta é a nova ou
+  // a gravada, que o UPDATE não toca.
+  const DATAS_OK = `(${novoFim} IS NULL OR ${novoFim} >= ${novoInicio})`;
+  const PODE = `${POSSO_EDITAR} AND ${DATAS_OK} AND ${PESSOAS_OK}`;
+  const comandos = [
+    comando(
+      db,
+      `SELECT ${DIAGNOSTICO}, ${DATAS_OK} AS datasOk, ${PESSOAS_OK} AS pessoasOk FROM ${COM_RESERVA}`,
+      valores,
+    ),
+    comando(
+      db,
+      `UPDATE reserva AS r SET ${[...sets, `atualizado_em = ${AGORA}`].join(', ')}
+       WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${PODE}`,
+      valores,
+    ),
+  ];
+  if (edicao.pessoas) {
+    // Primeiro acrescenta, depois tira quem saiu da lista: a condição "já está na lista" continua valendo para os
+    // ids pedidos. Com um id recusado, os três comandos não gravam nada.
+    comandos.push(
+      comando(
+        db,
+        `INSERT OR IGNORE INTO reserva_pessoa (reserva_id, user_id)
+         SELECT r.id, j.value FROM reserva r, json_each(?4) j WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${PODE}`,
+        valores,
+      ),
+      comando(
+        db,
+        `DELETE FROM reserva_pessoa AS fora WHERE fora.reserva_id = ?3
+           AND fora.user_id NOT IN (SELECT value FROM json_each(?4))
+           AND EXISTS (SELECT 1 FROM reserva r WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${PODE})`,
+        valores,
+      ),
+    );
+  }
+  const [leitura, gravou] = await db.batch(comandos);
+  const d = primeira<Diagnostico & { datasOk: number | null; pessoasOk: number }>(leitura);
+  const recusa = recusaDeEdicao(d);
+  if (recusa) return recusa;
+  if (mudou(gravou)) return null;
+  if (!d!.datasOk) return 'datas_invalidas';
+  return 'pessoas_invalidas';
+}
+
+/** Exclui a reserva e devolve as chaves no KV dos anexos dela, lidas com a mesma condição do DELETE. */
+export async function excluirReserva(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+): Promise<RecusaReserva | { chaves: string[] }> {
+  const valores = [viagemId, userId, reservaId];
+  const [leitura, anexos, apagou] = await db.batch([
+    comando(db, `SELECT ${DIAGNOSTICO} FROM ${COM_RESERVA}`, valores),
+    comando(
+      db,
+      `SELECT a.chave FROM reserva r JOIN anexo a ON a.reserva_id = r.id
+       WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${POSSO_EDITAR}`,
+      valores,
+    ),
+    comando(db, `DELETE FROM reserva AS r WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${POSSO_EDITAR}`, valores),
+  ]);
+  const recusa = recusaDeEdicao(primeira<Diagnostico>(leitura));
+  if (recusa) return recusa;
+  // Sem linha apagada (reserva excluída por outro pedido entre a leitura e o DELETE), não toca no KV.
+  if (!mudou(apagou)) return 'nao_encontrado';
+  return { chaves: (anexos?.results as { chave: string }[]).map((a) => a.chave) };
+}
+
+// ---- Anexos ----
+
+export interface NovoAnexo {
+  id: string;
+  chave: string;
+  nome: string;
+  tipo: TipoArquivo;
+  tamanho: number;
+}
+
+interface DiagnosticoAnexo extends Diagnostico {
+  daReserva: number;
+  daViagem: number;
+  espacoViagem: number;
+  espacoTotal: number;
+}
+
+// ?4 id do anexo, ?5 chave, ?6 nome, ?7 tipo, ?8 tamanho, ?9 teto do ambiente em bytes.
+const DA_RESERVA = `(SELECT count(*) FROM anexo WHERE reserva_id = ?3)`;
+const DA_VIAGEM = `(SELECT count(*) FROM anexo WHERE viagem_id = ?1)`;
+const ESPACO_VIAGEM = `(SELECT coalesce(sum(tamanho), 0) FROM anexo WHERE viagem_id = ?1)`;
+// Percorre o índice (viagem_id, tamanho) inteiro, sem ler a tabela: centenas de linhas.
+const ESPACO_TOTAL = `(SELECT coalesce(sum(tamanho), 0) FROM anexo)`;
+const DIAGNOSTICO_ANEXO = `SELECT ${DIAGNOSTICO}, ${DA_RESERVA} AS daReserva, ${DA_VIAGEM} AS daViagem,
+  ${ESPACO_VIAGEM} AS espacoViagem, ${ESPACO_TOTAL} AS espacoTotal FROM ${COM_RESERVA}`;
+
+function recusaDeAnexo(d: DiagnosticoAnexo | undefined, tamanho: number, tetoTotal: number): RecusaReserva | null {
+  const recusa = recusaDeEdicao(d);
+  if (recusa) return recusa;
+  if (d!.daReserva >= ANEXOS_POR_RESERVA_MAX || d!.daViagem >= ANEXOS_POR_VIAGEM_MAX) return 'limite_de_anexos';
+  if (d!.espacoViagem + tamanho > ESPACO_POR_VIAGEM_BYTES) return 'espaco_da_viagem';
+  if (d!.espacoTotal + tamanho > tetoTotal) return 'espaco_esgotado';
+  return null;
+}
+
+const valoresDoAnexo = (viagemId: string, userId: string, reservaId: string, a: NovoAnexo, tetoTotal: number) => [
+  viagemId,
+  userId,
+  reservaId,
+  a.id,
+  a.chave,
+  a.nome,
+  a.tipo,
+  a.tamanho,
+  tetoTotal,
+];
+
+/**
+ * Leitura antes de mandar o arquivo ao KV: um pedido que seria recusado não gasta uma gravação do KV.
+ * A conferência que vale é a de `registrarAnexo`.
+ */
+export async function conferirAnexo(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+  tamanho: number,
+  tetoTotal: number,
+): Promise<RecusaReserva | null> {
+  const d = await comando(db, DIAGNOSTICO_ANEXO, [viagemId, userId, reservaId]).first<DiagnosticoAnexo>();
+  return recusaDeAnexo(d ?? undefined, tamanho, tetoTotal);
+}
+
+/** O anexo passa a existir aqui, com permissão, reserva e limites na condição do INSERT. */
+export async function registrarAnexo(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+  anexo: NovoAnexo,
+  tetoTotal: number,
+): Promise<RecusaReserva | null> {
+  const valores = valoresDoAnexo(viagemId, userId, reservaId, anexo, tetoTotal);
+  const [leitura, gravou] = await db.batch([
+    comando(db, DIAGNOSTICO_ANEXO, valores),
+    comando(
+      db,
+      `INSERT INTO anexo (id, reserva_id, viagem_id, chave, nome, tipo, tamanho, enviado_por, criado_em)
+       SELECT ?4, ?3, ?1, ?5, ?6, ?7, ?8, ?2, ${AGORA}
+       WHERE EXISTS (SELECT 1 FROM reserva r WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${POSSO_EDITAR})
+         AND ${DA_RESERVA} < ${ANEXOS_POR_RESERVA_MAX} AND ${DA_VIAGEM} < ${ANEXOS_POR_VIAGEM_MAX}
+         AND ${ESPACO_VIAGEM} + ?8 <= ${ESPACO_POR_VIAGEM_BYTES} AND ${ESPACO_TOTAL} + ?8 <= ?9`,
+      valores,
+    ),
+  ]);
+  if (mudou(gravou)) return null;
+  // A leitura é da mesma transação, logo antes do INSERT: explica a recusa.
+  return recusaDeAnexo(primeira<DiagnosticoAnexo>(leitura), anexo.tamanho, tetoTotal) ?? 'nao_encontrado';
+}
+
+/** Chave, nome e tipo do anexo para o download; null se não existe para quem pede (404). */
+export async function abrirAnexo(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+  anexoId: string,
+): Promise<{ chave: string; nome: string; tipo: TipoArquivo } | null> {
+  return comando(
+    db,
+    `SELECT a.chave, a.nome, a.tipo FROM anexo a JOIN reserva r ON r.id = a.reserva_id
+     WHERE a.id = ?4 AND a.reserva_id = ?3 AND r.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})`,
+    [viagemId, userId, reservaId, anexoId],
+  ).first<{ chave: string; nome: string; tipo: TipoArquivo }>();
+}
+
+/** Apaga a linha do anexo e devolve a chave dele no KV, só se a linha saiu. */
+export async function excluirAnexo(
+  db: D1Database,
+  viagemId: string,
+  userId: string,
+  reservaId: string,
+  anexoId: string,
+): Promise<RecusaReserva | { chaves: string[] }> {
+  const valores = [viagemId, userId, reservaId, anexoId];
+  const [leitura, apagou] = await db.batch([
+    comando(
+      db,
+      `SELECT ${DIAGNOSTICO}, EXISTS (SELECT 1 FROM anexo a WHERE a.id = ?4 AND a.reserva_id = r.id) AS anexoExiste
+       FROM ${COM_RESERVA}`,
+      valores,
+    ),
+    comando(
+      db,
+      `DELETE FROM anexo AS a WHERE a.id = ?4 AND a.reserva_id = ?3 AND a.viagem_id = ?1
+         AND EXISTS (SELECT 1 FROM reserva r WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${POSSO_EDITAR})
+       RETURNING chave`,
+      valores,
+    ),
+  ]);
+  const d = primeira<Diagnostico & { anexoExiste: number | null }>(leitura);
+  // Anexo de outra reserva, ou que não existe: 404 para todos, antes da permissão.
+  if (!d || !d.existe || !d.anexoExiste) return 'nao_encontrado';
+  const recusa = recusaDeEdicao(d);
+  if (recusa) return recusa;
+  const chaves = (apagou?.results as { chave: string }[]).map((a) => a.chave);
+  return chaves.length > 0 ? { chaves } : 'nao_encontrado';
+}

@@ -1,0 +1,288 @@
+import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
+import { expect } from 'vitest';
+import app from '../../src/worker/index';
+import type { Resposta } from './aparelho';
+import { conta, entrarPor, foto, Pessoa } from './f14-apoio';
+import { ORIGEM } from './helpers';
+
+// Apoio dos testes da F03 (reservas e anexos), pela API, tratando o Worker como caixa-preta.
+// Por padrão os pedidos vão ao `fetch` do app exportado com um ExecutionContext próprio, e o teste espera o
+// `ctx.waitUntil` terminar antes de olhar o KV: assim "nada mudou no KV" é definitivo, não uma questão de tempo.
+
+export type Env = typeof env;
+
+/** Atende com o app exportado e o `env` dado, esperando o trabalho depois da resposta (`waitUntil`). */
+export const viaApp =
+  (e: Env = env): Pessoa['enviar'] =>
+  async (endereco, init) => {
+    const ctx = createExecutionContext();
+    const res = await app.fetch(new Request(endereco, init), e as never, ctx);
+    // Lê o corpo antes de esperar o contexto: um download em fluxo pode depender do consumo.
+    const corpo = await res.arrayBuffer();
+    await waitOnExecutionContext(ctx);
+    return new Response(res.status === 204 || res.status === 304 ? null : corpo, {
+      status: res.status,
+      headers: res.headers,
+    });
+  };
+
+export async function pessoa(nome: string, e: Env = env): Promise<Pessoa> {
+  const p = await conta(nome);
+  p.enviar = viaApp(e);
+  return p;
+}
+
+export function semSessao(e: Env = env): Pessoa {
+  const p = new Pessoa();
+  p.enviar = viaApp(e);
+  return p;
+}
+
+export const V = (viagem: string) => `/api/viagens/${viagem}`;
+export const R = (viagem: string, reserva: string) => `${V(viagem)}/reservas/${reserva}`;
+export const A = (viagem: string, reserva: string, anexo: string) => `${R(viagem, reserva)}/anexos/${anexo}`;
+
+export interface RespostaBruta extends Resposta {
+  bytes: Uint8Array;
+}
+
+/** Pedido com corpo binário (ou fluxo) e resposta em bytes. Repete os cabeçalhos que `Aparelho.pedir` põe. */
+export async function bruto(
+  p: Pessoa,
+  metodo: string,
+  caminho: string,
+  corpo?: BodyInit | null,
+  cabecalhos: Record<string, string | null> = {},
+): Promise<RespostaBruta> {
+  p.ip = `10.3.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
+  const cookie = [...p.cookies].map(([n, c]) => `${n}=${c.valor}`).join('; ');
+  const h = new Headers({ Origin: ORIGEM, 'CF-Connecting-IP': p.ip });
+  if (cookie) h.set('Cookie', cookie);
+  if (p.contaEsperada()) h.set('X-Conta', p.contaEsperada());
+  if (corpo instanceof Uint8Array) h.set('Content-Length', String(corpo.byteLength));
+  for (const [k, v] of Object.entries(cabecalhos)) {
+    if (v === null) h.delete(k);
+    else h.set(k, v);
+  }
+  const init: RequestInit & { duplex?: string } = { method: metodo, headers: h };
+  if (corpo !== undefined && corpo !== null) {
+    init.body = corpo;
+    if (corpo instanceof ReadableStream) init.duplex = 'half';
+  }
+  const res = await p.enviar(`${ORIGEM}${caminho}`, init);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const texto = new TextDecoder().decode(bytes);
+  let json: Resposta['json'] = null;
+  try {
+    json = JSON.parse(texto) as Resposta['json'];
+  } catch {
+    // binário ou vazio
+  }
+  return { status: res.status, texto, json, cookies: [], cabecalhos: res.headers, bytes };
+}
+
+export const bytesAleatorios = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+export function bytesGrandes(n: number): Uint8Array {
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536)));
+  return b;
+}
+export const hash = async (b: Uint8Array) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>))]
+    .map((x) => x.toString(16).padStart(2, '0'))
+    .join('');
+
+export const enviar = (p: Pessoa, viagem: string, reserva: string, nome: string, b: Uint8Array, h = {}) =>
+  bruto(p, 'POST', `${R(viagem, reserva)}/anexos?nome=${encodeURIComponent(nome)}`, b, h);
+export const baixar = (p: Pessoa, viagem: string, reserva: string, anexo: string) =>
+  bruto(p, 'GET', A(viagem, reserva, anexo));
+
+export const DATA = { local: '2027-01-12T10:00', fuso: 'Europe/London' };
+export const reservaValida = (extra: Record<string, unknown> = {}) => ({
+  tipo: 'voo',
+  titulo: 'Voo de ida',
+  inicio: DATA,
+  ...extra,
+});
+
+export async function criarReserva(p: Pessoa, viagem: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const r = await p.pedir('POST', `${V(viagem)}/reservas`, reservaValida(extra));
+  if (r.status !== 201) throw new Error(`criar reserva: ${r.status} ${r.texto}`);
+  return r.json!.id as string;
+}
+
+export async function anexar(
+  p: Pessoa,
+  viagem: string,
+  reserva: string,
+  nome = 'bilhete.pdf',
+  b = bytesAleatorios(64),
+) {
+  const r = await enviar(p, viagem, reserva, nome, b);
+  if (r.status !== 201) throw new Error(`anexar: ${r.status} ${r.texto}`);
+  return r.json!.id as string;
+}
+
+export type Item = Record<string, unknown> & {
+  id: string;
+  podeEditar: boolean;
+  anexos: { id: string; nome: string; tipo: string; tamanho: number }[];
+  pessoas: { id: string; nome: string; ativo: boolean }[];
+  criadoPor: { id: string; nome: string; ativo: boolean };
+};
+export async function lista(p: Pessoa, viagem: string): Promise<Item[]> {
+  const r = await p.pedir('GET', `${V(viagem)}/reservas`);
+  if (r.status !== 200) throw new Error(`listar reservas: ${r.status} ${r.texto}`);
+  return r.json as unknown as Item[];
+}
+
+// ---------- KV e D1 lidos diretamente ----------
+
+export async function chavesKV(): Promise<string[]> {
+  const nomes: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const r = await env.ANEXOS.list(cursor ? { cursor } : {});
+    nomes.push(...r.keys.map((k) => k.name));
+    cursor = r.list_complete ? undefined : r.cursor;
+  } while (cursor);
+  return nomes.sort();
+}
+
+export async function chavesD1(where = '1 = 1', ...binds: unknown[]): Promise<string[]> {
+  return (
+    await env.DB.prepare(`SELECT chave FROM anexo WHERE ${where} ORDER BY chave`)
+      .bind(...binds)
+      .all<{ chave: string }>()
+  ).results.map((r) => r.chave);
+}
+
+/** Banco inteiro (F14 + tabelas da F03) e todas as chaves do KV. */
+export async function estado() {
+  const f = await foto();
+  const t = async (sql: string) => (await env.DB.prepare(sql).all()).results;
+  return {
+    ...f,
+    reserva: await t('SELECT * FROM reserva ORDER BY id'),
+    reserva_pessoa: await t('SELECT * FROM reserva_pessoa ORDER BY reserva_id, user_id'),
+    anexo: await t('SELECT * FROM anexo ORDER BY id'),
+    kv: await chavesKV(),
+  };
+}
+
+/** Executa, compara D1 e KV antes e depois, e devolve a resposta. */
+export async function nadaMuda<T extends { status: number }>(fn: () => Promise<T>, rotulo = ''): Promise<T> {
+  const antes = await estado();
+  const r = await fn();
+  expect(await estado(), `${rotulo} alterou o D1 ou o KV (resposta ${r.status})`).toEqual(antes);
+  return r;
+}
+
+export function exigir(
+  r: { status: number; texto: string; json: unknown },
+  status: number,
+  erro?: string,
+  rotulo = '',
+) {
+  expect(r.status, `${rotulo} ${r.texto.slice(0, 200)}`).toBe(status);
+  if (erro) expect(r.json, rotulo).toEqual({ erro });
+}
+
+/** Toda chave do KV criada depois de `antes` está na tabela anexo, e vice-versa (nenhum órfão novo). */
+export async function semOrfaoNovo(antes: string[]) {
+  const novas = (await chavesKV()).filter((k) => !antes.includes(k));
+  const d1 = await chavesD1();
+  expect(
+    novas.filter((k) => !d1.includes(k)),
+    'chaves novas no KV sem linha no D1',
+  ).toEqual([]);
+}
+
+// ---------- KV com falha (costura da seção Testes) ----------
+
+export type OperacaoKV = 'put' | 'get' | 'delete';
+export function kvCom(
+  falhas: Partial<Record<OperacaoKV, 'erro' | 'cota' | 'nulo' | (() => Promise<unknown>)>>,
+  /** Roda antes de cada `put` real (para pôr outra ação exatamente no meio do envio). */
+  antesDeGravar?: () => Promise<void>,
+): KVNamespace {
+  const real = env.ANEXOS;
+  const falhar = (op: OperacaoKV) => {
+    const f = falhas[op]!;
+    if (typeof f === 'function') return f();
+    if (f === 'nulo') return Promise.resolve(op === 'get' ? null : undefined);
+    const msg = f === 'cota' ? `KV ${op}() limit exceeded for the day.` : `KV ${op}() falhou (simulado)`;
+    return Promise.reject(new Error(msg));
+  };
+  const kv = {
+    get: (...a: unknown[]) => (falhas.get ? falhar('get') : (real.get as (...x: unknown[]) => unknown)(...a)),
+    getWithMetadata: (...a: unknown[]) =>
+      falhas.get
+        ? Promise.resolve(falhar('get')).then((v) => ({ value: v ?? null, metadata: null }))
+        : (real.getWithMetadata as (...x: unknown[]) => unknown)(...a),
+    put: (...a: unknown[]) => {
+      if (falhas.put) {
+        // Consome o fluxo, como o KV faria antes de recusar.
+        const v = a[1];
+        if (v instanceof ReadableStream) void v.cancel().catch(() => {});
+        return falhar('put');
+      }
+      if (antesDeGravar) return antesDeGravar().then(() => (real.put as (...x: unknown[]) => unknown)(...a));
+      return (real.put as (...x: unknown[]) => unknown)(...a);
+    },
+    delete: (...a: unknown[]) =>
+      falhas.delete ? falhar('delete') : (real.delete as (...x: unknown[]) => unknown)(...a),
+    list: (...a: unknown[]) => (real.list as (...x: unknown[]) => unknown)(...a),
+  };
+  return kv as unknown as KVNamespace;
+}
+export const envCom = (kv: KVNamespace, extra: Record<string, unknown> = {}): Env =>
+  ({ ...env, ANEXOS: kv, ...extra }) as Env;
+
+// ---------- Cenário da matriz ----------
+
+export interface Cenario {
+  viagem: string;
+  criador: Pessoa;
+  autor: Pessoa;
+  outro: Pessoa;
+  ex: Pessoa;
+  estranho: Pessoa;
+  sem: Pessoa;
+}
+
+/** Viagem com criador, autor (membro), outro membro, ex-membro, estranho e alguém sem sessão. */
+export async function cenario(e: Env = env): Promise<Cenario> {
+  const criador = await pessoa('Criador', e);
+  const viagem = await criador.criarViagem('Lisboa', '2027-02-01', '2027-02-20');
+  const autor = await entrarPor(criador, viagem, await pessoa('Autor', e));
+  const outro = await entrarPor(criador, viagem, await pessoa('Outro', e));
+  const ex = await entrarPor(criador, viagem, await pessoa('Ex', e));
+  const estranho = await pessoa('Estranho', e);
+  return { viagem, criador, autor, outro, ex, estranho, sem: semSessao(e) };
+}
+export async function tirar(c: Cenario) {
+  const r = await c.ex.sair(c.viagem);
+  if (r.status !== 204) throw new Error(`sair: ${r.status} ${r.texto}`);
+}
+
+/** Linha de anexo direto no banco (para encher os limites sem gastar tempo nem o KV). */
+export function linhaAnexo(viagem: string, reserva: string, userId: string, tamanho = 1, chave = crypto.randomUUID()) {
+  return env.DB.prepare(
+    'INSERT INTO anexo (id, reserva_id, viagem_id, chave, nome, tipo, tamanho, enviado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).bind(crypto.randomUUID(), reserva, viagem, chave, 'cheio.pdf', 'pdf', tamanho, userId, Date.now());
+}
+export function linhaReserva(viagem: string, userId: string, id = crypto.randomUUID()) {
+  const agora = Date.now();
+  return env.DB.prepare(
+    `INSERT INTO reserva (id, viagem_id, criado_por, tipo, titulo, inicio_local, inicio_fuso, inicio_utc, criado_em, atualizado_em)
+     VALUES (?, ?, ?, 'outro', 'Cheia', '2027-01-12', 'Europe/London', ?, ?, ?)`,
+  ).bind(id, viagem, userId, Date.UTC(2027, 0, 12), agora, agora);
+}
+
+export async function emLotes(stmts: D1PreparedStatement[]) {
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+}
+
+export const MIB = 1024 * 1024;
+export const ehUuidNaoVazado = (texto: string, chaves: string[]) => chaves.every((k) => !texto.includes(k));

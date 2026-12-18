@@ -37,6 +37,13 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Anexos das reservas (F03): um namespace do Workers KV por ambiente. O Worker só o acessa por src/worker/arquivos.ts.
+  // PROVISÓRIO: os ids abaixo (produção e teste) ainda não são namespaces reais. Antes da primeira publicação, crie
+  // os dois com `wrangler kv namespace create` e troque os ids por PR. Os dois precisam ser diferentes
+  // (scripts/publicar.ts confere).
+  "kv_namespaces": [{ "binding": "ANEXOS", "id": "00000000000000000000000000000f03" }],
+  // Teto da soma dos anexos neste ambiente, em MiB. O KV gratuito tem 1 GB por conta, dividido com o teste (150).
+  "vars": { "ANEXOS_MAX_MB": 600 },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
   "ratelimits": [
@@ -55,7 +62,7 @@
     "port": 8787,
   },
   "env": {
-    // Ambiente de teste. O Wrangler não herda d1_databases, ratelimits, vars nem segredos: tudo o que
+    // Ambiente de teste. O Wrangler não herda d1_databases, kv_namespaces, ratelimits, vars nem segredos: tudo o que
     // separa este ambiente da produção é declarado aqui. O resto (main, compatibilidade, logs) é herdado.
     "teste": {
       "name": "app-teste",
@@ -76,6 +83,9 @@
           "migrations_dir": "migrations",
         },
       ],
+      // PROVISÓRIO, como o da produção: troque pelo id do namespace de teste quando ele for criado.
+      "kv_namespaces": [{ "binding": "ANEXOS", "id": "00000000000000000000000000001f03" }],
+      "vars": { "ANEXOS_MAX_MB": 150 },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [
         {
