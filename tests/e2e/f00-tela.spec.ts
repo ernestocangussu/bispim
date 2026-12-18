@@ -16,6 +16,10 @@ async function simularApi(page: Page, nome: string) {
       ? r.fulfill({ status: 200, json: { id: 'id-de-teste', nome } })
       : r.fulfill({ status: 401, json: { erro: 'sem_sessao' } }),
   );
+  // F14: quem está conectado vê a lista de viagens em `/`.
+  await page.route('**/api/viagens', (r) => r.fulfill({ status: 200, json: [] }));
+  // F14: com ?convite=, a tela consulta o convite; aqui é um convite do terminal (só cria conta).
+  await page.route('**/api/convites/consultar', (r) => r.fulfill({ status: 200, json: { deViagem: false } }));
   await page.route('**/api/auth/**', (r) => {
     const { pathname } = new URL(r.request().url());
     if (pathname === '/api/auth/sign-out') {
@@ -46,6 +50,9 @@ for (const [rotulo, nome] of [
     await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
     await expect(page.getByTestId('sair')).toBeVisible();
     await expect(page.getByTestId('criar-conta')).toBeHidden();
+    // Mede a tela pronta: a lista de viagens (F14) chega depois do status, e muda a altura da página.
+    await expect(page.getByTestId('sem-viagens')).toBeVisible();
+    await expect(page.getByTestId('gerar-codigo')).toBeVisible();
 
     const vp = page.viewportSize()!;
     for (const id of ['erro', 'status', 'sair']) {

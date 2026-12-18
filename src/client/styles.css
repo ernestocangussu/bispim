@@ -8,3 +8,12 @@ body,
 #root {
   height: 100%;
 }
+
+/* Quem usa só o teclado precisa ver onde está o foco. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #007aff;
+  outline-offset: 2px;
+}

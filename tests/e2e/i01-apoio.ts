@@ -33,6 +33,8 @@ export const ESTADOS: { nome: string; controles: string[]; abrir(page: Page): Pr
     async abrir(page) {
       const nome = 'W'.repeat(40);
       await page.route('**/api/me', (r) => r.fulfill({ status: 200, json: { id: 'id-de-teste', nome } }));
+      // F14: quem está conectado vê a lista de viagens em `/`.
+      await page.route('**/api/viagens', (r) => r.fulfill({ status: 200, json: [] }));
       await page.goto(`${ORIGEM_TESTE}/`);
       await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
     },

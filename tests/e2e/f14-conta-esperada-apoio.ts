@@ -1,0 +1,443 @@
+import type { BrowserContext, Page, Request } from '@playwright/test';
+import { expect } from './helpers';
+
+// F14, C28 (P64): a aba antiga, que mostra a Ana, depois que outra aba do mesmo navegador trocou a sessão para a Bia.
+// Os percursos valem para o servidor de verdade (f14-conta-esperada.passkey.spec.ts) e para a API simulada nos perfis
+// WebKit (f14-conta-esperada.spec.ts). Nenhum percurso recarrega a aba A: a troca precisa aparecer sozinha.
+
+/** Pedidos ("MÉTODO /caminho") que conferem a conta esperada (spec, API, "Conta esperada"; `consultar` só com sessão, P69). */
+export const COM_CONTA =
+  /^[A-Z]+ \/api\/(viagens|pessoas)(\/|$)|^[A-Z]+ \/api\/convites\/(aceitar|consultar)$|^PATCH \/api\/me$/;
+export const comConta = (r: { metodo: string; caminho: string }) => COM_CONTA.test(`${r.metodo} ${r.caminho}`);
+
+export interface Registro {
+  aba: 'A' | 'outra';
+  metodo: string;
+  caminho: string;
+  /** Valor do X-Conta (null = ausente). */
+  conta: string | null;
+  status: number;
+  erro: string;
+}
+
+/** Anota todos os pedidos a /api/* do contexto (as duas abas), na ordem em que saem. */
+export function gravarPedidos(ctx: BrowserContext, abaA: Page) {
+  const lista: Registro[] = [];
+  const porPedido = new Map<Request, Registro>();
+  const pendentes: Promise<unknown>[] = [];
+  ctx.on('request', (req) => {
+    const u = new URL(req.url());
+    if (!u.pathname.startsWith('/api/')) return;
+    let aba: Registro['aba'] = 'outra';
+    try {
+      if (req.frame().page() === abaA) aba = 'A';
+    } catch {
+      // Pedido do service worker: sem página.
+    }
+    const reg: Registro = {
+      aba,
+      metodo: req.method(),
+      caminho: u.pathname,
+      conta: req.headers()['x-conta'] ?? null,
+      status: -1,
+      erro: '',
+    };
+    lista.push(reg);
+    porPedido.set(req, reg);
+  });
+  ctx.on('response', (r) => {
+    const reg = porPedido.get(r.request());
+    if (!reg) return;
+    reg.status = r.status();
+    pendentes.push(
+      r
+        .json()
+        .then((corpo: { erro?: unknown } | null) => {
+          reg.erro = typeof corpo?.erro === 'string' ? corpo.erro : '';
+        })
+        .catch(() => undefined),
+    );
+  });
+  return {
+    lista,
+    /** Espera os corpos já chegados serem lidos (no máximo 3 s). */
+    pronto: () => Promise.race([Promise.all(pendentes), new Promise((ok) => setTimeout(ok, 3000))]),
+  };
+}
+export type Gravador = ReturnType<typeof gravarPedidos>;
+
+export interface Conta {
+  id: string;
+  nome: string;
+}
+
+export interface Ambiente {
+  abaA: Page;
+  ana: Conta;
+  bia: Conta;
+  /** Viagem só da Ana; só da Bia; da Bia, com a Ana como membro; de uma terceira pessoa (com o convite). */
+  praia: { id: string; nome: string };
+  serra: { id: string; nome: string };
+  juntas: { id: string; nome: string };
+  festa?: { id: string; nome: string; dono: string; caminho: string };
+  /** Convite da Serra (só da Bia), criado pela Bia: com a sessão da Bia, `consultar` diria que ela já participa. */
+  conviteDaBia?: { caminho: string };
+  /** Troca a sessão do navegador para a Bia, numa outra aba do mesmo contexto. */
+  trocar(): Promise<void>;
+  /** O que importa do estado do servidor: viagens, membros e convites das viagens da cena. */
+  estado(): Promise<unknown>;
+  pedidos: Gravador;
+}
+
+/** Navegação dentro do app já aberto (o que o voltar/avançar dispara), sem recarregar. */
+export const irNoApp = (page: Page, caminho: string) =>
+  page.evaluate((c) => {
+    history.pushState(null, '', c);
+    dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  }, caminho);
+
+/**
+ * Vigia a aba A a cada mudança: anota quando o status diz "Conectado como <Ana>" e a tela mostra algo que só a Bia
+ * veria (a viagem só dela, ou os botões de criador na viagem em que a Ana é membro).
+ */
+export async function vigiarMistura(a: Ambiente, o: { semNomeDaSerra?: boolean } = {}): Promise<void> {
+  // Na viagem Juntas a Ana é membro: botões de remover ou transferir (de qualquer pessoa) só a Bia, criadora, veria.
+  // "Você já participa" (ja-participa) no convite da Serra só a Bia veria (P69).
+  const ids = [
+    `viagem-${a.serra.id}`,
+    'ja-participa',
+    ...[a.ana.id, a.bia.id].flatMap((id) => [`remover-${id}`, `transferir-${id}`]),
+  ];
+  await a.abaA.evaluate(
+    ({ nomeAna, ids, textos }) => {
+      const w = window as unknown as { __misturas: string[] };
+      w.__misturas = [];
+      const conferir = () => {
+        const status = document.querySelector('[data-testid="status"]')?.textContent?.trim() ?? '';
+        if (status !== `Conectado como ${nomeAna}`) return;
+        const corpo = document.body.innerText;
+        const achados = [
+          ...ids.filter((id) => document.querySelector(`[data-testid="${id}"]`)),
+          ...textos.filter((t) => corpo.includes(t)),
+        ];
+        if (achados.length > 0) w.__misturas.push(achados.join(', '));
+      };
+      new MutationObserver(conferir).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+      conferir();
+    },
+    // Com o convite da Serra, a Ana vê o nome da Serra de direito (é convidada): aí vale só o "já participa".
+    { nomeAna: a.ana.nome, ids, textos: o.semNomeDaSerra ? [JA_PARTICIPA] : [a.serra.nome, JA_PARTICIPA] },
+  );
+}
+/** Texto do B2 da spec: só aparece para quem já participa da viagem do convite. */
+const JA_PARTICIPA = 'Você já participa desta viagem.';
+const misturas = (page: Page) => page.evaluate(() => (window as unknown as { __misturas?: string[] }).__misturas ?? []);
+
+/**
+ * Depois da ação na aba A:
+ * - a aba A passa a mostrar a Bia, sem recarregar;
+ * - em nenhum momento a aba A mostrou dados da Bia sob o nome da Ana;
+ * - toda chamada às rotas com conta levou X-Conta; a primeira da aba A depois da troca levou o id da Ana e recebeu
+ *   409 conta_mudou; nenhuma com o id da Ana foi aceita; depois do 409, a aba releu /api/me;
+ * - `acao` (escrita): saiu uma vez só (sem repetir), e nada mudou no servidor.
+ */
+export async function conferirDepois(
+  a: Ambiente,
+  o: { desde: number; antes: unknown; acao?: RegExp; rotulo: string },
+): Promise<void> {
+  const { abaA, ana, bia } = a;
+  const { rotulo } = o;
+  const naoMostrou = await expect
+    .poll(
+      async () => {
+        const t = await abaA.locator('body').innerText();
+        return t.includes(bia.nome) && !t.includes(`Conectado como ${ana.nome}`);
+      },
+      { message: `${rotulo}: a aba A não passou a mostrar ${bia.nome}`, timeout: 10_000 },
+    )
+    .toBe(true)
+    .then(
+      () => null,
+      (e: unknown) => e,
+    );
+  // Primeiro a mistura (a falha mais grave), depois o resto.
+  expect(await misturas(abaA), `${rotulo}: dados da Bia com o nome da Ana`).toEqual([]);
+  if (naoMostrou) throw naoMostrou;
+  const status = abaA.getByTestId('status');
+  if (await status.count()) await expect(status, rotulo).toHaveText(`Conectado como ${bia.nome}`);
+
+  await a.pedidos.pronto();
+  const todos = a.pedidos.lista.filter(comConta);
+  expect(
+    todos.filter((r) => !r.conta).map((r) => `${r.aba} ${r.metodo} ${r.caminho} ${r.status}`),
+    `${rotulo}: chamadas sem X-Conta`,
+  ).toEqual([]);
+  const depois = a.pedidos.lista.slice(o.desde).filter((r) => r.aba === 'A');
+  const daAbaA = depois.filter(comConta);
+  const resumo = depois.map((r) => `${r.metodo} ${r.caminho} [${r.conta}] ${r.status} ${r.erro}`).join('\n');
+  expect(
+    daAbaA.filter((r) => r.conta === ana.id && r.status >= 200 && r.status < 300),
+    `${rotulo}: pedido com a conta da Ana aceito com a sessão da Bia\n${resumo}`,
+  ).toEqual([]);
+  const primeiraDaAna = daAbaA.findIndex((r) => r.conta === ana.id);
+  if (primeiraDaAna >= 0) {
+    for (const r of daAbaA.filter((x) => x.conta === ana.id))
+      expect([r.status, r.erro], `${rotulo}: ${r.metodo} ${r.caminho}\n${resumo}`).toEqual([409, 'conta_mudou']);
+    const i = depois.indexOf(daAbaA[primeiraDaAna]!);
+    expect(
+      depois.slice(i + 1).some((r) => r.metodo === 'GET' && r.caminho === '/api/me'),
+      `${rotulo}: depois do 409 a aba não releu /api/me\n${resumo}`,
+    ).toBe(true);
+  }
+  if (o.acao) {
+    const acoes = depois.filter((r) => o.acao!.test(`${r.metodo} ${r.caminho}`));
+    expect(acoes.length, `${rotulo}: a ação saiu ${acoes.length} vezes\n${resumo}`).toBeLessThanOrEqual(1);
+  }
+  expect(await a.estado(), `${rotulo}: o servidor mudou`).toEqual(o.antes);
+}
+
+/** Se a tela da Ana não montou antes da troca, diz se foi por falta do X-Conta (P64). */
+async function antesDaTroca(a: Ambiente, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    await a.pedidos.pronto();
+    const sem = a.pedidos.lista
+      .filter((r) => comConta(r) && !r.conta)
+      .map((r) => `${r.metodo} ${r.caminho} ${r.status} ${r.erro}`);
+    if (sem.length > 0)
+      throw new Error(`Antes da troca, a tela chamou sem X-Conta (P64): ${[...new Set(sem)].join('; ')}`, {
+        cause: e,
+      });
+    throw e;
+  }
+}
+/** Espera a aba A mostrar a lista da Ana. */
+const listaDaAna = (a: Ambiente) =>
+  antesDaTroca(a, async () => {
+    await expect(a.abaA.getByTestId(`viagem-${a.praia.id}`)).toBeVisible();
+    await expect(a.abaA.getByTestId(`viagem-${a.juntas.id}`)).toBeVisible();
+    await expect(a.abaA.getByTestId(`viagem-${a.serra.id}`)).toHaveCount(0);
+  });
+const juntasDaAna = (a: Ambiente) =>
+  antesDaTroca(a, async () => {
+    await expect(a.abaA.getByTestId('titulo-viagem')).toHaveText(a.juntas.nome);
+    await expect(a.abaA.getByTestId('sair-viagem')).toBeVisible();
+    for (const id of [a.ana.id, a.bia.id]) await expect(a.abaA.getByTestId(`remover-${id}`)).toHaveCount(0);
+  });
+
+/**
+ * Toque depois da troca. Se a tela já descobriu a troca e tirou o controle, não há toque (e nada pode ser gravado):
+ * as conferências seguintes valem do mesmo jeito.
+ */
+async function tocar(page: Page, testId: string): Promise<void> {
+  const alvo = page.getByTestId(testId);
+  const ha = await alvo
+    .waitFor({ state: 'visible', timeout: 3000 })
+    .then(() => true)
+    .catch(() => false);
+  if (ha) await alvo.click({ timeout: 5000 }).catch(() => undefined);
+}
+
+/** Troca na outra aba; devolve de onde contar os pedidos da aba A. */
+async function trocar(a: Ambiente): Promise<number> {
+  await a.trocar();
+  return a.pedidos.lista.length;
+}
+
+export type Percurso = [rotulo: string, (a: Ambiente) => Promise<void>, precisaDeConvite?: boolean];
+
+export const PERCURSOS: Percurso[] = [
+  [
+    'listar: com a viagem aberta, troca na outra aba; a aba A volta à lista',
+    async (a) => {
+      await a.abaA.goto(`/viagens/${a.juntas.id}`);
+      await juntasDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await irNoApp(a.abaA, '/');
+      await conferirDepois(a, { desde, antes, rotulo: 'listar' });
+    },
+  ],
+  [
+    'abrir: com a lista aberta, troca na outra aba; a aba A toca na viagem da lista',
+    async (a) => {
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, `viagem-${a.juntas.id}`);
+      await conferirDepois(a, { desde, antes, rotulo: 'abrir (tela aberta antes do toque)' });
+    },
+  ],
+  [
+    'abrir: troca antes de abrir a tela; a aba A abre a viagem da Ana',
+    async (a) => {
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await irNoApp(a.abaA, `/viagens/${a.praia.id}`);
+      await conferirDepois(a, { desde, antes, rotulo: 'abrir (troca antes de abrir)' });
+    },
+  ],
+  [
+    'sair da viagem: com a viagem aberta, troca; a aba A toca Sair e confirma',
+    async (a) => {
+      await a.abaA.goto(`/viagens/${a.juntas.id}`);
+      await juntasDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, 'sair-viagem');
+      await tocar(a.abaA, 'confirmar');
+      await conferirDepois(a, { desde, antes, acao: /^DELETE \/api\/viagens\/[^/]+\/membros\//, rotulo: 'sair' });
+    },
+  ],
+  [
+    'sair da viagem: a aba A toca Sair; troca com a confirmação na tela; a aba A confirma',
+    async (a) => {
+      await a.abaA.goto(`/viagens/${a.juntas.id}`);
+      await juntasDaAna(a);
+      await vigiarMistura(a);
+      await a.abaA.getByTestId('sair-viagem').click();
+      await expect(a.abaA.getByTestId('confirmar')).toBeVisible();
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, 'confirmar');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^DELETE \/api\/viagens\/[^/]+\/membros\//,
+        rotulo: 'sair (troca com a confirmação aberta)',
+      });
+    },
+  ],
+  [
+    'trocar o próprio nome: com o nome já digitado, troca na outra aba; a aba A salva',
+    async (a) => {
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await a.abaA.getByTestId('editar-meu-nome').click();
+      await a.abaA.getByTestId('campo-meu-nome').fill('Nome Novo Da Aba A');
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, 'salvar-meu-nome');
+      await conferirDepois(a, { desde, antes, acao: /^PATCH \/api\/me$/, rotulo: 'trocar o próprio nome' });
+    },
+  ],
+  [
+    'trocar o próprio nome: troca antes de abrir o editor; a aba A abre, digita e salva',
+    async (a) => {
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, 'editar-meu-nome');
+      const campo = a.abaA.getByTestId('campo-meu-nome');
+      if (await campo.isVisible()) await campo.fill('Nome Novo Da Aba A', { timeout: 5000 }).catch(() => undefined);
+      await tocar(a.abaA, 'salvar-meu-nome');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^PATCH \/api\/me$/,
+        rotulo: 'trocar o próprio nome (troca antes de abrir o editor)',
+      });
+    },
+  ],
+  [
+    'participar: com o convite na tela, troca; a aba A toca Participar',
+    async (a) => {
+      const f = a.festa!;
+      await a.abaA.goto(f.caminho);
+      await antesDaTroca(a, async () => {
+        await expect(a.abaA.getByTestId('convite-viagem')).toContainText(f.nome);
+        await expect(a.abaA.getByTestId('participar')).toBeVisible();
+      });
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, 'participar');
+      await conferirDepois(a, { desde, antes, acao: /^POST \/api\/convites\/aceitar$/, rotulo: 'participar' });
+    },
+    true,
+  ],
+  [
+    'participar: troca antes de abrir o link; a aba A abre o convite e toca Participar (se aparecer)',
+    async (a) => {
+      const f = a.festa!;
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await irNoApp(a.abaA, f.caminho);
+      // A tela pode descobrir a troca antes (e não oferecer Participar como Ana): as duas leituras valem.
+      await tocar(a.abaA, 'participar');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^POST \/api\/convites\/aceitar$/,
+        rotulo: 'participar (troca antes de abrir)',
+      });
+    },
+    true,
+  ],
+  [
+    'participar (P69): troca antes de abrir o convite da Serra; a aba A abre o link e toca Participar (se aparecer)',
+    async (a) => {
+      const c = a.conviteDaBia!;
+      await a.abaA.goto('/');
+      await listaDaAna(a);
+      await vigiarMistura(a, { semNomeDaSerra: true });
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await irNoApp(a.abaA, c.caminho);
+      await tocar(a.abaA, 'participar');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^POST \/api\/convites\/aceitar$/,
+        rotulo: 'participar (convite da Serra, troca antes de abrir)',
+      });
+    },
+    true,
+  ],
+  [
+    'participar (P69): a Ana viu o convite da Serra e foi à lista; troca; a aba A volta ao endereço com ?convite=',
+    async (a) => {
+      const c = a.conviteDaBia!;
+      await a.abaA.goto(c.caminho);
+      await antesDaTroca(a, async () => {
+        await expect(a.abaA.getByTestId('convite-viagem')).toContainText(a.serra.nome);
+        await expect(a.abaA.getByTestId('participar')).toBeVisible();
+        await expect(a.abaA.getByTestId('ja-participa')).toHaveCount(0);
+      });
+      await irNoApp(a.abaA, '/');
+      await listaDaAna(a);
+      await vigiarMistura(a, { semNomeDaSerra: true });
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await a.abaA.goBack();
+      expect(new URL(a.abaA.url()).search, 'voltou ao endereço do convite').toContain('convite=');
+      await tocar(a.abaA, 'participar');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^POST \/api\/convites\/aceitar$/,
+        rotulo: 'participar (voltar ao convite da Serra)',
+      });
+    },
+    true,
+  ],
+];

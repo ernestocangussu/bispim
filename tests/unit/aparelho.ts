@@ -63,8 +63,21 @@ export const cookiesDeSessao = (r: Resposta) => r.cookies.filter((c) => /session
 
 export const CONTEXTO_RECUPERACAO = { recuperacao: true };
 
+/** Pedidos ("MÉTODO /caminho") que conferem a conta esperada (F14, P64; `consultar` com sessão, P69): levam `X-Conta`. */
+export const ROTA_COM_CONTA =
+  /^[A-Z]+ \/api\/(viagens|pessoas)(\/|$)|^[A-Z]+ \/api\/convites\/(aceitar|consultar)$|^PATCH \/api\/me$/;
+
 export class Aparelho {
   ip = ip();
+  /**
+   * Conta que a "tela" deste aparelho mostra (F14, P64): a última lida em `GET /api/me`. Vai no `X-Conta` das
+   * rotas de ROTA_COM_CONTA; `cabecalhos` em `pedir` pode trocá-lo ou tirá-lo (`null`).
+   */
+  contaMostrada = '';
+  /** Valor do `X-Conta` mandado por padrão (vazio = não manda). */
+  contaEsperada(): string {
+    return this.contaMostrada;
+  }
   /** Quem atende os pedidos; trocável para testar outra configuração do Worker. */
   enviar: (endereco: string, init: RequestInit) => Promise<Response> = (endereco, init) => SELF.fetch(endereco, init);
   readonly cookies = new Map<string, { valor: string; caminho: string }>();
@@ -86,6 +99,7 @@ export class Aparelho {
     const h = new Headers({ Origin: ORIGEM, 'CF-Connecting-IP': this.ip });
     if (cookie) h.set('Cookie', cookie);
     if (corpo !== undefined) h.set('Content-Type', 'application/json');
+    if (ROTA_COM_CONTA.test(`${metodo} ${pathname}`) && this.contaEsperada()) h.set('X-Conta', this.contaEsperada());
     for (const [k, v] of Object.entries(cabecalhos)) {
       if (v === null) h.delete(k);
       else h.set(k, v);
@@ -107,6 +121,8 @@ export class Aparelho {
     } catch {
       // Sem corpo, ou corpo que não é JSON.
     }
+    if (metodo === 'GET' && pathname === '/api/me' && res.status === 200 && typeof json?.id === 'string')
+      this.contaMostrada = json.id;
     return { status: res.status, texto: t, json, cookies, cabecalhos: res.headers };
   }
 
