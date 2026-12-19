@@ -94,6 +94,29 @@ test.describe('P127: voltar depois de deixar a viagem', () => {
       }
     });
 
+  // P140: a viagem é a primeira entrada e a pessoa já está no Grupo, sem passar antes pela outra aba.
+  for (const outra of [true, false])
+    test(`P140: link direto em /viagens/:id/grupo${outra ? '' : ', a única viagem'}; sair, voltar e avançar → lista, sem erro nem pedido da viagem`, async ({
+      page,
+    }) => {
+      const m = await simularF14(page, (m) => void comoMembro(m, outra));
+      await page.goto('/viagens/praia/grupo');
+      await titulo(page, 'Praia');
+      await expect(page.getByTestId('lista-membros')).toBeVisible();
+      await vigiarTela(page);
+      await sairDaViagem(page, m);
+      const lista = page.getByTestId(outra ? 'viagem-serra' : 'sem-viagens');
+      await expect(lista).toBeVisible();
+      await expect.poll(() => caminho(page)).toBe('/');
+      const lidas = lidasDe(m, 'praia');
+      for (const para of ['voltar', 'avançar', 'voltar'] as const) {
+        expect(await andar(page, para), `${para}: saiu do app`).toBe(true);
+        await limpo(page, m, 'praia', lidas, '/', para);
+        await expect(lista, para).toBeVisible();
+        await expect(page.getByTestId('viagem-praia')).toHaveCount(0);
+      }
+    });
+
   test('P127: link direto em /admin/viagens/:id, excluir, voltar e avançar → /admin limpo', async ({ page }) => {
     const m = await simularF14(page, (m) => {
       const ana = m.pessoa('Ana', 'ana');
@@ -163,7 +186,8 @@ test.describe('P127: voltar depois de deixar a viagem', () => {
     const s = await deVolta(page);
     await vigiarTela(page);
     await participarDeNovo(page, s);
-    await expect(page.getByTestId('lista-membros')).toBeVisible();
+    // No iPhone, a lista de membros está na outra aba, já montada (esclarecimento de 19/12).
+    await expect(page.getByTestId('lista-membros').locator('li')).toHaveCount(2);
     expect(await andar(page, 'voltar')).toBe(true);
     await expect(page.getByTestId('erro')).toHaveCount(0);
     expect(await andar(page, 'avançar')).toBe(true);
@@ -173,6 +197,8 @@ test.describe('P127: voltar depois de deixar a viagem', () => {
     await irNoApp(page, '/');
     await page.getByTestId(`viagem-${s.v.id}`).click();
     await titulo(page, s.v.nome);
+    await irParaGrupo(page);
+    await expect(page.getByTestId('lista-membros')).toBeVisible();
     expect((await vistos(page)).mensagens.filter((t) => t.startsWith('erro'))).toEqual([]);
   });
 
@@ -349,6 +375,7 @@ test.describe('Caminho principal: a viagem aberta sozinha é a primeira entrada'
     await page.goto('/');
     await titulo(page, 'Praia');
     const liberar = m.segurar(/^DELETE .*\/membros\//);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
@@ -439,6 +466,8 @@ test.describe('Caminho principal: a viagem aberta sozinha é a primeira entrada'
   }) => {
     await simularF14(page, (m) => void comoMembro(m));
     await page.goto('/');
+    await titulo(page, 'Praia');
+    await irParaGrupo(page);
     await expect(page.getByTestId('membro-bia')).toContainText('Bia');
     await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
@@ -446,6 +475,7 @@ test.describe('Caminho principal: a viagem aberta sozinha é a primeira entrada'
     await page.getByTestId('salvar-meu-nome').click();
     await expect(page.getByTestId('status')).toHaveText('Conectado como Beatriz');
     await fecharCamada(page);
+    await expect(page.getByTestId('membro-bia')).toBeVisible();
     await expect(page.getByTestId('membro-bia')).toContainText('Beatriz');
   });
 });

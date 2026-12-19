@@ -95,6 +95,12 @@ interface CamadaProps {
   foraFecha?: boolean;
   /** Menu: `data-testid` do botão que o abriu; ele aparece logo abaixo. */
   ancora?: string;
+  /** A camada tem endereço: abri-la criou uma entrada no histórico, e voltar já a fecha. */
+  noEndereco?: boolean;
+  /** Folha com a alça no alto. */
+  alca?: boolean;
+  /** `data-testid` do X. */
+  testidFechar?: string;
   /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
   aoFechar: () => void;
   /** Botões fixos no pé, sempre à vista. */
@@ -115,6 +121,9 @@ export function Camada({
   travada = false,
   foraFecha = true,
   ancora,
+  noEndereco = false,
+  alca = false,
+  testidFechar = 'fechar-folha',
   aoFechar,
   pe,
   descricao,
@@ -134,24 +143,29 @@ export function Camada({
 
   useLayoutEffect(() => {
     const d = el.current!;
-    const botao = ancora && document.querySelector(`[data-testid="${ancora}"]`)?.getBoundingClientRect();
-    if (botao) {
-      d.style.top = `${botao.bottom + 6}px`;
-      d.style.right = `${Math.max(16, document.documentElement.clientWidth - botao.right)}px`;
-    }
+    const botao = ancora !== undefined && document.querySelector(`[data-testid="${ancora}"]`)?.getBoundingClientRect();
+    if (botao) d.style.right = `${Math.max(16, document.documentElement.clientWidth - botao.right)}px`;
     d.showModal();
+    if (botao) {
+      // Abaixo do botão ou, sem lugar, acima dele. Sem lugar nos dois, encosta no pé da tela.
+      const alto = d.offsetHeight;
+      const limite = document.documentElement.clientHeight - 16 - alto;
+      const abaixo = botao.bottom + 6;
+      const acima = botao.top - 6 - alto;
+      d.style.top = `${abaixo <= limite ? abaixo : acima >= 16 ? acima : Math.max(16, limite)}px`;
+    }
     // O navegador poria o foco no primeiro controle (o X, quase sempre). Fica no controle que a camada escolhe ou, sem
     // escolha, nela mesma: o leitor de tela lê o título, e o Tab segue dali.
     (d.querySelector<HTMLElement>('[data-foco-inicial]') ?? d).focus();
     const desempilhar = empilhar(id);
-    const soltar = segurarVoltar(() => pedirFechar.current());
+    const soltar = noEndereco ? null : segurarVoltar(() => pedirFechar.current());
     return () => {
-      soltar();
+      soltar?.();
       desempilhar();
       // Ainda na página: é o que faz o navegador devolver o foco.
       d.close();
     };
-  }, [id, empilhar, ancora]);
+  }, [id, empilhar, ancora, noEndereco]);
 
   return (
     <dialog
@@ -161,7 +175,7 @@ export function Camada({
       aria-labelledby={`${id}-titulo`}
       aria-describedby={descricao}
       data-testid={testid}
-      className={`camada ${tipo}`}
+      className={`camada ${tipo}${alca ? ' com-alca' : ''}`}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented) return;
         e.preventDefault();
@@ -192,7 +206,7 @@ export function Camada({
           {(tipo === 'folha' || tipo === 'lateral') && (
             <BotaoRedondo
               rotulo={textos.botoes.fechar}
-              data-testid="fechar-folha"
+              data-testid={testidFechar}
               aria-disabled={travada || undefined}
               onClick={() => pedirFechar.current()}
             >

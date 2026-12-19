@@ -1,6 +1,6 @@
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { expect } from './helpers';
-import { abrirConta, abrirLista, abrirSairDaViagem } from './f16-navegar';
+import { abrirConta, abrirLista, abrirSairDaViagem, irParaGrupo } from './f16-navegar';
 
 // F14, C28 (P64): a aba antiga, que mostra a Ana, depois que outra aba do mesmo navegador trocou a sessão para a Bia.
 // Os percursos valem para o servidor de verdade (f14-conta-esperada.passkey.spec.ts) e para a API simulada nos perfis
@@ -102,12 +102,12 @@ export const irNoApp = (page: Page, caminho: string) =>
  * veria (a viagem só dela, ou os botões de criador na viagem em que a Ana é membro).
  */
 export async function vigiarMistura(a: Ambiente, o: { semNomeDaSerra?: boolean } = {}): Promise<void> {
-  // Na viagem Juntas a Ana é membro: botões de remover ou transferir (de qualquer pessoa) só a Bia, criadora, veria.
+  // Na viagem Juntas a Ana é membro: botões de remover ou transferir (de qualquer pessoa), ou o menu deles, só a Bia, criadora, veria.
   // "Você já participa" (ja-participa) no convite da Serra só a Bia veria (P69).
   const ids = [
     `viagem-${a.serra.id}`,
     'ja-participa',
-    ...[a.ana.id, a.bia.id].flatMap((id) => [`remover-${id}`, `transferir-${id}`]),
+    ...[a.ana.id, a.bia.id].flatMap((id) => [`remover-${id}`, `transferir-${id}`, `opcoes-membro-${id}`]),
   ];
   await a.abaA.evaluate(
     ({ nomeAna, ids, textos }) => {
@@ -228,8 +228,10 @@ const listaDaAna = (a: Ambiente) =>
 const juntasDaAna = (a: Ambiente) =>
   antesDaTroca(a, async () => {
     await expect(a.abaA.getByTestId('titulo-viagem')).toHaveText(a.juntas.nome);
+    await irParaGrupo(a.abaA);
     await expect(a.abaA.getByTestId('sair-viagem')).toBeVisible();
-    for (const id of [a.ana.id, a.bia.id]) await expect(a.abaA.getByTestId(`remover-${id}`)).toHaveCount(0);
+    for (const id of [a.ana.id, a.bia.id])
+      for (const x of ['remover', 'opcoes-membro']) await expect(a.abaA.getByTestId(`${x}-${id}`)).toHaveCount(0);
   });
 
 /**
@@ -288,6 +290,21 @@ export const PERCURSOS: Percurso[] = [
       const desde = await trocar(a);
       await irNoApp(a.abaA, `/viagens/${a.praia.id}`);
       await conferirDepois(a, { desde, antes, rotulo: 'abrir (troca antes de abrir)' });
+    },
+  ],
+  [
+    'abrir (P135): com a viagem aberta sozinha, troca na outra aba; a aba A toca noutra viagem em "Suas viagens"',
+    async (a) => {
+      await a.abaA.goto('/');
+      await antesDaTroca(a, () => expect(a.abaA.getByTestId('titulo-viagem')).toBeVisible());
+      const aberta = new URL(a.abaA.url()).pathname.split('/')[2];
+      await a.abaA.getByTestId('trocar-viagem').click();
+      await listaDaAna(a);
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await tocar(a.abaA, `viagem-${aberta === a.juntas.id ? a.praia.id : a.juntas.id}`);
+      await conferirDepois(a, { desde, antes, rotulo: 'abrir (da viagem aberta sozinha)' });
     },
   ],
   [
@@ -393,6 +410,25 @@ export const PERCURSOS: Percurso[] = [
         antes,
         acao: /^POST \/api\/convites\/aceitar$/,
         rotulo: 'participar (troca antes de abrir)',
+      });
+    },
+    true,
+  ],
+  [
+    'participar (P135): com a viagem aberta sozinha, troca; a aba A abre o link e toca Participar (se aparecer)',
+    async (a) => {
+      await a.abaA.goto('/');
+      await antesDaTroca(a, () => expect(a.abaA.getByTestId('titulo-viagem')).toBeVisible());
+      await vigiarMistura(a);
+      const antes = await a.estado();
+      const desde = await trocar(a);
+      await irNoApp(a.abaA, a.festa!.caminho);
+      await tocar(a.abaA, 'participar');
+      await conferirDepois(a, {
+        desde,
+        antes,
+        acao: /^POST \/api\/convites\/aceitar$/,
+        rotulo: 'participar (da viagem aberta sozinha)',
       });
     },
     true,

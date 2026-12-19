@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Page } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { Admin } from './Admin';
@@ -8,9 +8,11 @@ import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
-import { useLocal, type Rota } from './rota';
+import { antesDeMudar, caminhoDaSecao, useLocal, type Rota } from './rota';
 import { SuaConta } from './SuaConta';
+import { SuasViagens } from './SuasViagens';
 import { Avatar, BotaoRedondo, Link, useMensagens } from './ui';
+import { viagemLida } from './useViagens';
 
 interface Props {
   usuario: Usuario;
@@ -30,6 +32,31 @@ interface Props {
 
 const noop = () => {};
 
+type Aba = 'reservas' | 'grupo';
+
+/** Barra inferior do iPhone. A aba Roteiro entra quando tiver conteúdo; até lá, o endereço sem aba mostra Reservas. */
+function Abas({ viagem, atual }: { viagem: string; atual: Aba }) {
+  return (
+    <nav aria-label={textos.viagem.abas} className="abas">
+      <div className="vidro">
+        {(['reservas', 'grupo'] as const).map((a) => (
+          <Link
+            key={a}
+            para={caminhoDaSecao(viagem, a, false)}
+            atual={a === atual ? 'page' : undefined}
+            // Tocar na aba já aberta não é trocar de aba: voltar cairia na mesma tela.
+            substituir={a === atual}
+            data-testid={`aba-${a}`}
+          >
+            <Icone nome={a === 'grupo' ? 'users' : 'tickets'} />
+            {textos.viagem.secoes[a]}
+          </Link>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 /**
  * O app com alguém conectado: no iPhone (`/`) ou no computador (`/admin`), com a conta no avatar. Use `key` com a
  * conta: nada de uma fica na tela da outra.
@@ -42,11 +69,41 @@ export function Casca(props: Props) {
 
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
 
-  // A moldura continua a mesma de uma tela para outra, e guardaria a rolagem da anterior.
-  const { caminho } = useLocal();
+  const viagem = rota.tipo === 'viagem' && !convite ? rota.id : null;
+  const aba: Aba = rota.tipo === 'viagem' && rota.secao === 'grupo' ? 'grupo' : 'reservas';
+  // O nome no topo: o da viagem lida ou, enquanto ela carrega, o da lista.
+  const [lida, setLida] = useState<{ id: string; nome: string } | null>(null);
+  const nomeDaViagem =
+    viagem === null
+      ? ''
+      : ((lida?.id === viagem ? lida : viagemLida(usuario.id, viagem))?.nome ?? textos.viagens.titulo);
+
+  // A moldura continua a mesma de uma tela para outra, e guardaria a rolagem da anterior. Só as abas da mesma viagem
+  // voltam ao ponto em que estavam.
+  const local = useLocal();
+  const { caminho } = local;
+  const rolagens = useRef<{ viagem: string | null; abas: Partial<Record<Aba, number>> }>({ viagem: null, abas: {} });
+  useLayoutEffect(
+    () =>
+      antesDeMudar(() => {
+        if (viagem !== null) rolagens.current.abas[aba] = principal.current?.closest('.k-page')?.scrollTop;
+      }),
+    [viagem, aba, principal],
+  );
   useLayoutEffect(() => {
-    principal.current?.closest('.k-page, .meio')?.scrollTo(0, 0);
-  }, [caminho, principal]);
+    if (viagem === null || rolagens.current.viagem !== viagem) rolagens.current = { viagem, abas: {} };
+    principal.current?.closest('.k-page, .meio')?.scrollTo(0, rolagens.current.abas[aba] ?? 0);
+  }, [caminho, viagem, aba, principal]);
+
+  const [trocando, setTrocando] = useState(false);
+  // Uma navegação por outro caminho (ex.: a pessoa foi removida da viagem) também fecha "Suas viagens".
+  useEffect(() => setTrocando(false), [local]);
+
+  function abrirViagens() {
+    erro(null);
+    aviso(null);
+    setTrocando(true);
+  }
 
   function abrirConta() {
     // O que estava na tela não é sobre a conta: não vai junto para a folha.
@@ -92,13 +149,21 @@ export function Casca(props: Props) {
 
   return (
     <>
-      <Page>
+      <Page className={viagem === null ? '' : 'com-abas'}>
         <header className="topo">
-          {rota.tipo === 'viagem' && !convite ? (
-            <Link para="/" className="pilula vidro">
-              <Icone nome="chevron-left" />
-              {textos.viagens.voltar}
-            </Link>
+          {viagem !== null ? (
+            <button
+              type="button"
+              tabIndex={0}
+              data-testid="trocar-viagem"
+              aria-label={textos.viagens.trocar(nomeDaViagem)}
+              aria-haspopup="dialog"
+              className="pilula vidro troca"
+              onClick={abrirViagens}
+            >
+              <span>{nomeDaViagem}</span>
+              <Icone nome="chevron-down" />
+            </button>
           ) : (
             <span className="marca">{textos.app.titulo}</span>
           )}
@@ -112,7 +177,15 @@ export function Casca(props: Props) {
             <>
               <AvisoDoCodigo codigo={codigo} comData={!contaAberta} aoAbrirConta={abrirConta} />
               {rota.tipo === 'viagem' ? (
-                <DetalheViagem key={rota.id} id={rota.id} admin={false} usuario={usuario} aoMudar={noop} />
+                <DetalheViagem
+                  key={rota.id}
+                  id={rota.id}
+                  admin={false}
+                  secao={aba}
+                  usuario={usuario}
+                  aoMudar={noop}
+                  aoLer={setLida}
+                />
               ) : (
                 <Inicio usuario={usuario} podeAbrir={props.podeAbrir} aoDecidirAbertura={props.aoDecidirAbertura} />
               )}
@@ -120,6 +193,10 @@ export function Casca(props: Props) {
           )}
         </main>
       </Page>
+      {viagem !== null && <Abas viagem={viagem} atual={aba} />}
+      {viagem !== null && trocando && (
+        <SuasViagens conta={usuario.id} aberta={{ id: viagem, caminho }} aoFechar={() => setTrocando(false)} />
+      )}
       {folha}
     </>
   );

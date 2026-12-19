@@ -4,9 +4,11 @@ import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { ERRO_404, SEM_REDE, viagemGet, type Resp } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada } from './f16-apoio';
 import { expect, test } from './helpers';
+import { rolar } from './i01-apoio';
 import {
   abrirConta,
   abrirEdicao,
+  abrirMembro,
   abrirOpcoes,
   abrirSairDaViagem,
   escolherViagem,
@@ -132,14 +134,18 @@ const CONFIRMACOES: Confirmacao[] = [
   },
   {
     nome: 'transferir a viagem',
-    caminho: '/viagens/praia',
-    abrir: (page) => page.getByTestId('transferir-bia').click(),
-    origem: 'transferir-bia',
+    caminho: '/viagens/praia/grupo',
+    abrir: async (page) => {
+      await abrirMembro(page, 'bia');
+      await page.getByTestId('transferir-bia').click();
+    },
+    // No iPhone, transferir fica no menu "…" da pessoa: o foco volta a ele (esclarecimento de 19/12).
+    origem: 'opcoes-membro-bia',
     escrita: /^POST .*\/transferir$/,
   },
   {
     nome: 'sair da viagem, no iPhone',
-    caminho: '/viagens/campo',
+    caminho: '/viagens/campo/grupo',
     abrir: (page) => page.getByTestId('sair-viagem').click(),
     origem: 'sair-viagem',
     escrita: /^DELETE \/api\/viagens\/campo\/membros\//,
@@ -248,7 +254,8 @@ test.describe('C8: confirmações', () => {
 
   test('C8: o foco não sai da confirmação com o Tab, e o que está atrás não recebe toque', async ({ page }) => {
     const { m } = await montar(page);
-    await page.goto('/viagens/praia');
+    await page.goto('/viagens/praia/grupo');
+    await abrirMembro(page, 'bia');
     await page.getByTestId('remover-bia').click();
     await expect(dialogo(page)).toBeVisible();
     for (let i = 0; i < 8; i++) {
@@ -312,8 +319,9 @@ test.describe('C37: a mensagem de uma ação que falha não fica coberta', () =>
     ),
     {
       nome: 'transferir para quem já saiu (409)',
-      caminho: '/viagens/praia',
+      caminho: '/viagens/praia/grupo',
       async fazer(page, m) {
+        await abrirMembro(page, 'bia');
         await page.getByTestId('transferir-bia').click();
         m.viagemPorId('praia')!.ativos = ['ana'];
         await page.getByTestId('confirmar').click();
@@ -321,10 +329,11 @@ test.describe('C37: a mensagem de uma ação que falha não fica coberta', () =>
     },
     {
       nome: 'convidar, com a página rolada até o fim',
-      caminho: '/viagens/praia',
+      caminho: '/viagens/praia/grupo',
       async fazer(page, m) {
         m.regra(/^POST .*\/convites$/, R500);
-        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+        // No iPhone quem rola é uma área interna, e não a página.
+        await rolar(page, 1);
         await page.getByTestId('convidar').click();
       },
     },
@@ -354,7 +363,7 @@ test.describe('C37: a mensagem de uma ação que falha não fica coberta', () =>
 
   test('C37: controle: a medida acusa uma mensagem coberta', async ({ page }) => {
     const { m } = await montar(page);
-    await page.goto('/viagens/praia');
+    await page.goto('/viagens/praia/grupo');
     m.regra(/^POST .*\/convites$/, R500);
     await page.getByTestId('convidar').click();
     await descoberto(page.getByTestId('erro'), 'antes');
@@ -386,21 +395,21 @@ test.describe('C38: releitura ao voltar ao app', () => {
     const { m } = await montar(page);
     await page.goto(caminho);
     await titulo(page, 'Praia');
-    if (caminho.startsWith('/admin')) await expect(page.getByTestId('reserva-r1')).toBeVisible();
+    await expect(page.getByTestId('reserva-r1')).toBeVisible();
     return m;
   };
-  /** O que muda em outro aparelho e onde aparece: no PR 1, a casca do iPhone ainda não mostra reservas. */
-  const OUTRO = {
-    '/viagens/praia': {
-      mudar: (m: MundoF03) => void (m.viagemPorId('praia')!.nome = 'Praia remarcada'),
-      velho: (page: Page) => titulo(page, 'Praia'),
-      novo: (page: Page) => titulo(page, 'Praia remarcada'),
-    },
-    '/admin/viagens/praia': {
-      mudar: (m: MundoF03) => void (m.porId('r1')!.titulo = 'Passeio remarcado'),
-      velho: (page: Page) => expect(page.getByTestId('reserva-r1')).toContainText('Passeio 1'),
-      novo: (page: Page) => expect(page.getByTestId('reserva-r1')).toContainText('Passeio remarcado'),
-    },
+  /** O que muda em outro aparelho e onde aparece: o nome da viagem e uma reserva, nas duas cascas. */
+  const mudar = (m: MundoF03) => {
+    m.viagemPorId('praia')!.nome = 'Praia remarcada';
+    m.porId('r1')!.titulo = 'Passeio remarcado';
+  };
+  const velho = async (page: Page) => {
+    await titulo(page, 'Praia');
+    await expect(page.getByTestId('reserva-r1')).toContainText('Passeio 1');
+  };
+  const novo = async (page: Page) => {
+    await titulo(page, 'Praia remarcada');
+    await expect(page.getByTestId('reserva-r1')).toContainText('Passeio remarcado');
   };
   const doServidor = (m: MundoF03) => m.contar(/^GET \/api\/viagens/);
   /** Fica `segundos` fora do app. */
@@ -411,7 +420,6 @@ test.describe('C38: releitura ao voltar ao app', () => {
     });
 
   for (const caminho of ['/viagens/praia', '/admin/viagens/praia'] as const) {
-    const { mudar, velho, novo } = OUTRO[caminho];
     test(`C38: ${caminho}: voltar antes de 60 s não faz pedido; depois de 60 s, a mudança de outro aparelho aparece`, async ({
       page,
     }) => {
@@ -424,7 +432,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
       await fora(page, 30);
       await novo(page);
       expect(m.contar(viagemGet('praia'))).toBeGreaterThan(1);
-      if (caminho.startsWith('/admin')) expect(m.contar(LISTA)).toBeGreaterThan(1);
+      expect(m.contar(LISTA)).toBeGreaterThan(1);
       // A releitura conta como leitura: voltar logo em seguida não pede de novo.
       const depois = doServidor(m);
       await fora(page, 20);

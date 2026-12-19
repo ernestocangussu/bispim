@@ -1,13 +1,13 @@
 import type { Page } from '@playwright/test';
-import { simularF03, type MundoF03 } from './f03-tela-apoio';
+import { simularF03, TIPOS_RESERVA, type MundoF03 } from './f03-tela-apoio';
 import { ESTADOS_F14, type Estado } from './f14-estados';
 import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { ESTADOS_F15 } from './f15-apoio';
 import { gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
-import { abrirConta, abrirEdicao, abrirOpcoes, irParaGrupo } from './f16-navegar';
+import { abrirConta, abrirEdicao, abrirMembro, abrirOpcoes, irParaGrupo } from './f16-navegar';
 
-// F16: todas as telas do PR 1, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
+// F16: todas as telas dos PRs 1 e 2a, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
 
 async function cena(page: Page, caminho: string, opcoes: { membro?: boolean; temCodigo?: boolean } = {}) {
   const m = await simularF03(page, (m: MundoF03) => {
@@ -30,9 +30,48 @@ async function cena(page: Page, caminho: string, opcoes: { membro?: boolean; tem
   await recuperacaoSimulada(page, opcoes.temCodigo ?? false);
   await page.goto(caminho);
   await expect(page.getByTestId('abrir-conta')).toBeVisible();
+  // As reservas já lidas, para não medir o "Carregando".
+  await expect(page.getByTestId('reserva-r1')).toBeAttached();
   return m;
 }
 const ADMIN = '/admin/viagens/v1';
+
+/**
+ * O iPhone com uma reserva de cada tipo, todos os campos e nomes no limite (B6): viagem e pessoa com 60 caracteres,
+ * título com 80, origem e destino com 120, localizador com 40.
+ */
+async function cenaIphone(page: Page, caminho: string, reservas = true) {
+  await simularF03(page, (m: MundoF03) => {
+    const ana = m.pessoa('M'.repeat(60), 'ana');
+    const bia = m.pessoa('Maria Fernanda de Albuquerque Cavalcanti de Souza Figueiredo', 'bia');
+    const cris = m.pessoa('Cris', 'cris');
+    const v = m.viagem({ id: 'v1', nome: 'W'.repeat(60), criador: ana, outros: [bia, cris] });
+    m.viagem({ id: 'v2', nome: 'Serra', criador: bia, outros: [ana], dataInicio: '2025-01-01', dataFim: '2025-01-05' });
+    m.convite(v, ana);
+    if (reservas)
+      TIPOS_RESERVA.forEach((tipo, i) => {
+        const r = m.reserva(v, bia, {
+          id: `r${i + 1}`,
+          tipo,
+          titulo: i === 0 ? 'T'.repeat(80) : `Reserva de ${tipo}`,
+          inicio: { local: `2027-01-1${i}T22:00`, fuso: 'America/Sao_Paulo' },
+          fim: { local: `2027-01-1${i + 1 > 9 ? 9 : i + 1}T${i === 8 ? '23' : '11'}:00`, fuso: 'Europe/Lisbon' },
+          origem: i === 0 ? 'O'.repeat(120) : 'Estação Central',
+          destino: i === 0 ? 'D'.repeat(120) : 'Porto Velho do Norte',
+          localizador: i === 0 ? 'L'.repeat(40) : 'ABC123',
+          detalhes:
+            'Levar documento e chegar duas horas antes.\nhttps://exemplo.test/um-endereco-comprido-sem-espacos-para-quebrar',
+          pessoas: i < 3 ? ['ana', 'bia'] : [],
+        });
+        m.anexo(r, bia, 'bilhete.pdf');
+        if (i === 0) m.anexo(r, bia, `${'nome-de-arquivo-comprido-'.repeat(4)}.pdf`);
+      });
+    m.entrarComo(ana);
+  });
+  await recuperacaoSimulada(page, true);
+  await page.goto(caminho);
+  await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+}
 
 /** Só as telas e camadas novas da F16 (as outras vêm das features de origem). */
 export const NOVOS: Estado[] = [
@@ -83,6 +122,65 @@ export const NOVOS: Estado[] = [
       await gerarNaFolha(page);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('confirmar')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Reservas com nomes longos e todos os tipos',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1');
+      await expect(page.getByTestId('reserva-r1')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, filtro sem resultado',
+    async abrir(page) {
+      await cena(page, '/viagens/v1', { temCodigo: true });
+      await page.getByTestId('filtro-hospedagem').click();
+      await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
+    },
+  },
+  {
+    nome: 'iPhone, viagem sem reservas',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1', false);
+      await expect(page.getByTestId('reservas')).toContainText(/computador/);
+    },
+  },
+  {
+    nome: 'iPhone, detalhe com todos os campos e nomes longos',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1?reserva=r1');
+      await expect(page.getByTestId('detalhe-reserva')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Grupo com link de convite e nomes longos',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1/grupo');
+      await page.getByTestId('convidar').click();
+      await expect(page.getByTestId('link-convite')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Grupo com o menu de uma pessoa',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1/grupo');
+      await abrirMembro(page, 'bia');
+    },
+  },
+  {
+    nome: 'iPhone, Suas viagens',
+    async abrir(page) {
+      await cenaIphone(page, '/viagens/v1');
+      await page.getByTestId('trocar-viagem').click();
+      await expect(page.getByTestId('ver-todas')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, reserva não encontrada',
+    async abrir(page) {
+      await cena(page, '/viagens/v1?reserva=nao-existe', { temCodigo: true });
+      await expect(page.getByTestId('erro')).toBeVisible();
     },
   },
   {

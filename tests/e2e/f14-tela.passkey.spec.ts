@@ -4,6 +4,7 @@ import {
   abrirConta,
   abrirEdicao,
   abrirLista,
+  abrirMembro,
   abrirOpcoes,
   abrirSairDaViagem,
   fecharCamada,
@@ -176,6 +177,7 @@ test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     await entrarNaViagem(ana.page, id, bia.page);
     await bia.page.goto(`/viagens/${id}`);
+    await irParaGrupo(bia.page);
     await expect(bia.page.getByTestId('convidar')).toBeVisible();
     await ana.page.goto(`/admin/viagens/${id}`);
     await abrirEdicao(ana.page);
@@ -246,7 +248,9 @@ test.describe('Convidar, membros, C9 e C10', () => {
       await expect(bia.page.getByTestId('sair-viagem')).toBeVisible();
       for (const x of ['salvar-viagem', 'excluir-viagem', 'editar-viagem', 'campo-nome-viagem'])
         await expect(bia.page.getByTestId(x), `${base} ${x}`).toHaveCount(0);
-      await expect(bia.page.locator('[data-testid^="remover-"], [data-testid^="transferir-"]')).toHaveCount(0);
+      await expect(
+        bia.page.locator('[data-testid^="remover-"], [data-testid^="transferir-"], [data-testid^="opcoes-membro-"]'),
+      ).toHaveCount(0);
     }
     await abrirLista(bia.page, true);
     await expect(bia.page.getByTestId(`viagem-${id}`)).toContainText('membro');
@@ -279,6 +283,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     await entrarNaViagem(ana.page, id, bia.page);
     // Bia convida pela tela.
     await bia.page.goto(`/viagens/${id}`);
+    await irParaGrupo(bia.page);
     const tokenDaBia = await convidarPelaTela(bia.page);
     await expect(bia.page.locator('[data-testid^="convite-"]')).toHaveCount(1);
 
@@ -333,6 +338,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     await entrarNaViagem(ana.page, id, bia.page);
     await ana.page.goto(`/viagens/${id}`);
+    await irParaGrupo(ana.page);
     await expect(ana.page.getByTestId('sair-viagem')).toHaveCount(0);
     await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await ana.page.getByTestId(`transferir-${bia.id}`).click();
@@ -340,6 +346,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toContainText('criador');
     await expect(ana.page.getByTestId(`membro-${ana.id}`)).toContainText('membro');
     await ana.page.goto(`/viagens/${id}`);
+    await irParaGrupo(ana.page);
     await expect(ana.page.getByTestId('sair-viagem')).toBeVisible();
     // Bia agora edita.
     await bia.page.goto(`/admin/viagens/${id}`);
@@ -551,6 +558,72 @@ test.describe('Uso real, com o servidor de verdade', () => {
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Da Bia');
     await abrirOpcoes(ana.page);
     for (const x of ['salvar-viagem', 'editar-viagem']) await expect(ana.page.getByTestId(x), x).toHaveCount(0);
+    for (const p of [ana, bia]) await p.ctx.close();
+  });
+});
+
+// P135: o que os testes acima conferem a partir da lista, aqui a partir da viagem que o app abre sozinho (F16, C1).
+test.describe('P135: a partir da viagem aberta sozinha', () => {
+  const abriuSozinha = async (page: Page, id: string, nome: string) => {
+    await page.goto('/');
+    await expect(page.getByTestId('titulo-viagem')).toHaveText(nome);
+    await expect(page).toHaveURL(new RegExp(`/viagens/${id}$`));
+  };
+
+  test('P135/C1/C16: criar em /admin e abrir o app → a viagem, sem nada de editar nas duas abas; voltar e avançar não a duplicam', async ({
+    browser,
+  }) => {
+    const ana = await pessoaNova(browser, 'Ana');
+    const nome = 'São João 🇧🇷 café';
+    const id = await criarViagemPelaTela(ana.page, nome, '2027-03-01', '2027-03-01');
+    await abriuSozinha(ana.page, id, nome);
+    for (const x of EDICAO) await expect(ana.page.getByTestId(x), x).toHaveCount(0);
+    await irParaGrupo(ana.page);
+    await expect(ana.page.getByTestId('lista-membros').locator('li')).toHaveCount(1);
+    await expect(ana.page.getByTestId(`membro-${ana.id}`)).toContainText('Criador da viagem');
+    for (const x of EDICAO) await expect(ana.page.getByTestId(x), x).toHaveCount(0);
+    // Voltar: da aba para a viagem; avançar, de volta ao Grupo.
+    await ana.page.goBack();
+    await expect(ana.page.getByTestId('titulo-viagem')).toHaveText(nome);
+    await expect(ana.page.getByTestId('reservas')).toBeVisible();
+    await ana.page.goForward();
+    await expect(ana.page.getByTestId('lista-membros')).toBeVisible();
+    expect(((await api(ana.page, 'GET', '/api/viagens')).json as unknown as unknown[]).length).toBe(1);
+    await ana.ctx.close();
+  });
+
+  test('P135/Matriz: membro abre o app na viagem → vê as reservas e, no Grupo, convidar e sair, sem controle de criador; a criadora tem o menu dele', async ({
+    browser,
+  }) => {
+    const ana = await pessoaNova(browser, 'Ana');
+    const bia = await pessoaNova(browser, 'Bia');
+    const id = await criarViagemPelaTela(ana.page, 'Praia');
+    await entrarNaViagem(ana.page, id, bia.page);
+    const r = await api(ana.page, 'POST', `/api/viagens/${id}/reservas`, {
+      tipo: 'evento',
+      titulo: 'Passeio do grupo',
+      inicio: { local: '2027-03-02T10:00', fuso: 'Europe/London' },
+      localizador: 'ABC123',
+    });
+    expect(r.status).toBe(201);
+    await abriuSozinha(bia.page, id, 'Praia');
+    await expect(bia.page.getByTestId(`horario-${r.json.id}`)).toHaveText('10:00 GMT');
+    await bia.page.getByTestId(`abrir-reserva-${r.json.id}`).click();
+    await expect(bia.page.getByTestId('detalhe-reserva')).toContainText('ABC123');
+    await bia.page.goBack();
+    await expect(bia.page.getByTestId('detalhe-reserva')).toHaveCount(0);
+    await irParaGrupo(bia.page);
+    await expect(bia.page.getByTestId('convidar')).toBeVisible();
+    await expect(bia.page.getByTestId('sair-viagem')).toBeVisible();
+    await expect(
+      bia.page.locator('[data-testid^="remover-"], [data-testid^="transferir-"], [data-testid^="opcoes-membro-"]'),
+    ).toHaveCount(0);
+    await abriuSozinha(ana.page, id, 'Praia');
+    await abrirMembro(ana.page, bia.id);
+    await ana.page.getByTestId(`remover-${bia.id}`).click();
+    await ana.page.getByTestId('confirmar').click();
+    await expect(ana.page.getByTestId(`membro-${bia.id}`)).toHaveCount(0);
+    expect((await api(bia.page, 'GET', `/api/viagens/${id}/reservas`)).status).toBe(404);
     for (const p of [ana, bia]) await p.ctx.close();
   });
 });

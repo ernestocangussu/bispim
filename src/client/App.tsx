@@ -28,6 +28,7 @@ import {
   interpretar,
   navegar,
   ouvirVolta,
+  recomecar,
   useLocal,
 } from './rota';
 import { TelaRecuperar } from './TelaRecuperar';
@@ -45,6 +46,26 @@ function tirarConviteDaUrl() {
   const url = new URL(window.location.href);
   url.searchParams.delete(PARAMETRO_CONVITE);
   window.history.replaceState(window.history.state, '', url);
+}
+
+// A última conta que esta aba mostrou, para reconhecer quem entra depois de a sessão vencer, mesmo se a página recarregar.
+const CHAVE_ULTIMA_CONTA = 'bispim:ultima-conta';
+
+function ultimaConta(): string | null {
+  try {
+    return window.sessionStorage.getItem(CHAVE_ULTIMA_CONTA);
+  } catch {
+    return null;
+  }
+}
+
+function guardarUltimaConta(id: string | null) {
+  try {
+    if (id === null) window.sessionStorage.removeItem(CHAVE_ULTIMA_CONTA);
+    else window.sessionStorage.setItem(CHAVE_ULTIMA_CONTA, id);
+  } catch {
+    // sem armazenamento: o endereço da conta anterior pode ficar
+  }
 }
 
 const chaveDe = (usuario: Usuario, convite: string) => `${usuario.id} ${convite}`;
@@ -117,6 +138,7 @@ export function App() {
   const usuarioId = estado.tipo === 'pronto' ? (estado.usuario?.id ?? null) : null;
   useLayoutEffect(() => {
     if (usuarioId === null) return;
+    guardarUltimaConta(usuarioId);
     saindo.current = false;
     let valendo = true;
     let relendo = false;
@@ -181,6 +203,23 @@ export function App() {
     };
   }, []);
 
+  /** `/` ou `/admin`, conforme a casca, só com o convite aberto: quem sai com ele quer usá-lo com outra conta. */
+  function inicioComConvite(): string {
+    const inicio = rotaAdmin ? '/admin' : '/';
+    if (convite === null || lerConviteDaUrl() !== convite) return inicio;
+    return `${inicio}?${new URLSearchParams({ [PARAMETRO_CONVITE]: convite })}`;
+  }
+
+  /**
+   * A sessão venceu, e quem entrou é outra pessoa (P130): o endereço da anterior não fica para ela. Antes de a conta
+   * nova aparecer, para nada ser pedido com ele.
+   */
+  function largarEnderecoDeOutra(nova: Usuario | null, mensagem?: string) {
+    const anterior = ultimaConta();
+    if (usuarioId !== null || nova === null || anterior === null || anterior === nova.id) return;
+    recomecar(inicioComConvite(), mensagem);
+  }
+
   // Executa uma ação de conta e, se der certo, relê a sessão no servidor.
   /** Devolve true se a ação e a releitura da sessão deram certo. */
   async function executar(acao: () => Promise<void>, aoConcluir?: (usuario: Usuario | null) => void): Promise<boolean> {
@@ -190,6 +229,7 @@ export function App() {
     try {
       await acao();
       const usuario = await buscarUsuario();
+      largarEnderecoDeOutra(usuario);
       setEstado({ tipo: 'pronto', usuario });
       aoConcluir?.(usuario);
       return true;
@@ -199,7 +239,10 @@ export function App() {
       // A tela estava desatualizada: mostra a sessão que existe. Sem resposta, fica como está.
       if (e instanceof ErroJaConectado || e instanceof ErroSessaoMudou) {
         const usuario = await buscarUsuario().catch(() => undefined);
-        if (usuario !== undefined) setEstado({ tipo: 'pronto', usuario });
+        if (usuario !== undefined) {
+          largarEnderecoDeOutra(usuario, mensagemDe(e));
+          setEstado({ tipo: 'pronto', usuario });
+        }
       }
       return false;
     } finally {
@@ -301,10 +344,9 @@ export function App() {
   function sairDaConta() {
     saindo.current = true;
     void executar(sair, () => {
-      // O endereço e a mensagem da tela anterior não ficam para quem entrar depois (C6, C39). O convite fica: quem
-      // sai com ele aberto quer usá-lo com outra conta.
-      const busca = convite !== null && lerConviteDaUrl() === convite ? window.location.search : '';
-      navegar((rotaAdmin ? '/admin' : '/') + busca, { substituir: true, outroUso: true });
+      // O endereço e a mensagem da tela anterior não ficam para quem entrar depois (C6, C39).
+      guardarUltimaConta(null);
+      navegar(inicioComConvite(), { substituir: true, outroUso: true });
     }).then((saiu) => {
       if (!saiu) saindo.current = false;
     });

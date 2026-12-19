@@ -4,7 +4,7 @@ import { caminhoDo, cenaConvite, CONSULTAR } from './f14-convite-simulado';
 import { ERRO_404, SEM_REDE, simularF14, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { AGORA, CODIGO, DATAS, recuperacaoSimulada, viagensDe } from './f16-apoio';
 import { expect, test } from './helpers';
-import { abrirConta, voltarALista } from './f16-navegar';
+import { abrirConta, abrirSairDaViagem, voltarALista } from './f16-navegar';
 
 // F16: abertura automática da viagem (C1, C2, C3) e o aviso do código com ela (C36). API simulada, data fixa.
 
@@ -118,6 +118,7 @@ test.describe('C2: quando não abre sozinha', () => {
       m.viagem({ id: 'dabia', nome: 'Viagem dabia', criador: bia, outros: [ana], ...DATAS.proxima });
     });
     await page.goto('/viagens/dabia');
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await ficouNaLista(page);

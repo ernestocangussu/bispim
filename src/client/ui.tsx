@@ -59,7 +59,8 @@ function levarFoco(destinos: DestinoDeFoco[], raiz: HTMLElement | null) {
         ? (raiz?.querySelector<HTMLElement>(d) ?? document.querySelector<HTMLElement>(d))
         : d.current;
     if (!alvo?.isConnected) continue;
-    alvo.focus();
+    // Um título que só o leitor de tela vê recebe o foco sem levar a tela até ele.
+    alvo.focus({ preventScroll: alvo.classList.contains('so-leitor') });
     if (document.activeElement === alvo) return;
   }
 }
@@ -133,8 +134,8 @@ export function useTrava(aoTerminar?: () => void) {
 }
 
 interface PropsBotao extends ComponentProps<'button'> {
-  /** `cheio`: a ação principal da tela; `suave`: as outras; `perigo`: a que apaga ou tira; `texto`: sem fundo. */
-  tipo?: 'cheio' | 'suave' | 'perigo' | 'perigo-cheio' | 'texto';
+  /** `cheio`: a ação principal da tela; `suave`: as outras; `perigo`: a que apaga ou tira; `texto`: sem fundo; `linha`: linha de um bloco. */
+  tipo?: 'linha' | 'cheio' | 'suave' | 'perigo' | 'perigo-cheio' | 'texto';
   /** Só da largura do texto, para ficar ao lado de outros. */
   curto?: boolean;
   icone?: NomeIcone;
@@ -175,7 +176,7 @@ export function Botao({
       type={envia ? 'submit' : 'button'}
       tabIndex={0}
       aria-disabled={ocupado || undefined}
-      className={`bt bt-${tipo} ${curto ? '' : 'bt-largo'} ${className}`}
+      className={`${tipo === 'linha' ? 'linha' : `bt bt-${tipo} ${curto ? '' : 'bt-largo'}`} ${className}`}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         if (ocupado) {
           e.preventDefault();
@@ -226,6 +227,8 @@ interface LinkProps {
   className?: string;
   /** `page`: é a página aberta; `true`: é o item a que ela pertence. */
   atual?: 'page' | 'true';
+  /** Toma o lugar da entrada atual do histórico, em vez de criar outra. */
+  substituir?: boolean;
   /** Durante uma ação: o toque não navega. */
   ocupado?: boolean;
   /** O link está numa camada, que fecha junto com a navegação; a tela nova recebe o foco. */
@@ -234,12 +237,21 @@ interface LinkProps {
 }
 
 /** Link interno: navega sem recarregar, e continua um link de verdade (teclado, abrir em outra aba). */
-export function Link({ para, children, className, atual, ocupado = false, aoNavegar, ...resto }: LinkProps) {
+export function Link({
+  para,
+  children,
+  className,
+  atual,
+  substituir,
+  ocupado = false,
+  aoNavegar,
+  ...resto
+}: LinkProps) {
   function aoClicar(e: MouseEvent<HTMLAnchorElement>) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (ocupado) return;
-    navegar(para, { foco: aoNavegar !== undefined });
+    navegar(para, { substituir, foco: aoNavegar !== undefined });
     aoNavegar?.();
   }
   return (

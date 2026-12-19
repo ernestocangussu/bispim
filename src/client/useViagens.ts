@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroApi, listarViagens, mensagemDe, type ResumoViagem } from './api';
 import { useMensagens, useVivo } from './ui';
+import { useReleitura } from './useReleitura';
 
 export type EstadoLista =
   | { tipo: 'carregando' }
@@ -27,17 +28,28 @@ export function esquecerViagem(conta: string, id: string) {
   for (const tirar of montadas) tirar(conta, id);
 }
 
+/** A viagem `id` na última lista lida por `conta` (ex.: o nome, enquanto a viagem carrega). */
+export const viagemLida = (conta: string, id: string): ResumoViagem | undefined =>
+  ultimaLida?.conta === conta ? ultimaLida.viagens.find((v) => v.id === id) : undefined;
+
 const sem = (e: EstadoLista, id: string): EstadoLista =>
   e.tipo === 'pronto' && e.viagens.some((v) => v.id === id)
     ? { ...e, viagens: e.viagens.filter((v) => v.id !== id) }
     : e;
 
 /**
- * A lista de viagens da conta que a tela mostra (`conta`, P64). Se duas leituras se cruzam, vale a última pedida.
+ * A lista de viagens da conta que a tela mostra (`conta`, P64). Se duas leituras se cruzam, vale a última pedida. Ao
+ * voltar ao app, é relida pela regra de `useReleitura` (P120). `comAnterior`: já abre com a última lista lida, se houver,
+ * enquanto lê a nova.
  */
-export function useViagens(conta: string) {
+export function useViagens(conta: string, { comAnterior = false } = {}) {
   const { erro } = useMensagens();
-  const [estado, setEstado] = useState<EstadoLista>({ tipo: 'carregando' });
+  const [estado, setEstado] = useState<EstadoLista>(() =>
+    comAnterior && ultimaLida?.conta === conta
+      ? { tipo: 'pronto', viagens: ultimaLida.viagens, desatualizada: false }
+      : { tipo: 'carregando' },
+  );
+  const [lidaEm, setLidaEm] = useState<number | null>(null);
   const ultima = useRef(0);
   const vivo = useVivo();
   // Lido na hora da falha, sem refazer `recarregar` a cada mudança.
@@ -50,7 +62,10 @@ export function useViagens(conta: string) {
     try {
       const viagens = await listarViagens(conta);
       ultimaLida = { conta, viagens };
-      if (vivo.current && numero === ultima.current) setEstado({ tipo: 'pronto', viagens, desatualizada: false });
+      if (vivo.current && numero === ultima.current) {
+        setEstado({ tipo: 'pronto', viagens, desatualizada: false });
+        setLidaEm(Date.now());
+      }
       return viagens;
     } catch (e) {
       if (ultimaLida && ultimaLida.conta !== conta) ultimaLida = null;
@@ -91,6 +106,8 @@ export function useViagens(conta: string) {
   useEffect(() => {
     void recarregar();
   }, [recarregar]);
+
+  useReleitura(lidaEm, recarregar);
 
   return { estado, recarregar };
 }

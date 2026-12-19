@@ -250,6 +250,7 @@ test.describe('C6: depois de Sair, nenhuma mensagem de antes', () => {
       },
     },
     { nome: 'ler a viagem', pedido: 'GET /api/viagens/praia', fazer: () => Promise.resolve() },
+    { nome: 'ler as reservas', pedido: 'GET /api/viagens/praia/reservas', fazer: () => Promise.resolve() },
     { nome: 'ler a lista', pedido: 'GET /api/viagens', casca: '/admin', fazer: () => Promise.resolve() },
   ];
 

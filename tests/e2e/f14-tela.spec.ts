@@ -21,6 +21,7 @@ import {
   abrirEdicao,
   abrirLista,
   abrirOpcoes,
+  abrirMembro,
   abrirSairDaViagem,
   escolherViagem,
   esperarAcaoAcabar,
@@ -445,8 +446,9 @@ test.describe('Matriz de permissões vista pela tela', () => {
         'campo-nome-viagem',
         'campo-membros-convidam',
       ]);
-      await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
-      await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid^="remover-"], [data-testid^="transferir-"], [data-testid^="opcoes-membro-"]'),
+      ).toHaveCount(0);
     });
 
   test('Membro, com membrosConvidam desligado: sem convidar; vê só os convites que criou', async ({ page }) => {
@@ -457,8 +459,7 @@ test.describe('Matriz de permissões vista pela tela', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto(`/viagens/${v.id}`);
-    await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await abrirViagem(page, v);
     await expect(page.getByTestId('convidar')).toHaveCount(0);
     // O servidor só entrega o convite de Bia a Bia.
     await expect(page.locator('[data-testid^="convite-"]')).toHaveCount(1);
@@ -1123,6 +1124,7 @@ test.describe('B5: sem internet', () => {
       preparar: (m) => void cenario(m),
       fazer: async (page, m) => {
         await abrirViagem(page, m.viagens[0]!);
+        await abrirMembro(page, outros(m)[1]!.id);
         await page.getByTestId(`remover-${outros(m)[1]!.id}`).click();
         await expect(page.getByTestId('confirmar')).toBeVisible();
         await semInternet(page, m);
@@ -1140,12 +1142,13 @@ test.describe('B5: sem internet', () => {
       fazer: async (page, m) => {
         await abrirViagem(page, m.viagens[0]!);
         await semInternet(page, m);
+        await abrirMembro(page, outros(m)[1]!.id);
         await page.getByTestId(`transferir-${outros(m)[1]!.id}`).click();
         await page.getByTestId('confirmar').click();
       },
       intacto: async (page, m) => {
         expect(m.viagens[0]!.criadorId).toBe(outros(m)[0]!.id);
-        await expect(page.getByTestId(`membro-${outros(m)[0]!.id}`)).toContainText('criador');
+        await expect(page.getByTestId(`membro-${outros(m)[0]!.id}`)).toContainText('Criador da viagem');
       },
     },
     {
@@ -1513,7 +1516,7 @@ test.describe('Uso real', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto(`/viagens/${v.id}`);
+    await abrirViagem(page, v);
     await expect(page.getByTestId('lista-membros')).toBeVisible();
     v.ativos = v.ativos.filter((id) => id !== m.eu!.id);
     await page.getByTestId('convidar').click();
@@ -1532,7 +1535,7 @@ test.describe('Uso real', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto(`/viagens/${v.id}`);
+    await abrirViagem(page, v);
     await expect(page.getByTestId('convidar')).toBeVisible();
     v.membrosConvidam = false;
     await page.reload();
@@ -1546,7 +1549,7 @@ test.describe('Uso real', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto(`/viagens/${v.id}`);
+    await abrirViagem(page, v);
     await expect(page.getByTestId('convidar')).toBeVisible();
     v.membrosConvidam = false;
     await page.getByTestId('convidar').click();
