@@ -853,8 +853,22 @@
   .arquivos li > .icone {
     color: var(--azul);
   }
-  .arquivos + p {
-    margin-top: 0.375rem;
+  .arquivos li > p {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .arquivos li > .bt {
+    flex: none;
+  }
+  .app-mudou {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0 0.75rem;
+    border-bottom: 0.5px solid var(--lin);
   }
 
   .formulario {
@@ -1420,6 +1434,73 @@
       calc(0.75rem + env(safe-area-inset-left));
     border-radius: 0 1.75rem 1.75rem 0;
     box-shadow: 0 0 0 1px var(--lin);
+  }
+
+  .visor {
+    inset: 0 0 var(--faixa);
+    width: 100%;
+    height: auto;
+    margin: 0;
+    animation: surge 0.18s ease-out;
+  }
+  .visor > .camada-caixa {
+    gap: 0;
+    height: 100%;
+    padding: 0;
+  }
+  .visor > .camada-caixa > .camada-topo {
+    padding: max(env(safe-area-inset-top), 0.625rem) calc(1rem + env(safe-area-inset-right)) 0.625rem
+      calc(1rem + env(safe-area-inset-left));
+    border-bottom: 0.5px solid var(--lin);
+    background: var(--card);
+  }
+  .visor > .camada-caixa > .camada-topo h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 1.0625rem;
+  }
+  .visor > .camada-caixa > .mensagens {
+    padding: 0.75rem 1rem 0;
+  }
+  .visor > .camada-caixa > .camada-corpo {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .visor-imagem {
+    display: flex;
+    flex: 1 0 auto;
+    align-items: center;
+    justify-content: center;
+  }
+  .visor-imagem img {
+    max-width: 100%;
+    height: auto;
+  }
+  .visor-paginas {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .visor-pagina {
+    position: relative;
+    flex: none;
+    width: 100%;
+    overflow: hidden;
+    /* O papel é branco também no escuro. */
+    background: #fff;
+    color: #3c3c43;
+  }
+  .visor-pagina canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .visor-pagina p {
+    padding: 2rem 1rem;
+    text-align: center;
   }
 
   @keyframes sobe {

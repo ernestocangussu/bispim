@@ -3,9 +3,10 @@ import type { AddressInfo } from 'node:net';
 import type { APIResponse, Page } from '@playwright/test';
 import { expect, test } from './helpers';
 
-// F16, P121 (C40): uma publicação não pode deixar o app em branco. Para um arquivo que já não existe, o servidor responde
-// a tela inicial (HTML, 200); o navegador não pode guardar essa resposta, nem o service worker aproveitá-la se já estiver
-// guardada. Só no Chromium, com o service worker de verdade. Sem `page.route`, que desliga o cache do navegador.
+// F16, P121 e P154 (C40): uma publicação não pode deixar o app em branco. Se um pedido a /assets/ recebe HTML com status
+// 200 (o que o servidor respondia até o P133 para um arquivo que já não existe), o navegador não pode guardar essa resposta,
+// nem o service worker guardá-la ou aproveitá-la se já estiver guardada. Só no Chromium, com o service worker de verdade.
+// Sem `page.route`, que desliga o cache do navegador.
 
 const IMUTAVEL = 'public, max-age=31536000, immutable';
 
@@ -143,6 +144,50 @@ test('P121: com uma resposta ruim de /assets/ já guardada no navegador, o servi
     await entrada(page);
     await page.reload();
     await entrada(page);
+  } finally {
+    await i.desligar().catch(() => undefined);
+  }
+});
+
+test('P154/C40: com o service worker já ativo, HTML com status 200 no lugar de um arquivo novo de /assets/ não é guardado', async ({
+  page,
+  baseURL,
+}) => {
+  const i = await intermediario(baseURL!);
+  try {
+    await page.goto(`${i.origem}/`);
+    await entrada(page);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller)
+        await new Promise((ok) => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true }));
+    });
+    const pedir = (arquivo: string) =>
+      page.evaluate(async (a) => {
+        const r = await fetch(a);
+        return { status: r.status, tipo: r.headers.get('content-type') ?? '', corpo: (await r.text()).slice(0, 15) };
+      }, arquivo);
+    const guardado = (arquivo: string) =>
+      page.evaluate(async (a) => (await caches.match(a))?.headers.get('content-type') ?? null, arquivo);
+
+    const novo = '/assets/index-VersaoNova.js';
+    i.s.ruim = true;
+    const r = await pedir(novo);
+    expect(r, 'premissa: chegou HTML com status 200').toEqual({
+      status: 200,
+      tipo: 'text/html; charset=utf-8',
+      corpo: '<!doctype html>',
+    });
+    expect(i.s.pedidos).toContain(novo);
+
+    // Controle: pelo mesmo caminho, um arquivo de verdade que ainda não estava guardado passa a estar.
+    i.s.ruim = false;
+    const bom = '/assets/pdfjs-6.5.438/pdf.min.mjs';
+    expect(await guardado(bom)).toBeNull();
+    expect((await pedir(bom)).status).toBe(200);
+    await expect.poll(() => guardado(bom), 'controle: o service worker guarda o que chega').toContain('javascript');
+    await page.waitForTimeout(300);
+    expect(await guardado(novo), 'o HTML não foi guardado').toBeNull();
   } finally {
     await i.desligar().catch(() => undefined);
   }

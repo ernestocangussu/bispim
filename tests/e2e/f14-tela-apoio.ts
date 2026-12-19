@@ -176,6 +176,8 @@ export class Mundo {
    * Spec, "Conta esperada": nas rotas listadas, com sessão, X-Conta ausente ou diferente da conta da sessão → 409
    * conta_mudou, depois da sessão (401) e antes do corpo e da permissão, sem tocar no estado. Comparação exata; mais de
    * um valor conta como diferente. Devolve a resposta 409 ou null (segue).
+   * A sessão pode acabar ou mudar enquanto o cabeçalho é lido: vale a de depois da leitura. Sem ela, o pedido segue, e
+   * quem responde trata como sem sessão (401 sem_sessao nas rotas que a exigem), como o servidor.
    */
   async contaMudou(req: Request): Promise<Resp> {
     if (!this.conferirConta || !this.eu) return null;
@@ -183,7 +185,8 @@ export class Mundo {
     const caminho = new URL(req.url()).pathname;
     if (!comConta({ metodo, caminho })) return null;
     const conta = await req.headerValue('x-conta');
-    if (conta === this.eu.id) return null;
+    const eu = this.eu as Pessoa | null;
+    if (!eu || conta === eu.id) return null;
     this.contaRecusada.push({ chave: `${metodo} ${caminho}`, conta });
     return { status: 409, json: { erro: 'conta_mudou' } };
   }

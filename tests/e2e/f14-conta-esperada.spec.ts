@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { type Ambiente, comConta, gravarPedidos, PERCURSOS } from './f14-conta-esperada-apoio';
 import { caminhoDo, Convites } from './f14-convite-simulado';
-import { Mundo } from './f14-tela-apoio';
+import { Mundo, type Pessoa } from './f14-tela-apoio';
 import { expect, test } from './helpers';
 import { abrirConta } from './f16-navegar';
 
@@ -64,8 +64,10 @@ async function montar(page: Page): Promise<{ a: Ambiente; m: Mundo }> {
   await ctx.route('**/api/**', async (rota) => {
     const req = rota.request();
     if (!comConta({ metodo: req.method(), caminho: new URL(req.url()).pathname }) || !m.eu) return rota.fallback();
-    if ((await req.headerValue('x-conta')) !== m.eu.id)
-      return rota.fulfill({ status: 409, json: { erro: 'conta_mudou' } });
+    const conta = await req.headerValue('x-conta');
+    // A sessão pode ter acabado durante a leitura: aí quem responde é o Mundo, com 401.
+    const eu = m.eu as Pessoa | null;
+    if (eu && conta !== eu.id) return rota.fulfill({ status: 409, json: { erro: 'conta_mudou' } });
     return rota.fallback();
   });
 

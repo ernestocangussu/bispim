@@ -1,0 +1,178 @@
+// O leitor de PDF (pdf.js). Ele fica fora do arquivo principal e só é carregado ao abrir um PDF. As opções são as da
+// política de segurança do app: nada de WebAssembly, e tudo da mesma origem. O pdf.js só desenha as páginas: sem a
+// camada de links, sem formulários para preencher e sem rodar scripts do arquivo.
+import type * as Pdfjs from 'pdfjs-dist';
+import { tamanhoDoDesenho } from './visor';
+
+type Biblioteca = typeof Pdfjs;
+
+/** O leitor não carregou: sem internet, ou o app foi atualizado e esta versão dele já não existe no servidor. */
+export class ErroLeitor extends Error {}
+export class ErroPdfComSenha extends Error {}
+
+/** Medida de uma página, em pontos. */
+export interface MedidaDaPagina {
+  largura: number;
+  altura: number;
+}
+
+export interface DocumentoPdf {
+  /** Uma por página, na ordem. */
+  medidas: MedidaDaPagina[];
+  /** A primeira página, desenhada ao abrir. Só na primeira vez; depois, null. */
+  tomarPrimeira: () => HTMLCanvasElement | null;
+  /** Desenha a página `n` (a partir de 1). Cancelado, rejeita. */
+  desenhar: (n: number, larguraCss: number, sinal: AbortSignal) => Promise<HTMLCanvasElement>;
+  /** Encerra o leitor e libera a memória. */
+  fechar: () => void;
+}
+
+let biblioteca: Promise<Biblioteca> | null = null;
+let falhas = 0;
+
+/** Carrega o leitor. Pode ser chamada antes de o arquivo chegar, para ganhar tempo. */
+export function carregarLeitor(): Promise<Biblioteca> {
+  // O navegador pode guardar a falha de um módulo até a página recarregar: a nova tentativa usa outro endereço.
+  const endereco = `${__PASTA_PDFJS__}pdf.min.mjs${falhas > 0 ? `?${falhas}` : ''}`;
+  biblioteca ??= (import(/* @vite-ignore */ endereco) as Promise<Biblioteca>).catch((e: unknown) => {
+    biblioteca = null;
+    falhas++;
+    throw new ErroLeitor('pdf.js', { cause: e });
+  });
+  return biblioteca;
+}
+
+/**
+ * Um worker por documento. Criado aqui, e não pelo pdf.js: se o arquivo do worker não carregasse, ele passaria a ler os
+ * PDFs na própria página, travando a tela, até ela ser recarregada.
+ */
+function iniciarWorker(sinal: AbortSignal): Promise<Worker> {
+  const worker = new Worker(`${__PASTA_PDFJS__}pdf.worker.min.mjs`, { type: 'module' });
+  const ouvindo = new AbortController();
+  return new Promise<Worker>((pronto, falhou) => {
+    const ouvir = { signal: ouvindo.signal };
+    const desistir = (e: Error) => {
+      worker.terminate();
+      falhou(e);
+    };
+    // A primeira mensagem do worker do pdf.js diz que ele está pronto.
+    worker.addEventListener('message', () => pronto(worker), ouvir);
+    worker.addEventListener('error', () => desistir(new ErroLeitor('worker')), ouvir);
+    sinal.addEventListener('abort', () => desistir(sinal.reason as Error), ouvir);
+  }).finally(() => ouvindo.abort());
+}
+
+export function soltarCanvas(canvas: HTMLCanvasElement) {
+  // O Safari só devolve a memória do canvas quando ele encolhe.
+  canvas.width = 0;
+  canvas.height = 0;
+  canvas.remove();
+}
+
+/** Abre o PDF e desenha a primeira página. Cancelado por `sinal`, rejeita e não deixa nada aberto. */
+export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortSignal): Promise<DocumentoPdf> {
+  const pdfjs = await carregarLeitor();
+  sinal.throwIfAborted();
+  const porta = await iniciarWorker(sinal);
+  // O tipo publicado de `port` está errado: só aceitaria null.
+  const worker = new pdfjs.PDFWorker({ port: porta as unknown as null, verbosity: pdfjs.VerbosityLevel.ERRORS });
+  let tarefa: Pdfjs.PDFDocumentLoadingTask | null = null;
+  let primeira: HTMLCanvasElement | null = null;
+
+  function fechar() {
+    if (primeira) soltarCanvas(primeira);
+    primeira = null;
+    // O pdf.js encerra o documento conversando com o worker. Um arquivo que o prende não segura a memória.
+    const encerrado = Promise.resolve(tarefa?.destroy()).catch(() => {});
+    void Promise.race([encerrado, new Promise((ok) => setTimeout(ok, 1000))]).then(() => {
+      worker.destroy();
+      porta.terminate();
+    });
+  }
+
+  // Cancelado com o worker ocupado, ou o worker parou por um erro: encerra já, sem esperar a resposta dele.
+  const abrindo = new AbortController();
+  const interrompido = new Promise<never>((_, falhou) => {
+    const ouvir = { signal: abrindo.signal };
+    sinal.addEventListener('abort', () => falhou(sinal.reason as Error), ouvir);
+    porta.addEventListener('error', () => falhou(new Error('worker')), ouvir);
+  });
+  interrompido.catch(() => {});
+
+  try {
+    const data = new Uint8Array(await conteudo.arrayBuffer());
+    sinal.throwIfAborted();
+    tarefa = pdfjs.getDocument({
+      data,
+      worker,
+      verbosity: pdfjs.VerbosityLevel.ERRORS,
+      useWasm: false,
+      enableXfa: false,
+      useSystemFonts: false,
+      disableWorkerRendering: true,
+      cMapUrl: `${__PASTA_PDFJS__}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${__PASTA_PDFJS__}standard_fonts/`,
+      wasmUrl: `${__PASTA_PDFJS__}wasm/`,
+    });
+    const pdf = await Promise.race([tarefa.promise, interrompido]);
+
+    const desenhar = async (n: number, largura: number, s: AbortSignal) => {
+      const pagina = await pdf.getPage(n);
+      s.throwIfAborted();
+      const ponto = pagina.getViewport({ scale: 1 });
+      const px = tamanhoDoDesenho(ponto.width, ponto.height, largura, window.devicePixelRatio);
+      const canvas = document.createElement('canvas');
+      canvas.width = px.largura;
+      canvas.height = px.altura;
+      const desenho = pagina.render({ canvas, viewport: pagina.getViewport({ scale: px.largura / ponto.width }) });
+      const parar = () => desenho.cancel();
+      s.addEventListener('abort', parar, { once: true });
+      try {
+        await desenho.promise;
+        s.throwIfAborted();
+        return canvas;
+      } catch (e) {
+        soltarCanvas(canvas);
+        throw e;
+      } finally {
+        s.removeEventListener('abort', parar);
+        pagina.cleanup();
+      }
+    };
+
+    primeira = await Promise.race([desenhar(1, larguraCss, sinal), interrompido]);
+    // Todas antes de mostrar: cada página já nasce com o seu lugar, e a rolagem não pula.
+    const lidas = await Promise.race([
+      Promise.all(
+        Array.from({ length: pdf.numPages }, (_, i) =>
+          pdf.getPage(i + 1).then(
+            (p) => {
+              const { width, height } = p.getViewport({ scale: 1 });
+              return width > 0 && height > 0 ? { largura: width, altura: height } : null;
+            },
+            () => null,
+          ),
+        ),
+      ),
+      interrompido,
+    ]);
+    const padrao = lidas.find((m) => m !== null) ?? { largura: 1, altura: 1 };
+    return {
+      medidas: lidas.map((m) => m ?? padrao),
+      tomarPrimeira: () => {
+        const canvas = primeira;
+        primeira = null;
+        return canvas;
+      },
+      desenhar,
+      fechar,
+    };
+  } catch (e) {
+    fechar();
+    if (e instanceof Error && e.name === 'PasswordException') throw new ErroPdfComSenha('senha', { cause: e });
+    throw e;
+  } finally {
+    abrindo.abort();
+  }
+}

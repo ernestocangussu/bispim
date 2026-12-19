@@ -6,7 +6,7 @@ import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio
 import { abrirConta, esperarParada, irParaGrupo } from './f16-navegar';
 import { expect, test } from './helpers';
 
-// F16, PR 2a: aba Reservas do iPhone (C14, C19, C20, C22, B4) e os anexos só listados. API simulada, nos três perfis.
+// F16, PR 2a: aba Reservas do iPhone (C14, C19, C20, C22, B4) e a lista de anexos (abrir: f16-anexos.spec.ts). API simulada, nos três perfis.
 // Os tipos de cada filtro, caso a caso: tests/scripts/f16-filtros.test.ts. Endereços e abas: f16-abas.spec.ts.
 
 test.use({ serviceWorkers: 'block' });
@@ -449,7 +449,7 @@ test.describe('C20: o detalhe', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-test.describe('C22 e anexos só listados', () => {
+test.describe('C22 e a lista de anexos', () => {
   const ESCRITA = [
     'nova-reserva',
     'salvar-reserva',
@@ -461,7 +461,7 @@ test.describe('C22 e anexos só listados', () => {
     'trocar-capa',
     'visor-anexo',
   ];
-  const PREFIXOS = ['editar-reserva-', 'excluir-reserva-', 'anexar-', 'apagar-anexo-', 'baixar-anexo-', 'abrir-anexo-'];
+  const PREFIXOS = ['editar-reserva-', 'excluir-reserva-', 'anexar-', 'apagar-anexo-', 'baixar-anexo-'];
   const nadaDeEscrita = async (page: Page, onde: string) => {
     for (const id of ESCRITA) await expect(page.getByTestId(id), `${onde}: ${id}`).toHaveCount(0);
     for (const p of PREFIXOS) await expect(page.locator(`[data-testid^="${p}"]`), `${onde}: ${p}`).toHaveCount(0);
@@ -495,7 +495,7 @@ test.describe('C22 e anexos só listados', () => {
       expect(m.contar(/^(POST|PATCH|DELETE) /)).toBe(0);
     });
 
-  test('Anexos: nome e tamanho, com o aviso de que abrem no computador; tocar neles não abre, não baixa e não pede nada', async ({
+  test('Anexos: nome, tamanho e Abrir, sem o aviso do computador; tocar na linha, fora do botão, não abre, não baixa e não pede nada', async ({
     page,
   }) => {
     const m = await abrir(page);
@@ -503,19 +503,22 @@ test.describe('C22 e anexos só listados', () => {
     const anexos = m.porId('voo')!.anexos;
     await expect(page.getByTestId(`anexo-${anexos[0]!.id}`)).toContainText(/bilhete\.pdf\s*200 KB/);
     await expect(page.getByTestId(`anexo-${anexos[1]!.id}`)).toContainText(/mapa\.png\s*3(,0)? MB/);
-    await expect(detalhe(page)).toContainText(/por enquanto.*computador/i);
+    await expect(detalhe(page)).not.toContainText(/computador/i);
     let baixou = 0;
     page.on('download', () => baixou++);
     page.context().on('page', () => baixou++);
     const pedidos = m.chamadas.length;
     for (const a of anexos) {
       const linha = page.getByTestId(`anexo-${a.id}`);
-      await expect(linha.locator('button, a, [role="button"], [tabindex]')).toHaveCount(0);
-      await linha.click();
+      // O único controle da linha é o Abrir (o que ele faz: f16-anexos.spec.ts).
+      await expect(linha.locator('button, a, [role="button"], [tabindex]')).toHaveCount(1);
+      await expect(linha.getByTestId(`abrir-anexo-${a.id}`)).toBeVisible();
+      await linha.getByText(a.nome).click();
     }
     await page.waitForTimeout(400);
     expect(baixou).toBe(0);
     expect(m.chamadas.length, 'nenhum pedido').toBe(pedidos);
+    await expect(page.getByTestId('visor-anexo')).toHaveCount(0);
     await expect(detalhe(page)).toBeVisible();
     await expect(page).toHaveURL(/\/viagens\/praia\?reserva=voo$/);
   });

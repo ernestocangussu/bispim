@@ -71,6 +71,7 @@ export function ReservasNoIphone({ visivel, ...leitura }: Props) {
   const { ocupado, rodar } = useTrava();
   const { lista, falhou, desatualizada, reler } = useReservas(leitura);
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
+  const [tentativas] = useState(() => new Map<string, number>());
   const aberta = useLocal().reserva;
   const reserva = lista?.find((r) => r.id === aberta);
 
@@ -183,7 +184,17 @@ export function ReservasNoIphone({ visivel, ...leitura }: Props) {
         {conteudo()}
       </section>
       {/* Fora da seção: vale também com a aba Grupo à vista (`/grupo?reserva=`). */}
-      {reserva && <DetalheReserva key={reserva.id} reserva={reserva} aoFechar={() => fecharReserva()} />}
+      {reserva && (
+        <DetalheReserva
+          key={reserva.id}
+          reserva={reserva}
+          conta={leitura.conta}
+          viagemId={leitura.viagemId}
+          tentativas={tentativas}
+          reler={reler}
+          aoFechar={() => fecharReserva()}
+        />
+      )}
     </>
   );
 }
