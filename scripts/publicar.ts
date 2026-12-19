@@ -53,23 +53,31 @@ export function motivosParaRecusar(estado: EstadoPublicacao): string[] {
   return motivos;
 }
 
-/** Checks do CI exigidos: os nomes dos jobs em .github/workflows/testes.yml. */
+/**
+ * Checks do CI exigidos. Todo job de .github/workflows/testes.yml barra a produção: ou está nesta lista, ou um job
+ * da lista depende dele e só passa se ele terminar com `success` (as partes `tela N/M`, resumidas por `tela`).
+ */
 export const CHECKS_EXIGIDOS = ['checagem', 'api', 'tela'];
+
+/** Nome do check de uma parte da suíte de tela: `tela 1/4`. */
+const PARTE_DE_TELA = /^tela \d+\/\d+$/;
 
 /**
  * Situação do CI a partir da resposta da API de check runs do GitHub. Verde só se todos os checks exigidos
- * concluíram com sucesso; se um nome aparece mais de uma vez, todas as execuções contam.
+ * concluíram com sucesso; se um nome aparece mais de uma vez, todas as execuções contam. As partes da tela também
+ * contam: numa nova execução do mesmo commit, o `tela` anterior continua verde até as partes novas terminarem.
  */
 export function situacaoDoCi(resposta: unknown): EstadoPublicacao['ci'] {
   const { total_count: total, check_runs: lista } = (resposta ?? {}) as { total_count?: unknown; check_runs?: unknown };
   // Lista incompleta (paginada): um check com falha poderia estar de fora.
   if (!Array.isArray(lista) || total !== lista.length) return 'desconhecido';
-  const exigidos = (lista as { name?: unknown; status?: unknown; conclusion?: unknown }[]).filter((c) =>
-    CHECKS_EXIGIDOS.includes(String(c?.name)),
-  );
-  if (exigidos.some((c) => c.status === 'completed' && c.conclusion !== 'success')) return 'vermelho';
-  if (exigidos.some((c) => c.status !== 'completed')) return 'pendente';
-  return CHECKS_EXIGIDOS.every((nome) => exigidos.some((c) => c.name === nome)) ? 'verde' : 'desconhecido';
+  const contados = (lista as { name?: unknown; status?: unknown; conclusion?: unknown }[]).filter((c) => {
+    const nome = String(c?.name);
+    return CHECKS_EXIGIDOS.includes(nome) || PARTE_DE_TELA.test(nome);
+  });
+  if (contados.some((c) => c.status === 'completed' && c.conclusion !== 'success')) return 'vermelho';
+  if (contados.some((c) => c.status !== 'completed')) return 'pendente';
+  return CHECKS_EXIGIDOS.every((nome) => contados.some((c) => c.name === nome)) ? 'verde' : 'desconhecido';
 }
 
 /** Texto JSONC (comentários e vírgulas finais) como JSON. Os textos entre aspas passam intactos. */

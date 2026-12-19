@@ -144,14 +144,69 @@ describe('C1: situacaoDoCi', () => {
     ])
       expect(ci(r), JSON.stringify(r)).toBe('desconhecido');
   });
+
+  const EXIGIDOS = [run('checagem'), run('api'), run('tela')];
+  const PARTES = [1, 2, 3, 4].map((n) => run(`tela ${n}/4`));
+  const SEM_SUCESSO = ['failure', 'cancelled', 'skipped', 'neutral', 'timed_out', 'action_required', 'stale'];
+  const SEM_FIM = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
+
+  it('C16: exigidos e todas as partes verdes → verde, em qualquer ordem', () => {
+    expect(ci(resposta(...EXIGIDOS, ...PARTES))).toBe('verde');
+    expect(ci(resposta(...PARTES, ...EXIGIDOS))).toBe('verde');
+  });
+
+  it('C16: uma parte que terminou sem sucesso → vermelho, em qualquer posição e com qualquer conclusão', () => {
+    for (const c of SEM_SUCESSO)
+      for (let i = 0; i < PARTES.length; i++) {
+        const partes = PARTES.with(i, run(`tela ${i + 1}/4`, c));
+        expect(ci(resposta(...EXIGIDOS, ...partes)), `${c}, parte ${i + 1}`).toBe('vermelho');
+      }
+  });
+
+  it('C16: uma parte que não terminou, e nenhuma falhou → pendente', () => {
+    for (const status of SEM_FIM)
+      expect(ci(resposta(...EXIGIDOS, ...PARTES.with(2, run('tela 3/4', null, status)))), status).toBe('pendente');
+  });
+
+  it('C16: parte que falhou junto com parte pendente → vermelho, nas duas ordens', () => {
+    const [falhou, rodando] = [run('tela 1/4', 'failure'), run('tela 2/4', null)];
+    expect(ci(resposta(...EXIGIDOS, falhou, rodando))).toBe('vermelho');
+    expect(ci(resposta(rodando, falhou, ...EXIGIDOS))).toBe('vermelho');
+  });
+
+  it.each([
+    ['falhou', run('tela 3/4', 'failure'), 'vermelho'],
+    ['está em curso', run('tela 3/4', null), 'pendente'],
+    ['passou', run('tela 3/4'), 'verde'],
+  ])(
+    'C16 (P136): segunda execução no mesmo commit, `tela` e partes antigas verdes, a parte nova %s',
+    (_c, nova, fim) => {
+      const antiga = [...EXIGIDOS, ...PARTES];
+      expect(ci(resposta(...antiga, nova))).toBe(fim);
+      expect(ci(resposta(nova, ...antiga))).toBe(fim);
+    },
+  );
+
+  it('C16: partes verdes sem o `tela` não bastam', () => {
+    expect(ci(resposta(run('checagem'), run('api'), ...PARTES))).toBe('desconhecido');
+    expect(ci(resposta(run('checagem'), run('api'), run('tela', null), ...PARTES))).toBe('pendente');
+    expect(ci(resposta(run('checagem'), run('api'), run('tela', 'failure'), ...PARTES))).toBe('vermelho');
+  });
+
+  it('C16: números de dois dígitos também são partes', () => {
+    expect(ci(resposta(...EXIGIDOS, run('tela 10/12', 'failure')))).toBe('vermelho');
+  });
+
+  it('C16: nomes parecidos que não são `tela N/M` não contam', () => {
+    for (const nome of ['tela 1', 'tela /4', 'tela a/4', 'tela 1/4 extra', 'outra tela 1/4', 'tela-1/4', 'tela1/4'])
+      for (const conclusao of ['failure', null])
+        expect(ci(resposta(...EXIGIDOS, run(nome, conclusao))), `${nome}, ${conclusao}`).toBe('verde');
+  });
 });
 
-/**
- * Jobs do workflow que podem falhar sem barrar a produção. Um job barra se o check dele é exigido, ou se um job exigido
- * depende dele, roda sempre (`if: always()`; pulado, ele não ficaria vermelho) e só passa com o resultado `success`.
- */
-function jobsSemGarantia(yml: string, exigidos: readonly string[]): string[] {
-  const jobs = yml
+/** Jobs do workflow, com o nome do check e o texto de cada um. */
+function jobsDe(yml: string) {
+  return yml
     .slice(yml.search(/^jobs:/m))
     .split(/^ {2}(?=[\w-]+:\s*$)/m)
     .slice(1)
@@ -160,6 +215,14 @@ function jobsSemGarantia(yml: string, exigidos: readonly string[]): string[] {
       // O GitHub usa o `name` do job no check; sem ele, o id.
       return { id, nome: /^ {4}name:\s*(.+?)\s*$/m.exec(bloco)?.[1] ?? id, bloco };
     });
+}
+
+/**
+ * Jobs do workflow que podem falhar sem barrar a produção. Um job barra se o check dele é exigido, ou se um job exigido
+ * depende dele, roda sempre (`if: always()`; pulado, ele não ficaria vermelho) e só passa com o resultado `success`.
+ */
+function jobsSemGarantia(yml: string, exigidos: readonly string[]): string[] {
+  const jobs = jobsDe(yml);
   for (const nome of exigidos) if (!jobs.some((j) => j.nome === nome)) return [`sem job: ${nome}`];
   const barra = (id: string) =>
     jobs.some(
@@ -174,9 +237,120 @@ function jobsSemGarantia(yml: string, exigidos: readonly string[]): string[] {
   return jobs.filter((j) => !exigidos.includes(j.nome) && !barra(j.id)).map((j) => j.id);
 }
 
-describe('Interface: CHECKS_EXIGIDOS', () => {
-  const yml = readFileSync(path.join(RAIZ, '.github/workflows/testes.yml'), 'utf8');
+/** Problemas do C17: partes da tela que não fecham de 1 a N, e jobs que podem esconder uma falha. */
+function problemasDoWorkflow(yml: string): string[] {
+  const jobs = jobsDe(yml.replace(/(^|\s)#.*$/gm, '$1'));
+  const problemas = jobs.flatMap(({ id, bloco }) => [
+    ...(/\|\|\s*true\b/.test(bloco) ? [`${id}: || true`] : []),
+    ...(bloco.includes('continue-on-error') ? [`${id}: continue-on-error`] : []),
+  ]);
+  const deTela = jobs.filter(({ bloco }) => /test:e2e|playwright test|strategy:/.test(bloco));
+  if (deTela.length === 0) problemas.push('sem partes');
+  for (const { id, nome, bloco } of deTela) {
+    // Só a lista `parte` na matriz: um `include` ou `exclude` mudaria as partes que rodam.
+    const matriz = /^ {6}matrix:\n {8}parte: \[([^\]]*)\]\s*\n(?! {8})/m.exec(bloco)?.[1];
+    const partes = matriz?.split(',').map((p) => p.trim()) ?? [];
+    const n = partes.length;
+    const certo =
+      n > 0 &&
+      partes.every((p, i) => p === String(i + 1)) &&
+      nome === `tela \${{ matrix.parte }}/${n}` &&
+      [...bloco.matchAll(/^.*(?:test:e2e|playwright test|--shard).*$/gm)].map(([l]) => l.trim()).join('\n') ===
+        `run: npm run test:e2e -- --shard=\${{ matrix.parte }}/${n}`;
+    if (!certo) problemas.push(`${id}: partes`);
+  }
+  return problemas;
+}
 
+/** O job das partes guarda `test-results/` (onde fica o rastro) quando os testes falham. */
+function guardaResultados(yml: string): boolean {
+  const passos = jobsDe(yml)
+    .find((j) => j.id === 'tela-partes')!
+    .bloco.split(/^ {6}- /m);
+  const testes = passos.findIndex((p) => p.includes('npm run test:e2e'));
+  const guarda = passos.findIndex((p) => p.includes('uses: actions/upload-artifact@'));
+  return (
+    testes > 0 &&
+    guarda > testes &&
+    /^ {8}if: (failure|always)\(\)$/m.test(passos[guarda]!) &&
+    /^ {12}test-results\/$/m.test(passos[guarda]!)
+  );
+}
+
+const yml = readFileSync(path.join(RAIZ, '.github/workflows/testes.yml'), 'utf8');
+
+describe('C17: testes.yml', () => {
+  const SHARD = '--shard=${{ matrix.parte }}/4';
+  const API = '        run: npm run test:unit\n';
+
+  it('C17: matriz de 1 a N com o mesmo N no nome e no --shard, e nenhum job esconde falha', () => {
+    expect(problemasDoWorkflow(yml)).toEqual([]);
+  });
+
+  it.each([
+    ['falta a última parte', '[1, 2, 3, 4]', '[1, 2, 3]'],
+    ['falta uma parte do meio', '[1, 2, 3, 4]', '[1, 2, 4]'],
+    ['parte repetida', '[1, 2, 3, 4]', '[1, 2, 3, 3]'],
+    ['começa no zero', '[1, 2, 3, 4]', '[0, 1, 2, 3]'],
+    ['parte a mais', '[1, 2, 3, 4]', '[1, 2, 3, 4, 5]'],
+    ['exclude na matriz', '[1, 2, 3, 4]\n', '[1, 2, 3, 4]\n        exclude:\n          - parte: 4\n'],
+    ['outro N no nome', 'name: tela ${{ matrix.parte }}/4', 'name: tela ${{ matrix.parte }}/5'],
+    ['outro N no --shard', SHARD, '--shard=${{ matrix.parte }}/5'],
+    ['parte fixa no --shard', SHARD, '--shard=1/4'],
+    ['sem --shard', ` -- ${SHARD}`, ''],
+  ])('C17, controle: %s → acusa as partes', (_caso, de, para) => {
+    expect(yml.split(de), 'o trecho aparece uma vez').toHaveLength(2);
+    expect(problemasDoWorkflow(yml.replace(de, () => para))).toEqual(['tela-partes: partes']);
+  });
+
+  it.each([
+    ['|| true no job das partes', SHARD, `${SHARD} || true`, ['tela-partes: || true', 'tela-partes: partes']],
+    ['|| true em outro job', API, '        run: npm run test:unit || true\n', ['api: || true']],
+    [
+      '|| true na linha seguinte',
+      API,
+      '        run: |\n          npm run test:unit ||\n            true\n',
+      ['api: || true'],
+    ],
+    ['|| true no job `tela`', '= success', '= success || true', ['tela: || true']],
+    [
+      'continue-on-error no job das partes',
+      '    timeout-minutes: 20\n',
+      '    timeout-minutes: 20\n    continue-on-error: true\n',
+      ['tela-partes: continue-on-error'],
+    ],
+    [
+      'continue-on-error no job `api`',
+      '    name: api\n',
+      '    name: api\n    continue-on-error: true\n',
+      ['api: continue-on-error'],
+    ],
+    ['continue-on-error num passo', API, `${API}        continue-on-error: true\n`, ['api: continue-on-error']],
+    [
+      'continue-on-error no passo das partes',
+      '      - name: Testes de tela (Playwright)\n',
+      '      - name: Testes de tela (Playwright)\n        continue-on-error: true\n',
+      ['tela-partes: continue-on-error'],
+    ],
+  ])('C17, controle: %s → acusa', (_caso, de, para, problemas) => {
+    expect(yml.split(de), 'o trecho aparece uma vez').toHaveLength(2);
+    expect(problemasDoWorkflow(yml.replace(de, () => para))).toEqual(problemas);
+  });
+
+  it('C18: quando os testes falham, o job das partes guarda test-results/', () => {
+    expect(guardaResultados(yml)).toBe(true);
+  });
+
+  it.each([
+    ['sem test-results/', '            test-results/\n', ''],
+    ['só quando tudo passa', 'if: failure()', 'if: success()'],
+  ])('C18, controle: %s → acusa', (_caso, de, para) => {
+    expect(yml.split(de), 'o trecho aparece uma vez').toHaveLength(2);
+    expect(guardaResultados(yml.replace(de, () => para))).toBe(false);
+  });
+});
+
+describe('Interface: CHECKS_EXIGIDOS', () => {
   it('todo job de .github/workflows/testes.yml barra a produção se falhar', () => {
     expect([...CHECKS_EXIGIDOS].sort()).toEqual(['api', 'checagem', 'tela']);
     expect(jobsSemGarantia(yml, CHECKS_EXIGIDOS)).toEqual([]);
@@ -281,6 +455,20 @@ describe.concurrent('C2: npm run deploy', () => {
   for (const [nome, cenario, texto] of casos)
     it(`C2: ${nome} → recusa antes de qualquer etapa`, async () => {
       recusou(await producao(cenario), texto);
+    });
+
+  for (const [nome, nova, conclusion] of [
+    ['falhou', 'completed', 'failure'],
+    ['em curso', 'in_progress', null],
+  ] as const)
+    it(`C16 (P136): npm run deploy com \`tela\` verde e uma parte da nova execução ${nome} → recusa antes de qualquer etapa`, async () => {
+      const verdes = ['checagem', 'api', 'tela', 'tela 1/2', 'tela 2/2'].map((name) => ({
+        name,
+        status: 'completed',
+        conclusion: 'success',
+      }));
+      const check_runs = [...verdes, { name: 'tela 2/2', status: nova, conclusion }];
+      recusou(await producao({ ghResposta: JSON.stringify({ total_count: check_runs.length, check_runs }) }), /\bCI\b/);
     });
 
   it('C2: mostra todos os motivos de uma vez', async () => {
