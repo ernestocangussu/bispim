@@ -122,6 +122,8 @@ export const semRecarregar = (page: Page) =>
   page.evaluate(() => (window as unknown as { __mesma?: boolean }).__mesma === true);
 
 export interface Desenho {
+  /** Largura da página na tela, no mesmo instante do desenho. */
+  caixa: number;
   largura: number;
   altura: number;
   /** Pontos escuros no alto da página, onde está o texto. */
@@ -142,19 +144,36 @@ export const desenho = (alvo: Locator): Promise<Desenho | null> =>
     let texto = 0;
     for (let i = 0; i < alto.length; i += 4)
       if (alto[i + 3]! > 200 && alto[i]! < 100 && alto[i + 1]! < 100 && alto[i + 2]! < 100) texto++;
-    return { largura: c.width, altura: c.height, texto, quadro: cor(0.5, 0.45), pe: cor(160 / 595, 1 - 160 / 842) };
+    return {
+      caixa: e.getBoundingClientRect().width,
+      largura: c.width,
+      altura: c.height,
+      texto,
+      quadro: cor(0.5, 0.45),
+      pe: cor(160 / 595, 1 - 160 / 842),
+    };
   });
 
 export function pareceCom(cor: number[], esperada: readonly number[], onde: string): void {
   for (let i = 0; i < 3; i++) expect(Math.abs(cor[i]! - esperada[i]!), `${onde}: ${cor} ≈ ${esperada}`).toBeLessThan(8);
 }
-/** Espera a página `n` ficar desenhada e confere que é ela mesma, com texto. */
-export async function paginaDesenhada(page: Page, n: number): Promise<Desenho> {
-  await expect.poll(() => desenho(pagina(page, n)), `página ${n} desenhada`).not.toBeNull();
-  await expect
-    .poll(async () => (await desenho(pagina(page, n)))?.texto ?? 0, `texto da página ${n}`)
-    .toBeGreaterThan(300);
-  const d = (await desenho(pagina(page, n)))!;
+/**
+ * Espera a página `n` ficar desenhada, com texto, e confere que é ela mesma. Tudo vale para uma mesma leitura: quando a
+ * largura da tela muda, o app tira o desenho por instantes até o novo ficar pronto, e outra leitura pode cair nesse vazio.
+ * `densidade`: exige também um ponto do desenho para cada ponto físico da largura que a página tem na tela.
+ */
+export async function paginaDesenhada(page: Page, n: number, densidade?: number): Promise<Desenho> {
+  let lido: Desenho | null = null;
+  const falta = async () => {
+    const d = (lido = await desenho(pagina(page, n)));
+    if (!d) return 'sem desenho';
+    if (d.texto <= 300) return `só ${d.texto} pontos de texto`;
+    if (densidade && Math.abs(d.largura - d.caixa * densidade) > 2)
+      return `desenho com ${d.largura} pontos para ${d.caixa} × ${densidade}`;
+    return 'nada';
+  };
+  await expect.poll(falta, `página ${n} desenhada: o que falta`).toBe('nada');
+  const d = lido!;
   pareceCom(d.quadro, corDaPagina(n), `página ${n}`);
   return d;
 }

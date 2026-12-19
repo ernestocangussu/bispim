@@ -6,7 +6,6 @@ import {
   abrirDetalhe,
   comAnexos,
   corDaPagina,
-  desenho,
   detalhe,
   HEIC,
   JPG,
@@ -256,13 +255,12 @@ test.describe('C21: abrir', () => {
     await paginaDesenhada(page, 1);
     const densidade = await page.evaluate(() => Math.min(3, Math.max(2, devicePixelRatio)));
     await page.setViewportSize({ width: 700, height: 390 });
-    const largura = () => pagina(page, 1).evaluate((e) => e.getBoundingClientRect().width);
-    await expect.poll(largura).toBeGreaterThan(700 * 0.9);
-    expect(await largura()).toBeLessThanOrEqual(701);
-    await expect
-      .poll(async () => (await desenho(pagina(page, 1)))?.largura ?? 0, 'nítida na largura nova')
-      .toBeGreaterThanOrEqual((await largura()) * densidade - 2);
-    await paginaDesenhada(page, 1);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(700);
+    await esperarParada(page);
+    // A largura da página e a do desenho vêm da mesma leitura: a largura pode mudar mais de uma vez ao girar.
+    const d = await paginaDesenhada(page, 1, densidade);
+    expect(d.caixa, 'na largura nova').toBeGreaterThan(700 * 0.9);
+    expect(d.caixa).toBeLessThanOrEqual(701);
   });
 
   test('Segurança: PDF com script, link e formulário: só o desenho; tocar nele não abre nem pede nada', async ({
