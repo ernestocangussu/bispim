@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { simularF03, TIPOS_RESERVA, type MundoF03 } from './f03-tela-apoio';
+import { linkDoLugar, simularF03, TIPOS_RESERVA, type MundoF03 } from './f03-tela-apoio';
 import { ESTADOS_F14, type Estado } from './f14-estados';
 import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { ESTADOS_F15 } from './f15-apoio';
@@ -67,6 +67,26 @@ async function cenaIphone(page: Page, caminho: string, reservas = true) {
         m.anexo(r, bia, 'bilhete.pdf');
         if (i === 0) m.anexo(r, bia, `${'nome-de-arquivo-comprido-'.repeat(4)}.pdf`);
       });
+    m.entrarComo(ana);
+  });
+  await recuperacaoSimulada(page, true);
+  await page.goto(caminho);
+  await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+}
+
+/** F08: uma hospedagem com o link do Google Maps e o local no limite (120 caracteres). */
+async function cenaDoLugar(page: Page, caminho: string) {
+  await simularF03(page, (m: MundoF03) => {
+    const ana = m.pessoa('Ana', 'ana');
+    const v = m.viagem({ id: 'v1', nome: 'Praia', criador: ana });
+    m.reserva(v, ana, {
+      id: 'lugar',
+      tipo: 'hospedagem',
+      titulo: 'Pousada',
+      inicio: { local: '2027-01-12', fuso: 'America/Sao_Paulo' },
+      origem: 'Pousada do Farol Velho da Praia Grande, '.repeat(3),
+      mapsLink: linkDoLugar('Pousada', 12.3456, -45.6789),
+    });
     m.entrarComo(ana);
   });
   await recuperacaoSimulada(page, true);
@@ -216,6 +236,40 @@ export const NOVOS: Estado[] = [
       await page.getByTestId('nova-reserva').click();
       await page.getByTestId('salvar-reserva').click();
       await expect(page.getByTestId('erro')).toBeVisible();
+    },
+  },
+  {
+    nome: 'F08: iPhone, detalhe com Como chegar ao ponto e nome longo',
+    async abrir(page) {
+      await cenaDoLugar(page, '/viagens/v1?reserva=lugar');
+      await expect(page.getByTestId('detalhe-reserva').getByTestId('como-chegar')).toBeVisible();
+    },
+  },
+  {
+    nome: 'F08: /admin, cartão com Como chegar e nome longo',
+    async abrir(page) {
+      await cenaDoLugar(page, ADMIN);
+      await expect(page.getByTestId('reserva-lugar').getByTestId('como-chegar')).toBeVisible();
+    },
+  },
+  {
+    nome: 'F08: /admin, formulário com o lugar lido do link',
+    async abrir(page) {
+      await cenaDoLugar(page, ADMIN);
+      await page.getByTestId('nova-reserva').click();
+      await page.getByTestId('campo-tipo').selectOption('hospedagem');
+      await page.getByTestId('campo-maps-link').fill(linkDoLugar('Museu do Farol', 12.3456, -45.6789));
+      await expect(page.getByTestId('lugar-lido')).toBeVisible();
+    },
+  },
+  {
+    nome: 'F08: /admin, formulário com erro no link',
+    async abrir(page) {
+      await cenaDoLugar(page, ADMIN);
+      await page.getByTestId('editar-reserva-lugar').click();
+      await page.getByTestId('campo-maps-link').fill('https://maps.app.goo.gl/AbCdEf123');
+      await page.getByTestId('salvar-reserva').click();
+      await expect(page.getByTestId('erro-maps-link')).toBeVisible();
     },
   },
   {

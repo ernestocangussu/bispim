@@ -30,6 +30,9 @@ export interface ReservaSim {
   destino: string | null;
   localizador: string | null;
   detalhes: string | null;
+  /** F08: o link do Google Maps e o pino lido dele. */
+  mapsLink: string | null;
+  ponto: { lat: number; lng: number } | null;
   pessoas: string[];
   anexos: AnexoSim[];
 }
@@ -107,7 +110,21 @@ export function utcDe(local: string, fuso: string): number | 'hora_inexistente' 
 const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
 const OPCIONAIS = ['origem', 'destino', 'localizador', 'detalhes'] as const;
 const MAX: Record<(typeof OPCIONAIS)[number], number> = { origem: 120, destino: 120, localizador: 40, detalhes: 2000 };
-const CAMPOS = new Set(['tipo', 'titulo', 'inicio', 'fim', 'pessoas', ...OPCIONAIS]);
+const CAMPOS = new Set(['tipo', 'titulo', 'inicio', 'fim', 'pessoas', 'mapsLink', ...OPCIONAIS]);
+
+/** F08, "Regra por tipo". Pela spec, e não pelo código do app. */
+export const COM_LINK_OBRIGATORIO = ['hospedagem', 'restaurante', 'atracao', 'evento'];
+export const SEM_LINK = ['voo', 'trem', 'onibus', 'traslado'];
+/** Link da barra de endereço do Google Maps, com o centro da tela (`@`) longe do pino (`!3d…!4d…`). */
+export const linkDoLugar = (nome: string, lat: number, lng: number) =>
+  `https://www.google.com/maps/place/${encodeURIComponent(nome).replaceAll('%20', '+')}/@${lat + 0.002},${lng - 0.002},17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d${lat}!4d${lng}!16s%2Fg%2F1?entry=ttu`;
+/** Leitura do servidor simulado, independente da do app: só o que os testes de tela usam. */
+function pontoDe(link: string): { lat: number; lng: number } | string {
+  if (/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(link)) return 'link_curto';
+  if (!/^https:\/\/(www\.|maps\.)?google\.com(\.br)?\/maps/.test(link)) return 'link_invalido';
+  const pino = [...link.matchAll(/!3d(-?[\d.]+)!4d(-?[\d.]+)/g)].at(-1);
+  return pino && !link.includes('/maps/dir/') ? { lat: +pino[1]!, lng: +pino[2]! } : 'link_sem_lugar';
+}
 
 export class MundoF03 extends Mundo {
   reservas: ReservaSim[] = [];
@@ -131,6 +148,8 @@ export class MundoF03 extends Mundo {
       destino: o.destino ?? null,
       localizador: o.localizador ?? null,
       detalhes: o.detalhes ?? null,
+      mapsLink: o.mapsLink ?? null,
+      ponto: o.ponto ?? (o.mapsLink ? (pontoDe(o.mapsLink) as { lat: number; lng: number }) : null),
       pessoas: o.pessoas ?? [],
       anexos: o.anexos ?? [],
     };
@@ -172,6 +191,8 @@ export class MundoF03 extends Mundo {
       destino: r.destino,
       localizador: r.localizador,
       detalhes: r.detalhes,
+      mapsLink: r.mapsLink,
+      ponto: r.ponto,
       pessoas: r.pessoas.map(quem),
       criadoPor: quem(r.criadoPor),
       podeEditar: this.podeEditar(v, r, eu),
@@ -245,6 +266,18 @@ export class MundoF03 extends Mundo {
           return erro(400, 'pessoas_invalidas');
       x.pessoas = p as string[];
     }
+    if ('mapsLink' in c) {
+      if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
+      x.mapsLink = c.mapsLink || null;
+    }
+    if (SEM_LINK.includes(x.tipo)) {
+      if (c.mapsLink) return erro(400, 'link_nao_usado');
+      x.mapsLink = null;
+    }
+    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
+    const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
+    if (typeof ponto === 'string') return erro(400, ponto);
+    x.ponto = ponto;
     Object.assign(r, { ...x, anexos: r.anexos });
     return null;
   }
@@ -274,6 +307,8 @@ export class MundoF03 extends Mundo {
         destino: null,
         localizador: null,
         detalhes: null,
+        mapsLink: null,
+        ponto: null,
         pessoas: [],
         anexos: [],
       };

@@ -1,7 +1,7 @@
 // Tabelas do Better Auth (núcleo + plugin de passkey) e do app para D1/SQLite.
 // As chaves em TypeScript seguem os nomes de campo do Better Auth; as colunas usam snake_case.
 // Datas em milissegundos UTC.
-import { sqliteTable, text, integer, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, index, primaryKey, real, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const agora = () => new Date();
 
@@ -193,6 +193,10 @@ export const reserva = sqliteTable(
     destino: text('destino'),
     localizador: text('localizador'),
     detalhes: text('detalhes'),
+    // Lugar no Google Maps (F08): os três nulos ou os três preenchidos. O ponto é lido do link pelo servidor.
+    mapsLink: text('maps_link'),
+    lat: real('lat'),
+    lng: real('lng'),
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },

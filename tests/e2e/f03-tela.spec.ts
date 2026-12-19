@@ -9,6 +9,7 @@ import {
   EDITAR,
   ENVIAR,
   EXCLUIR,
+  linkDoLugar,
   LISTA,
   MundoF03,
   sha256,
@@ -161,6 +162,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-tipo').selectOption('hospedagem');
     await page.getByTestId('campo-titulo').fill('Hotel');
+    await page.getByTestId('campo-maps-link').fill(linkDoLugar('Hotel', 12.3456, -45.6789));
     await page.getByTestId('campo-inicio-data').fill('2027-01-15');
     await page.getByTestId('campo-inicio-fuso').selectOption('Europe/Lisbon');
     await page.getByTestId('salvar-reserva').click();
@@ -402,6 +404,7 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-titulo').fill('Jantar');
     await page.getByTestId('campo-tipo').selectOption('restaurante');
+    await page.getByTestId('campo-maps-link').fill(linkDoLugar('Jantar', 12.3456, -45.6789));
     await page.getByTestId('campo-inicio-data').fill('2027-01-15');
     await page.getByTestId('campo-inicio-hora').fill('20:00');
     await page.getByTestId('campo-inicio-fuso').selectOption('Europe/Lisbon');
@@ -466,6 +469,7 @@ test.describe('C17: formulário (fusos e validação)', () => {
       await page.getByTestId('nova-reserva').click();
       await page.getByTestId('campo-titulo').fill('Museu');
       await page.getByTestId('campo-tipo').selectOption('atracao');
+      await page.getByTestId('campo-maps-link').fill(linkDoLugar('Museu', 12.3456, -45.6789));
       await page.getByTestId('campo-inicio-data').fill('2027-01-17');
       await page.getByTestId('campo-inicio-fuso').selectOption('Europe/Paris');
       await page.getByTestId('salvar-reserva').click();

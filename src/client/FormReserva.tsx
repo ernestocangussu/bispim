@@ -1,7 +1,8 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { conferirNome } from '../shared/nome';
 import {
   contarTexto,
+  cortarTexto,
   DETALHES_MAX,
   fusoValido,
   LOCAL_MAX,
@@ -11,9 +12,11 @@ import {
   TITULO_MAX,
   type TipoReserva,
 } from '../shared/reserva';
+import { lerLinkDoMaps, regraDoLink } from '../shared/rota-maps';
 import { textos } from '../shared/textos';
 import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
+import { Icone } from './icones';
 import { Botao } from './ui';
 
 /** Todos os campos, conferidos. Opcionais vazios são null; `pessoas` vazio = o grupo todo. */
@@ -26,10 +29,30 @@ export interface DadosCompletos {
   destino: string | null;
   localizador: string | null;
   detalhes: string | null;
+  mapsLink: string | null;
   pessoas: string[];
 }
 
 const t = textos.reservas.form;
+
+/** Recusas da API que são do campo do link: a mensagem fica nele, e não no erro geral. */
+const RECUSAS_DO_LINK = [
+  'link_obrigatorio',
+  'link_invalido',
+  'link_curto',
+  'link_sem_lugar',
+  'link_nao_usado',
+] as const satisfies readonly (keyof typeof textos.errosApi)[];
+type RecusaDoLink = (typeof RECUSAS_DO_LINK)[number];
+
+/** Mostra no campo do link a recusa da API. false: não é do link, ou não cabe no campo, e vale o erro geral. */
+export type RecusarNoCampo = (codigo: string | null) => boolean;
+
+/** Nome do lugar no link, no tamanho do campo do local: vazio se o link só tem o ponto; null se o link não serve. */
+function localNoLink(link: string): string | null {
+  const lido = lerLinkDoMaps(link);
+  return 'erro' in lido ? null : cortarTexto(lido.nome ?? '', LOCAL_MAX);
+}
 
 const iguaisPonta = (a: PontaDigitada | null, b: PontaDigitada | null) =>
   a === b || (a !== null && b !== null && a.local === b.local && a.fuso === b.fuso);
@@ -44,6 +67,10 @@ export function diferencas(antes: Reserva, depois: DadosCompletos): DadosReserva
   for (const campo of ['origem', 'destino', 'localizador', 'detalhes'] as const) {
     if (depois[campo] !== antes[campo]) d[campo] = depois[campo];
   }
+  // Com o tipo trocado, o link vai junto: é o tipo novo que diz se ele é exigido, e outra pessoa pode ter tirado o
+  // gravado depois que o formulário abriu.
+  // `??`: logo depois de uma publicação, a lista ainda pode ter vindo de um servidor sem este campo.
+  if (d.tipo !== undefined || depois.mapsLink !== (antes.mapsLink ?? null)) d.mapsLink = depois.mapsLink;
   const eram = new Set(antes.pessoas.map((p) => p.id));
   if (depois.pessoas.length !== eram.size || depois.pessoas.some((id) => !eram.has(id))) d.pessoas = depois.pessoas;
   return d;
@@ -60,6 +87,7 @@ export function reservaTem(r: Reserva, dados: DadosReserva): boolean {
     (['origem', 'destino', 'localizador', 'detalhes'] as const).every(
       (c) => dados[c] === undefined || r[c] === dados[c],
     ) &&
+    (dados.mapsLink === undefined || r.mapsLink === dados.mapsLink) &&
     (dados.pessoas === undefined ||
       (dados.pessoas.length === pessoas.size && dados.pessoas.every((id) => pessoas.has(id))))
   );
@@ -152,10 +180,10 @@ interface Props {
   /** Fuso com que o formulário de criar começa. */
   fusoInicial: string;
   ocupado: boolean;
-  aoSalvar: (dados: DadosCompletos) => void;
+  aoSalvar: (dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) => void;
   aoCancelar: () => void;
-  /** Mostra o erro de validação (o mesmo lugar dos erros da API). */
-  aoErrar: (mensagem: string) => void;
+  /** Mostra o erro de validação (o mesmo lugar dos erros da API); null tira o que houver. */
+  aoErrar: (mensagem: string | null) => void;
 }
 
 /** Criar e editar reserva (só no computador). Enter envia, Esc cancela; tudo se alcança com Tab. */
@@ -175,6 +203,16 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
   const [destino, setDestino] = useState(reserva?.destino ?? '');
   const [localizador, setLocalizador] = useState(reserva?.localizador ?? '');
   const [detalhes, setDetalhes] = useState(reserva?.detalhes ?? '');
+  const [mapsLink, setMapsLink] = useState(reserva?.mapsLink ?? '');
+  // Salvar sem o link obrigatório cobra o campo; antes disso, um formulário em branco não mostra erro.
+  const [cobrarLink, setCobrarLink] = useState(false);
+  // Recusa da API para o link e o tipo enviados: some quando um dos dois muda.
+  const [recusa, setRecusa] = useState<RecusaDoLink | null>(null);
+  // Conta as mudanças de link e de tipo: os campos continuam livres enquanto a resposta não chega.
+  const mudancas = useRef(0);
+  const campoLink = useRef<HTMLInputElement>(null);
+  // Nome que o link pôs no local: trocar o link o troca também, se a pessoa não mexeu nele.
+  const localDoLink = useRef(localNoLink(mapsLink));
   const [pessoas, setPessoas] = useState<string[]>(reserva?.pessoas.map((p) => p.id) ?? []);
 
   // Opções: os membros ativos e quem já está na reserva e saiu da viagem (só sai se for desmarcado). As de quando o
@@ -186,6 +224,33 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       ...(reserva?.pessoas.filter((p) => !ativos.has(p.id)).map((p) => ({ ...p, ativo: false })) ?? []),
     ];
   });
+
+  const regra = regraDoLink(tipo);
+  const linkLimpo = regra === 'nao_usa' ? '' : mapsLink.trim();
+  const lido = linkLimpo ? lerLinkDoMaps(linkLimpo) : null;
+  const problemaDoLink = lido
+    ? 'erro' in lido
+      ? lido.erro
+      : null
+    : regra === 'obrigatorio'
+      ? 'link_obrigatorio'
+      : null;
+  const codigoDoErro = problemaDoLink && (lido || cobrarLink) ? problemaDoLink : recusa;
+  const erroDoLink = codigoDoErro && textos.errosApi[codigoDoErro];
+
+  function esquecerRecusa() {
+    mudancas.current++;
+    setRecusa(null);
+  }
+
+  function mudarLink(novo: string) {
+    esquecerRecusa();
+    setMapsLink(novo);
+    const local = localNoLink(novo);
+    if (local === null || (origem.trim() && origem !== localDoLink.current)) return;
+    localDoLink.current = local;
+    setOrigem(local);
+  }
 
   /** Dados conferidos, ou a mensagem do que está errado. */
   function conferir(): DadosCompletos | string {
@@ -223,18 +288,34 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       if (contarTexto(texto, limites[campo]) > limites[campo]) return t.longo(rotulos[campo], limites[campo]);
       limpos[campo] = texto || null;
     }
-    return { tipo, titulo: conferido.nome, inicio, fim, ...limpos, pessoas };
+    return { tipo, titulo: conferido.nome, inicio, fim, ...limpos, mapsLink: linkLimpo || null, pessoas };
   }
 
   function enviar(e: FormEvent) {
     e.preventDefault();
     if (ocupado) return;
+    setCobrarLink(true);
+    setRecusa(null);
     const dados = conferir();
     if (typeof dados === 'string') {
       aoErrar(dados);
       return;
     }
-    aoSalvar(dados);
+    if (problemaDoLink) {
+      // A mensagem fica no campo.
+      aoErrar(null);
+      campoLink.current?.focus();
+      return;
+    }
+    const enviadas = mudancas.current;
+    aoSalvar(dados, (codigo) => {
+      const doLink = RECUSAS_DO_LINK.find((c) => c === codigo);
+      // Sem o campo na tela, ou com o link ou o tipo já trocados, a mensagem no campo não valeria.
+      if (!doLink || !campoLink.current || mudancas.current !== enviadas) return false;
+      setRecusa(doLink);
+      campoLink.current.focus();
+      return true;
+    });
   }
 
   const escolherInicioFuso = (fuso: string) => {
@@ -261,7 +342,14 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       </h3>
       <div className="dois-campos">
         <Rotulado rotulo={t.tipo}>
-          <select data-testid="campo-tipo" value={tipo} onChange={(e) => setTipo(e.target.value as TipoReserva)}>
+          <select
+            data-testid="campo-tipo"
+            value={tipo}
+            onChange={(e) => {
+              esquecerRecusa();
+              setTipo(e.target.value as TipoReserva);
+            }}
+          >
             {TIPOS_RESERVA.map((x) => (
               <option key={x} value={x}>
                 {textos.reservas.tipos[x]}
@@ -338,6 +426,40 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
           }}
         />
       </fieldset>
+
+      {regra !== 'nao_usa' && (
+        <div>
+          <Rotulado rotulo={regra === 'opcional' ? t.mapsLinkOpcional : t.mapsLink}>
+            <input
+              ref={campoLink}
+              type="url"
+              data-testid="campo-maps-link"
+              value={mapsLink}
+              autoComplete="off"
+              aria-required={regra === 'obrigatorio'}
+              aria-invalid={erroDoLink !== null}
+              aria-describedby={`${erroDoLink ? `${id}-erro-link ` : ''}${id}-ajuda-link`}
+              onChange={(e) => mudarLink(e.target.value)}
+            />
+          </Rotulado>
+          <div className="notas-do-campo">
+            <p id={`${id}-ajuda-link`} className="mini">
+              {t.mapsLinkAjuda}
+            </p>
+            {erroDoLink && (
+              <p id={`${id}-erro-link`} role="alert" data-testid="erro-maps-link" className="erro-do-campo">
+                {erroDoLink}
+              </p>
+            )}
+            {lido && 'lat' in lido && !erroDoLink && (
+              <p role="status" data-testid="lugar-lido" className="lugar-lido">
+                <Icone nome="check" />
+                <span>{lido.nome ? t.lugarLido(lido.nome) : t.pontoLido}</span>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="dois-campos">
         <Rotulado rotulo={t.origem}>

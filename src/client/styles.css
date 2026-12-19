@@ -431,6 +431,26 @@
     background-size: 0.375rem 0.375rem;
     background-repeat: no-repeat;
   }
+  .notas-do-campo {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0.25rem 0.25rem 0;
+    font-size: 0.9375rem;
+  }
+  .erro-do-campo {
+    color: var(--verm);
+    font-weight: 500;
+  }
+  .lugar-lido {
+    display: flex;
+    gap: 0.375rem;
+  }
+  .lugar-lido > .icone {
+    color: var(--azul);
+  }
+  .lugar-lido > span {
+    min-width: 0;
+  }
   .opcao {
     display: flex;
     align-items: center;

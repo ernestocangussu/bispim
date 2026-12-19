@@ -218,6 +218,11 @@ const DESENHOS = {
       <path d="M4 18h16" />
     </>
   ),
+  navigation: (
+    <>
+      <polygon points="3 11 22 2 13 21 11 13 3 11" />
+    </>
+  ),
   'user-plus': (
     <>
       <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />

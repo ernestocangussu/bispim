@@ -10,6 +10,7 @@ import {
   fecharCamada,
   irParaGrupo,
 } from './f16-navegar';
+import { linkDoLugar } from './f03-tela-apoio';
 
 // F14, telas, no Chromium com o servidor de verdade (banco local, passkey virtual). A API em si está em tests/unit/f14-*.
 // Aqui: os percursos principais pela tela, com duas ou três pessoas de verdade, em contextos separados.
@@ -604,6 +605,7 @@ test.describe('P135: a partir da viagem aberta sozinha', () => {
       titulo: 'Passeio do grupo',
       inicio: { local: '2027-03-02T10:00', fuso: 'Europe/London' },
       localizador: 'ABC123',
+      mapsLink: linkDoLugar('Passeio', 12.3456, -45.6789),
     });
     expect(r.status).toBe(201);
     await abriuSozinha(bia.page, id, 'Praia');

@@ -2,7 +2,20 @@ import { env } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import { localParaUtc } from '../../src/shared/reserva';
 import { entrarPor } from './f14-apoio';
-import { cenario, criarReserva, exigir, lista, nadaMuda, pessoa, R, reservaValida, tirar, V } from './f03-apoio';
+import {
+  cenario,
+  COM_LINK_OBRIGATORIO,
+  criarReserva,
+  exigir,
+  linkDoLugar,
+  lista,
+  nadaMuda,
+  pessoa,
+  R,
+  reservaValida,
+  tirar,
+  V,
+} from './f03-apoio';
 
 // F03 pela API: reservas (criar, listar, editar), datas e fusos, esquema. Anexos em f03-anexos; permissões em
 // f03-permissoes.
@@ -96,6 +109,8 @@ describe('C1: criar reserva', () => {
       destino: null,
       localizador: null,
       detalhes: null,
+      mapsLink: null,
+      ponto: null,
       pessoas: [],
       criadoPor: { id: c.autor.id, nome: 'Autor', ativo: true },
       anexos: [],
@@ -124,6 +139,7 @@ describe('C1: criar reserva', () => {
       destino: null,
       localizador: 'ABC123',
       detalhes: 'Quarto 12\ncama de casal',
+      mapsLink: linkDoLugar('Hotel', 12.3456, -45.6789),
       pessoas: [c.outro.id, c.autor.id],
     };
     const r = await c.criador.pedir('POST', `${V(c.viagem)}/reservas`, corpo);
@@ -152,7 +168,19 @@ describe('C1: criar reserva', () => {
     exigir(t, 201);
     expect((await linha(t.json!.id as string))!.titulo).toBe('Trem 🚆 Sintra');
     for (const tipo of ['voo', 'trem', 'onibus', 'traslado', 'hospedagem', 'evento', 'atracao', 'restaurante', 'outro'])
-      exigir(await c.outro.pedir('POST', `${V(c.viagem)}/reservas`, reservaValida({ tipo })), 201, undefined, tipo);
+      exigir(
+        await c.outro.pedir(
+          'POST',
+          `${V(c.viagem)}/reservas`,
+          reservaValida({
+            tipo,
+            ...(COM_LINK_OBRIGATORIO.includes(tipo) && { mapsLink: linkDoLugar('Lugar', 12.3456, -45.6789) }),
+          }),
+        ),
+        201,
+        undefined,
+        tipo,
+      );
   });
 
   it('Interface: PATCH muda só o que veio, null apaga um opcional, pessoas substitui a lista inteira', async () => {
@@ -323,6 +351,7 @@ describe('C6, C7: fusos', () => {
     const londres = await criarReserva(c.criador, c.viagem, {
       tipo: 'atracao',
       titulo: 'Museu',
+      mapsLink: linkDoLugar('Museu', 12.3456, -45.6789),
       inicio: { local: '2027-01-15T09:00', fuso: 'Europe/London' },
     });
     const voo = await criarReserva(c.autor, c.viagem, {

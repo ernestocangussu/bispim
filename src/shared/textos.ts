@@ -112,6 +112,15 @@ export const textos = {
     texto_longo:
       'Um dos textos passou do limite: origem e destino até 120 caracteres, localizador até 40, detalhes até 2.000.',
     pessoas_invalidas: 'Alguém marcado em "para quem" não participa mais da viagem. Confira a lista e salve de novo.',
+    // Link do Google Maps (F08).
+    link_obrigatorio: 'Cole o link do lugar no Google Maps. Este tipo de reserva precisa dele.',
+    link_invalido:
+      'Este não é um link de lugar do Google Maps. Abra o lugar no Google Maps e copie o endereço da barra do navegador.',
+    link_curto:
+      'Este é o link curto do botão Compartilhar. Abra-o no navegador do computador e copie o endereço da barra.',
+    link_sem_lugar:
+      'Este link não aponta para um lugar só. No Google Maps, clique no lugar e copie o endereço da barra do navegador.',
+    link_nao_usado: 'Este tipo de reserva não usa o link do Google Maps. Atualize a página e tente de novo.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
     espaco_da_viagem: 'Os arquivos desta viagem já ocupam o máximo de 200 MB. Apague algum para enviar outro.',
@@ -313,6 +322,8 @@ export const textos = {
     copiarLocalizador: 'Copiar localizador',
     duracao: (tempo: string) => `Duração: ${tempo}`,
     cadastradaPor: (nome: string) => `Cadastrada por ${nome}`,
+    comoChegar: 'Como chegar',
+    comoChegarA: (nome: string) => `Como chegar: ${nome}`,
     editar: 'Editar',
     excluir: 'Excluir',
     editarA: (titulo: string) => `Editar a reserva ${titulo}`,
@@ -344,6 +355,11 @@ export const textos = {
       nenhumFuso: 'Nenhum fuso encontrado',
       origem: 'Origem (ou local)',
       destino: 'Destino',
+      mapsLink: 'Link do Google Maps',
+      mapsLinkOpcional: 'Link do Google Maps (opcional)',
+      mapsLinkAjuda: 'Abra o lugar no Google Maps e copie o endereço da barra do navegador.',
+      lugarLido: (nome: string) => `Lugar no link: ${nome}`,
+      pontoLido: 'O link tem o ponto do mapa, sem o nome do lugar.',
       localizador: 'Localizador',
       detalhes: 'Detalhes (assento, quarto, observações)',
       paraQuem: 'Para quem',
