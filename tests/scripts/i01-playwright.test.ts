@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,15 +7,17 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RAIZ } from './oficina.ts';
 
-// I01: C10 (BASE_URL só local) e C11 (falha intermitente deixa o CI vermelho), com o Playwright num processo filho.
+// I01: C10 (BASE_URL só local), C11 (falha intermitente deixa o CI vermelho) e C18 (rastro da falha), com o Playwright num processo filho.
 
 const CLI = path.join(RAIZ, 'node_modules/@playwright/test/cli.js');
 const temp = mkdtempSync(path.join(tmpdir(), 'bispim-playwright-'));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
 
-function playwright(args: string[], cwd: string, env: Record<string, string>) {
+const SAIDA = `--output=${temp}/resultados`;
+
+function playwright(args: string[], cwd: string, env: Record<string, string>, saidaEm = [SAIDA]) {
   return new Promise<{ codigo: number | null; saida: string }>((ok, erro) => {
-    const p = spawn(process.execPath, [CLI, 'test', '--reporter=line', `--output=${temp}/resultados`, ...args], {
+    const p = spawn(process.execPath, [CLI, 'test', '--reporter=line', ...saidaEm, ...args], {
       cwd,
       env: { PATH: process.env.PATH!, HOME: process.env.HOME!, NO_COLOR: '1', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -113,5 +115,54 @@ test('intermitente', ({}, info) => { expect(info.retry).toBe(1); });\n`,
     const r = await playwright([], projeto('controle', 'failOnFlakyTests: false'), { CI: '1' });
     expect(r.saida).toMatch(/1 flaky/);
     expect(r.codigo, r.saida).toBe(0);
+  });
+});
+
+describe('C18 (P147): rastro da tentativa que falhou', { timeout: 60_000 }, () => {
+  /**
+   * A configuração real inteira, com todos os projetos, sem os servidores e o preparo. Os testes não abrem navegador:
+   * o job `api` do CI não instala nenhum. A pasta dos resultados é a padrão (test-results/), a que o CI guarda.
+   */
+  async function rastros(nome: string, env: Record<string, string>) {
+    const pasta = path.join(temp, nome);
+    mkdirSync(pasta);
+    symlinkSync(path.join(RAIZ, 'node_modules'), path.join(pasta, 'node_modules'));
+    writeFileSync(path.join(pasta, 'package.json'), '{"type":"module"}');
+    writeFileSync(
+      path.join(pasta, 'playwright.config.ts'),
+      `import real from ${JSON.stringify(path.join(RAIZ, 'playwright.config.ts'))};
+export default { ...real, testDir: '.', globalSetup: undefined, webServer: undefined,
+  projects: real.projects.map(({ name, use }) => ({ name, use })) };\n`,
+    );
+    writeFileSync(
+      path.join(pasta, 'rastro.spec.ts'),
+      `import { expect, test } from '@playwright/test';
+test('passa', () => { expect(1).toBe(1); });
+test('intermitente', ({}, info) => { expect(info.retry).toBe(1); });
+test('falha', () => { expect(1).toBe(2); });\n`,
+    );
+    const { codigo, saida } = await playwright([], pasta, env, []);
+    const resultados = path.join(pasta, 'test-results');
+    expect(existsSync(resultados), saida).toBe(true);
+    const guardados = readdirSync(resultados, { recursive: true, encoding: 'utf8' });
+    return { codigo, saida, zips: guardados.filter((a) => a.endsWith('.zip')).sort() };
+  }
+  const PROJETOS = ['preparo', 'iphone-pro', 'iphone-pro-max', 'desktop', 'chromium-passkey', 'chromium-passkey-banco'];
+
+  it('C18: no CI, só a 1ª tentativa que falhou deixa trace.zip, em todos os projetos, e a execução fica vermelha', async () => {
+    const r = await rastros('rastro-ci', { CI: '1' });
+    expect(r.saida).toMatch(/6 flaky/);
+    expect(r.saida).toMatch(/6 passed/);
+    expect(r.codigo).toBe(1);
+    // A pasta da repetição termina em -retry1; a de quem passa de primeira não aparece.
+    expect(r.zips).toEqual(
+      PROJETOS.flatMap((p) => [`rastro-falha-${p}/trace.zip`, `rastro-intermitente-${p}/trace.zip`]).sort(),
+    );
+  });
+
+  it('C18: no Mac (sem CI), nenhum rastro, nem de teste que falha', async () => {
+    const r = await rastros('rastro-mac', {});
+    expect(r.saida).toMatch(/12 failed/);
+    expect(r.zips).toEqual([]);
   });
 });

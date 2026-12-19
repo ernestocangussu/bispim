@@ -14,6 +14,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 export interface EstadoPublicacao {
@@ -53,23 +54,31 @@ export function motivosParaRecusar(estado: EstadoPublicacao): string[] {
   return motivos;
 }
 
-/** Checks do CI exigidos: os nomes dos jobs em .github/workflows/testes.yml. */
+/**
+ * Checks do CI exigidos. Todo job de .github/workflows/testes.yml barra a produção: ou está nesta lista, ou um job
+ * da lista depende dele e só passa se ele terminar com `success` (as partes `tela N/M`, resumidas por `tela`).
+ */
 export const CHECKS_EXIGIDOS = ['checagem', 'api', 'tela'];
+
+/** Nome do check de uma parte da suíte de tela: `tela 1/4`. */
+const PARTE_DE_TELA = /^tela \d+\/\d+$/;
 
 /**
  * Situação do CI a partir da resposta da API de check runs do GitHub. Verde só se todos os checks exigidos
- * concluíram com sucesso; se um nome aparece mais de uma vez, todas as execuções contam.
+ * concluíram com sucesso; se um nome aparece mais de uma vez, todas as execuções contam. As partes da tela também
+ * contam: numa nova execução do mesmo commit, o `tela` anterior continua verde até as partes novas terminarem.
  */
 export function situacaoDoCi(resposta: unknown): EstadoPublicacao['ci'] {
   const { total_count: total, check_runs: lista } = (resposta ?? {}) as { total_count?: unknown; check_runs?: unknown };
   // Lista incompleta (paginada): um check com falha poderia estar de fora.
   if (!Array.isArray(lista) || total !== lista.length) return 'desconhecido';
-  const exigidos = (lista as { name?: unknown; status?: unknown; conclusion?: unknown }[]).filter((c) =>
-    CHECKS_EXIGIDOS.includes(String(c?.name)),
-  );
-  if (exigidos.some((c) => c.status === 'completed' && c.conclusion !== 'success')) return 'vermelho';
-  if (exigidos.some((c) => c.status !== 'completed')) return 'pendente';
-  return CHECKS_EXIGIDOS.every((nome) => exigidos.some((c) => c.name === nome)) ? 'verde' : 'desconhecido';
+  const contados = (lista as { name?: unknown; status?: unknown; conclusion?: unknown }[]).filter((c) => {
+    const nome = String(c?.name);
+    return CHECKS_EXIGIDOS.includes(nome) || PARTE_DE_TELA.test(nome);
+  });
+  if (contados.some((c) => c.status === 'completed' && c.conclusion !== 'success')) return 'vermelho';
+  if (contados.some((c) => c.status !== 'completed')) return 'pendente';
+  return CHECKS_EXIGIDOS.every((nome) => contados.some((c) => c.name === nome)) ? 'verde' : 'desconhecido';
 }
 
 /** Texto JSONC (comentários e vírgulas finais) como JSON. Os textos entre aspas passam intactos. */
@@ -212,6 +221,9 @@ function lerEstado(): EstadoPublicacao {
 
 type Alvo = 'producao' | 'teste';
 
+/** Sinais que interrompem o deploy. */
+const SINAIS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
 const ALVOS = {
   producao: { comando: 'deploy', build: 'build', banco: 'bispim', env: '--env=' },
   teste: { comando: 'deploy:teste', build: 'build:teste', banco: 'bispim-teste', env: '--env=teste' },
@@ -279,7 +291,7 @@ async function publicar(alvo: Alvo): Promise<number> {
     }
   };
   // Com estes tratadores o sinal não mata este processo: ele encerra a etapa, e a limpeza roda em seguida.
-  for (const sinal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  for (const sinal of SINAIS) {
     process.on(sinal, () => {
       sinalRecebido ??= sinal;
       encerrarFilho('SIGTERM');
@@ -311,11 +323,18 @@ async function publicar(alvo: Alvo): Promise<number> {
         detached: grupo,
       });
       filho.once('error', () => pronto(null));
-      filho.once('close', pronto);
+      filho.once('close', (saida, sinal) => {
+        // Com Ctrl+C no grupo, o fim da etapa pode chegar aqui antes do sinal deste processo.
+        if (sinal && SINAIS.includes(sinal)) sinalRecebido ??= sinal;
+        pronto(saida);
+      });
     });
     // Um neto que ainda resista gravaria na cópia durante a limpeza.
     if (sinalRecebido && grupo) encerrarFilho('SIGKILL');
     filho = undefined;
+    // A etapa também pode tratar o Ctrl+C e sair com um código: dá tempo de o sinal chegar antes de seguir.
+    // Com `grupo`, o Ctrl+C do terminal não alcança a etapa, e o sinal sempre passa primeiro por aqui.
+    if (!grupo && !sinalRecebido) await esperar(100);
     if (codigo === 0 && !sinalRecebido) return true;
     const motivo = sinalRecebido ? ` (interrompido por ${sinalRecebido})` : '';
     console.error(`\n${comando}: parou em "${etapa}"${motivo}. As etapas seguintes não rodaram.`);

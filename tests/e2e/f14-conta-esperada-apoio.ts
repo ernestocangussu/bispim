@@ -468,8 +468,16 @@ export const PERCURSOS: Percurso[] = [
       await vigiarMistura(a, { semNomeDaSerra: true });
       const antes = await a.estado();
       const desde = await trocar(a);
+      // O app pode limpar o endereço logo depois de voltar (409, P69): vale cada endereço por onde a aba passou, não a
+      // leitura de url() depois do goBack.
+      const passou: string[] = [];
+      a.abaA.on('framenavigated', (f) => {
+        if (f === a.abaA.mainFrame()) passou.push(new URL(f.url()).search);
+      });
       await a.abaA.goBack();
-      expect(new URL(a.abaA.url()).search, 'voltou ao endereço do convite').toContain('convite=');
+      await expect
+        .poll(() => passou, { message: 'voltou ao endereço do convite' })
+        .toContainEqual(expect.stringContaining('convite='));
       await tocar(a.abaA, 'participar');
       await conferirDepois(a, {
         desde,

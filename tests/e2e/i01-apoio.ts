@@ -66,7 +66,7 @@ export const rolar = (page: Page, fracao: number) =>
  * e as caixas das camadas (`dialog`), cujo fundo vai até a borda: mede-se o que há dentro delas.
  */
 export async function extremos(page: Page, fracao: number) {
-  // Depois de girar, a tela pode trocar de layout (900 px): espera ela se redesenhar.
+  // Se o tamanho da tela acabou de mudar, espera ela se redesenhar.
   await page.evaluate(
     () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 50)))),
   );

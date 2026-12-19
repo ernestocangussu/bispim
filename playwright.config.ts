@@ -49,13 +49,14 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  // A repetição serve para guardar o rastro da falha; passar só na segunda tentativa deixa o CI vermelho.
+  // A repetição só mostra se a falha é intermitente; passar só na segunda tentativa deixa o CI vermelho.
   failOnFlakyTests: !!process.env.CI,
   reporter: process.env.CI ? 'github' : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL,
     locale: 'pt-BR',
-    trace: 'on-first-retry',
+    // No CI, guarda o rastro da primeira tentativa quando ela falha, mesmo que a repetição passe.
+    trace: process.env.CI ? 'retain-on-first-failure' : 'off',
     screenshot: 'only-on-failure',
   },
   webServer: process.env.BASE_URL
