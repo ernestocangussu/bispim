@@ -1,5 +1,5 @@
 // Releitura ao voltar ao app ou à janela (F16, C38), para o que outra pessoa mudou aparecer sozinho.
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 const IDADE_MAX_MS = 60_000;
 
@@ -9,7 +9,8 @@ const IDADE_MAX_MS = 60_000;
  */
 export function useReleitura(lidaEm: number | null, reler: () => Promise<unknown>) {
   const atual = useRef({ lidaEm, reler });
-  useEffect(() => {
+  // useLayoutEffect: no useEffect, a tela já mostrava a leitura nova, e quem voltasse ao app nesse intervalo não relia (P146).
+  useLayoutEffect(() => {
     atual.current = { lidaEm, reler };
   });
   useEffect(() => {

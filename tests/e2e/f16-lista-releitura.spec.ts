@@ -64,6 +64,44 @@ for (const quais of [[], ['passada']] as const)
     expect(m.contar(viagemGet('nova'))).toBe(0);
   });
 
+// P146: a lista conta como lida assim que aparece. A volta ao app acontece aqui no mesmo instante, antes de o navegador
+// desenhar a tela: o observador é chamado logo depois de a lista entrar na página, sem nenhuma tarefa no meio.
+for (const [segundos, leituras] of [
+  [61, 2],
+  [40, 1],
+] as const)
+  test(`P146: sair e voltar ${segundos} s depois, no instante em que a lista aparece → ${leituras === 2 ? 'relê' : 'não relê'}`, async ({
+    page,
+  }) => {
+    const m = await montar(page, ['passada']);
+    await page.addInitScript((ms) => {
+      const w = window as unknown as { __voltas: number };
+      w.__voltas = 0;
+      const agora = Date.now.bind(Date);
+      const mudar = (estado: 'hidden' | 'visible') => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => estado });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => estado === 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      };
+      const olho = new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="lista-viagens"]')) return;
+        olho.disconnect();
+        w.__voltas++;
+        mudar('hidden');
+        Date.now = () => agora() + ms;
+        mudar('visible');
+      });
+      olho.observe(document, { childList: true, subtree: true });
+    }, segundos * 1000);
+    await page.goto('/');
+    await expect(page.getByTestId('viagem-passada')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __voltas: number }).__voltas), 'voltou uma vez').toBe(1);
+    await expect.poll(() => m.contar(VIAGENS)).toBe(leituras);
+    // Nem uma leitura a mais depois.
+    await page.waitForTimeout(600);
+    expect(m.contar(VIAGENS)).toBe(leituras);
+  });
+
 test('P120: durante a releitura a lista não some; a que saiu some ao chegar a resposta', async ({ page }) => {
   const m = await montar(page, ['passada', 'proxima', 'distante']);
   await abrirLista(page, true);
