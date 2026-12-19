@@ -26,7 +26,8 @@ import {
 
 // Cada teste abre vários processos; com a máquina ocupada, os 5 s padrão seriam pouco.
 vi.setConfig({ testTimeout: 40_000 });
-afterAll(limparOficinas);
+// Apaga dezenas de repositórios de uma vez: no CI, já passou dos 10 s padrão.
+afterAll(limparOficinas, 60_000);
 
 type Estado = Parameters<typeof motivosParaRecusar>[0];
 const CERTO: Estado = { limpa: true, branch: 'main', local: 'abc', remoto: 'abc', ci: 'verde' };

@@ -14,6 +14,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 export interface EstadoPublicacao {
@@ -220,6 +221,9 @@ function lerEstado(): EstadoPublicacao {
 
 type Alvo = 'producao' | 'teste';
 
+/** Sinais que interrompem o deploy. */
+const SINAIS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
 const ALVOS = {
   producao: { comando: 'deploy', build: 'build', banco: 'bispim', env: '--env=' },
   teste: { comando: 'deploy:teste', build: 'build:teste', banco: 'bispim-teste', env: '--env=teste' },
@@ -287,7 +291,7 @@ async function publicar(alvo: Alvo): Promise<number> {
     }
   };
   // Com estes tratadores o sinal não mata este processo: ele encerra a etapa, e a limpeza roda em seguida.
-  for (const sinal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  for (const sinal of SINAIS) {
     process.on(sinal, () => {
       sinalRecebido ??= sinal;
       encerrarFilho('SIGTERM');
@@ -319,11 +323,18 @@ async function publicar(alvo: Alvo): Promise<number> {
         detached: grupo,
       });
       filho.once('error', () => pronto(null));
-      filho.once('close', pronto);
+      filho.once('close', (saida, sinal) => {
+        // Com Ctrl+C no grupo, o fim da etapa pode chegar aqui antes do sinal deste processo.
+        if (sinal && SINAIS.includes(sinal)) sinalRecebido ??= sinal;
+        pronto(saida);
+      });
     });
     // Um neto que ainda resista gravaria na cópia durante a limpeza.
     if (sinalRecebido && grupo) encerrarFilho('SIGKILL');
     filho = undefined;
+    // A etapa também pode tratar o Ctrl+C e sair com um código: dá tempo de o sinal chegar antes de seguir.
+    // Com `grupo`, o Ctrl+C do terminal não alcança a etapa, e o sinal sempre passa primeiro por aqui.
+    if (!grupo && !sinalRecebido) await esperar(100);
     if (codigo === 0 && !sinalRecebido) return true;
     const motivo = sinalRecebido ? ` (interrompido por ${sinalRecebido})` : '';
     console.error(`\n${comando}: parou em "${etapa}"${motivo}. As etapas seguintes não rodaram.`);
