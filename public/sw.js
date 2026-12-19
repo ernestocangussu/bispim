@@ -3,8 +3,8 @@
 const CACHE = 'bispim-inicio-v2';
 const INICIO = '/';
 
-// Para um arquivo de uma versão antiga, o servidor responde a tela inicial, com status 200. Guardada como se fosse o
-// arquivo, o app ficaria quebrado até a próxima versão.
+// O servidor responde 404 para o arquivo que não existe. O HTML também fica de fora: guardado como se fosse o arquivo,
+// o app ficaria quebrado até a próxima versão.
 const ehArquivo = (resposta) => resposta.ok && !/text\/html/i.test(resposta.headers.get('content-type') || '');
 
 self.addEventListener('install', (evento) => {

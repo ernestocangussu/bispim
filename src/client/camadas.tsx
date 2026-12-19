@@ -86,7 +86,8 @@ export function Mensagens({ camada = null }: { camada?: string | null }) {
 // ---- Camadas ----
 
 interface CamadaProps {
-  tipo: 'folha' | 'dialogo' | 'menu' | 'lateral';
+  /** `visor`: um arquivo na tela toda. */
+  tipo: 'folha' | 'dialogo' | 'menu' | 'lateral' | 'visor';
   titulo: string;
   testid: string;
   /** Uma ação desta camada está em curso: nada a fecha. */
@@ -203,7 +204,7 @@ export function Camada({
       <div className="camada-caixa">
         <header className={tipo === 'menu' ? 'so-leitor' : 'camada-topo'}>
           <h2 id={`${id}-titulo`}>{titulo}</h2>
-          {(tipo === 'folha' || tipo === 'lateral') && (
+          {(tipo === 'folha' || tipo === 'lateral' || tipo === 'visor') && (
             <BotaoRedondo
               rotulo={textos.botoes.fechar}
               data-testid={testidFechar}

@@ -27,7 +27,9 @@
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    // /assets/* passa pelo Worker só para o arquivo que não existe responder 404: com uma lista aqui, o próprio servidor
+    // de arquivos responde a tela inicial no lugar dele, sem chamar o Worker.
+    "run_worker_first": ["/api/*", "/assets/*"],
   },
   "d1_databases": [
     {
@@ -72,7 +74,7 @@
         "directory": "./dist/client-teste",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/api/*"],
+        "run_worker_first": ["/api/*", "/assets/*"],
       },
       "d1_databases": [
         {

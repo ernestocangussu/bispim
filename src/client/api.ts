@@ -367,6 +367,15 @@ export async function baixarAnexo(conta: string, id: string, reservaId: string, 
   }
 }
 
+/** O servidor do app está ao alcance? Separa "sem internet" de "o arquivo que o app pediu já não existe". */
+export async function servidorResponde(): Promise<boolean> {
+  try {
+    return (await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(10_000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Envia um arquivo por XMLHttpRequest: o `fetch` não informa o progresso do envio. O nome vai na URL, e o
  * navegador põe o Content-Length. Sem resposta (rede caiu, ou a resposta se perdeu): ErroRespostaPerdida, e a tela

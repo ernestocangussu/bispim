@@ -100,7 +100,22 @@ app.all('/api/auth/*', (c) => {
 
 app.all('/api/*', (c) => c.json({ erro: 'nao_encontrado' }, 404));
 
-// Só /api/* passa pelo Worker antes dos arquivos; isto é uma garantia.
+const ehHtml = (r: Response) => /text\/html/i.test(r.headers.get('content-type') ?? '');
+
+// JS, CSS, fontes e o leitor de PDF. O que não existe (ex.: de uma versão antiga) chega aqui como a tela inicial: vira
+// 404, para ninguém tomá-la pelo arquivo. Os cabeçalhos vêm de public/_headers nos dois casos.
+app.all('/assets/*', async (c) => {
+  const resposta = await c.env.ASSETS.fetch(c.req.raw);
+  // O 304 não diz de que tipo é: o navegador pode ter guardado a tela inicial com o endereço do arquivo.
+  const inteira =
+    resposta.status === 304 ? await c.env.ASSETS.fetch(new Request(c.req.url, { method: 'HEAD' })) : resposta;
+  if (!ehHtml(inteira)) return resposta;
+  const headers = new Headers(inteira.headers);
+  for (const h of ['content-type', 'content-length', 'content-encoding', 'etag', 'last-modified']) headers.delete(h);
+  return new Response(null, { status: 404, headers });
+});
+
+// O resto só chega aqui se os arquivos não responderem; isto é uma garantia.
 app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
 
 app.onError((erro, c) => {

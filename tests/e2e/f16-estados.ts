@@ -3,11 +3,12 @@ import { simularF03, TIPOS_RESERVA, type MundoF03 } from './f03-tela-apoio';
 import { ESTADOS_F14, type Estado } from './f14-estados';
 import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { ESTADOS_F15 } from './f15-apoio';
+import { comAnexos, pdf, PNG } from './f16-anexos-apoio';
 import { gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
 import { abrirConta, abrirEdicao, abrirMembro, abrirOpcoes, irParaGrupo } from './f16-navegar';
 
-// F16: todas as telas dos PRs 1 e 2a, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
+// F16: todas as telas dos PRs 1, 2a e 2b, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
 
 async function cena(page: Page, caminho: string, opcoes: { membro?: boolean; temCodigo?: boolean } = {}) {
   const m = await simularF03(page, (m: MundoF03) => {
@@ -181,6 +182,24 @@ export const NOVOS: Estado[] = [
     async abrir(page) {
       await cena(page, '/viagens/v1?reserva=nao-existe', { temCodigo: true });
       await expect(page.getByTestId('erro')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, anexo aberto com nome longo',
+    async abrir(page) {
+      const nome = `${'Cartão de embarque de ida e volta do grupo '.repeat(2)}${'W'.repeat(30)}.png`;
+      const { botao } = await comAnexos(page, { [nome]: PNG });
+      await botao(nome).click();
+      await expect(page.getByTestId('visor-anexo')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, detalhe com o aviso de app atualizado',
+    async abrir(page) {
+      const { botao } = await comAnexos(page, { 'bilhete.pdf': pdf() });
+      await page.route('**/pdf.min.mjs*', (r) => r.fulfill({ status: 404, body: '' }));
+      await botao('bilhete.pdf').click();
+      await expect(page.getByTestId('recarregar-app')).toBeVisible();
     },
   },
   {

@@ -144,7 +144,7 @@ test('C39: criar conta nova depois de sair em /viagens/X → nada da viagem ante
   await ana.ctx.close();
 });
 
-test('C40: arquivo de versão antiga responde HTML → o sw.js não o guarda; um arquivo de verdade é guardado', async ({
+test('C40/P133: arquivo de versão antiga responde 404 sem HTML → o sw.js não o guarda; um arquivo de verdade é guardado', async ({
   page,
 }) => {
   await page.goto('/');
@@ -168,10 +168,12 @@ test('C40: arquivo de versão antiga responde HTML → o sw.js não o guarda; um
           tipo: (await c.match(pedido))!.headers.get('content-type') ?? '',
         });
     }
-    return { tipo: resposta.headers.get('content-type'), bom, velho, guardados };
+    return { status: resposta.status, tipo: resposta.headers.get('content-type') ?? '', bom, velho, guardados };
   });
-  // Premissa do critério: o servidor responde a tela inicial no lugar do arquivo que não existe mais.
-  expect(r.tipo).toContain('text/html');
+  // P133: o servidor diz que o arquivo não existe, também através do service worker. O HTML com status 200,
+  // que o sw.js também não pode guardar: P154, em f16-publicacao.passkey.spec.ts.
+  expect(r.status).toBe(404);
+  expect(r.tipo).not.toContain('html');
   expect(r.guardados.map((g) => g.url)).not.toContain(r.velho);
   expect(r.guardados.filter((g) => g.url.startsWith('/assets/') && g.tipo.includes('html'))).toEqual([]);
   expect(r.guardados.map((g) => g.url)).toContain(r.bom);

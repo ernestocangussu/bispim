@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { textos } from '../shared/textos';
+import { AnexosNoIphone } from './AnexosNoIphone';
 import type { PessoaReserva, Reserva } from './api';
 import { Camada } from './camadas';
 import { duracaoDaReserva } from './datas';
@@ -52,8 +53,17 @@ function Localizador({ codigo }: { codigo: string }) {
   );
 }
 
-/** Folha com tudo de uma reserva, só para ler. Os anexos são listados; abri-los no iPhone ainda não existe. */
-export function DetalheReserva({ reserva: r, aoFechar }: { reserva: Reserva; aoFechar: () => void }) {
+interface Props {
+  reserva: Reserva;
+  conta: string;
+  viagemId: string;
+  tentativas: Map<string, number>;
+  reler: () => Promise<unknown>;
+  aoFechar: () => void;
+}
+
+/** Folha com tudo de uma reserva, só para ler. Os anexos abrem por cima dela. */
+export function DetalheReserva({ reserva: r, aoFechar, ...anexos }: Props) {
   const trajeto = trajetoDe(r);
   const pontas = pontasDaReserva(r);
   const duracao = duracaoDaReserva(r);
@@ -103,23 +113,7 @@ export function DetalheReserva({ reserva: r, aoFechar }: { reserva: Reserva; aoF
 
         <section className="cartao">
           <h4 className="mini">{tr.anexos.titulo}</h4>
-          {r.anexos.length === 0 ? (
-            <p>{tr.anexos.nenhum}</p>
-          ) : (
-            <>
-              <ul className="arquivos">
-                {r.anexos.map((a) => (
-                  <li key={a.id} data-testid={`anexo-${a.id}`}>
-                    <Icone nome="file-text" />
-                    <p>
-                      {a.nome} <span className="mini block">{tr.anexos.tamanho(a.tamanho)}</span>
-                    </p>
-                  </li>
-                ))}
-              </ul>
-              <p className="mini">{tr.anexos.soNoComputador}</p>
-            </>
-          )}
+          <AnexosNoIphone {...anexos} reservaId={r.id} anexos={r.anexos} />
         </section>
 
         <section className="cartao pilha-curta">

@@ -335,7 +335,8 @@ const cortadosESobrepostos = (page: Page) =>
           if (['hidden', 'clip'].includes(cp.overflowX) && (r.right > b.right + 1.5 || r.left < b.left - 1.5))
             problemas.add(`cortado na largura: ${rotulo(e)}`);
           // Única exceção (esclarecimento 8 de 19/12): o nome em `trocar-viagem` encurta, mas só depois de 2 linhas, e
-          // só se `titulo-viagem`, na mesma tela e medido aqui como os outros, mostra o nome inteiro.
+          // só se `titulo-viagem` tem o mesmo texto, para quem usa leitor de tela. O nome inteiro à vista é medido no
+          // estado "iPhone, Suas viagens" e no B6, não aqui.
           const topo = e.closest('[data-testid="trocar-viagem"]');
           const inteiro = document.querySelector('[data-testid="titulo-viagem"]')?.textContent?.trim() === t;
           if (topo?.contains(p) && inteiro && p.clientHeight >= r.height * 1.9) continue;
@@ -429,7 +430,7 @@ test.describe('C11: letra 200% maior', () => {
         });
     });
 
-  test('C11: controle: a exceção do topo só vale depois de 2 linhas e com o nome inteiro no título', async ({
+  test('C11: controle: a exceção do topo só vale depois de 2 linhas e com o mesmo texto em `titulo-viagem`', async ({
     page,
   }) => {
     await ESTADOS_F16.find((e) => e.nome.startsWith('iPhone, Reservas com nomes longos'))!.abrir(page);
