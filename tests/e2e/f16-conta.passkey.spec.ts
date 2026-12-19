@@ -85,6 +85,41 @@ for (const casca of ['/viagens', '/admin/viagens'])
     await bia.ctx.close();
   });
 
+for (const [casca, raiz] of [
+  ['/viagens', '/'],
+  ['/admin/viagens', '/admin'],
+] as const)
+  for (const recarregar of [false, true])
+    for (const outra of [true, false])
+      test(`P130: ${casca}: a sessão acaba no servidor (${recarregar ? 'recarregando' : 'sem recarregar'}) e entra ${outra ? 'outra conta → endereço limpo, sem mensagem' : 'a mesma conta → o mesmo endereço'}`, async ({
+        browser,
+      }) => {
+        const ana = await pessoaNova(browser, 'Ana');
+        const bia = await pessoaNova(browser, 'Bia');
+        const id = await criarViagem(ana.page, 'Segredo da Ana');
+        const caminho = `${casca}/${id}/grupo`;
+        await ana.page.goto(caminho);
+        await expect(ana.page.getByTestId('lista-membros')).toBeVisible();
+        await ana.ctx.clearCookies();
+        if (recarregar) await ana.page.reload();
+        else await ana.page.getByTestId('atualizar').click();
+        await expect(ana.page.getByTestId('status')).toHaveText('Sem sessão');
+        if (outra) {
+          await ana.aut.cdp.send('WebAuthn.clearCredentials', { authenticatorId: ana.aut.id });
+          for (const credential of await credenciais(bia.aut))
+            await ana.aut.cdp.send('WebAuthn.addCredential', { authenticatorId: ana.aut.id, credential });
+        }
+        await ana.page.getByTestId('entrar').click();
+        await expect(ana.page.getByTestId('status')).toHaveText(`Conectado como ${outra ? bia.nome : ana.nome}`);
+        await ana.page.waitForTimeout(700);
+        expect(new URL(ana.page.url()).pathname).toBe(outra ? raiz : caminho);
+        await expect(ana.page.getByTestId('erro')).toHaveCount(0);
+        if (outra) await expect(ana.page.locator('body')).not.toContainText(/Segredo da Ana|não está mais disponível/);
+        else await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Segredo da Ana');
+        await ana.ctx.close();
+        await bia.ctx.close();
+      });
+
 test('C5: "Planejar no computador" leva a /admin e fecha a folha da conta', async ({ browser }) => {
   const ana = await pessoaNova(browser, 'Ana');
   await ana.page.setViewportSize({ width: 1280, height: 800 });

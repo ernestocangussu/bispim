@@ -3,7 +3,7 @@
 import { diasEntre, diaTodo, fusoValido, siglaDoFuso } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import type { PontaReserva, Reserva } from './api';
-import { formatarData } from './datas';
+import { diaCurto, formatarData } from './datas';
 
 /** Grupos pelo dia local do início, em ordem de data local; dentro do grupo, a ordem da API. */
 export function agruparPorDia(lista: Reserva[]): { dia: string; reservas: Reserva[] }[] {
@@ -40,6 +40,31 @@ export function horarioDaReserva(r: Pick<Reserva, 'inicio' | 'fim'>): string {
   if (!diaTodo(r.fim.local)) fim = horaComSigla(r.fim);
   else fim = n === 0 ? textos.reservas.diaTodo : formatarData(r.fim.local).slice(0, 5);
   return `${inicio} → ${fim}${salto}`;
+}
+
+export interface PontaNaTela {
+  rotulo: string;
+  /** Hora local, ou "Dia todo". */
+  hora: string;
+  /** Sigla do fuso. null no dia todo. */
+  sigla: string | null;
+  dia: string;
+}
+
+/** Início e fim separados, para o detalhe. Dia todo num dia só: uma ponta (P111). */
+export function pontasDaReserva(r: Pick<Reserva, 'tipo' | 'inicio' | 'fim'>): PontaNaTela[] {
+  const t = textos.reservas.horarios;
+  const ponta = (rotulo: string, p: PontaReserva): PontaNaTela => ({
+    rotulo,
+    hora: diaTodo(p.local) ? textos.reservas.diaTodo : p.local.slice(11, 16),
+    sigla: diaTodo(p.local) ? null : siglaDoFuso(p.fuso, p.utc),
+    dia: diaCurto(p.local.slice(0, 10)),
+  });
+  const hotel = r.tipo === 'hospedagem';
+  if (!r.fim || (diaTodo(r.inicio.local) && r.inicio.local === r.fim.local)) {
+    return [ponta(hotel ? t.entrada : t.horario, r.inicio)];
+  }
+  return [ponta(hotel ? t.entrada : t.inicio, r.inicio), ponta(hotel ? t.saida : t.fim, r.fim)];
 }
 
 /** Fusos mais usados: vêm primeiro na lista. */

@@ -1,6 +1,6 @@
 import { textos } from '../shared/textos';
 import type { ResumoViagem } from './api';
-import { formatarData, hojeLocal, separarViagens } from './datas';
+import { formatarData, hojeLocal, periodoPorExtenso, separarViagens } from './datas';
 import { Icone } from './icones';
 import { caminhoDaSecao, caminhoDaViagem, type Secao } from './rota';
 import { Botao, Link } from './ui';
@@ -11,10 +11,32 @@ interface Props {
   /** Na barra lateral do computador: linhas compactas, e as seções debaixo da viagem aberta. */
   admin: boolean;
   aberta?: { id: string; secao: Secao };
+  /** Em "Suas viagens", no iPhone: a viagem aberta, e o que fecha a folha. Tocar na aberta só fecha. */
+  troca?: { id: string; caminho: string; aoNavegar: () => void };
   aoTentarDeNovo: () => void;
 }
 
 const periodoDe = (v: ResumoViagem) => textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim));
+
+/** Uma linha de "Suas viagens". */
+function LinhaDeTroca({ viagem: v, troca }: { viagem: ResumoViagem; troca: NonNullable<Props['troca']> }) {
+  const atual = troca.id === v.id;
+  return (
+    <Link
+      para={atual ? troca.caminho : caminhoDaViagem(v.id, false)}
+      atual={atual ? 'true' : undefined}
+      aoNavegar={troca.aoNavegar}
+      data-testid={`viagem-${v.id}`}
+      className="linha"
+    >
+      <span className="linha-texto">
+        <span className="linha-titulo">{v.nome}</span>
+        <span className="linha-sub">{periodoPorExtenso(v.dataInicio, v.dataFim)}</span>
+      </span>
+      {atual && <Icone nome="check" />}
+    </Link>
+  );
+}
 
 function Cartao({ viagem: v }: { viagem: ResumoViagem }) {
   return (
@@ -53,7 +75,7 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
           {(['reservas', 'grupo'] as const).map((s) => (
             <li key={s}>
               <Link
-                para={caminhoDaSecao(v.id, s)}
+                para={caminhoDaSecao(v.id, s, true)}
                 // Sem conteúdo próprio por enquanto, os outros endereços da viagem mostram as reservas.
                 atual={(s === 'grupo') === (aberta === 'grupo') ? 'page' : undefined}
                 data-testid={`aba-${s}`}
@@ -71,7 +93,7 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
 }
 
 /** Próximas e em andamento primeiro, passadas depois. "Hoje" é o dia do aparelho. */
-export function ListaViagens({ estado, admin, aberta, aoTentarDeNovo }: Props) {
+export function ListaViagens({ estado, admin, aberta, troca, aoTentarDeNovo }: Props) {
   if (estado.tipo === 'carregando') return <p className="leve">{textos.viagens.carregando}</p>;
   const tentar = (
     <Botao tipo="suave" onClick={aoTentarDeNovo}>
@@ -97,25 +119,35 @@ export function ListaViagens({ estado, admin, aberta, aoTentarDeNovo }: Props) {
           {textos.viagens.semViagens}
         </p>
       )}
-      {grupos.map(
-        ([titulo, viagens]) =>
-          viagens.length > 0 && (
-            <section key={titulo} className={admin ? '' : 'pilha-curta'}>
-              <h2 className="titulo-lista">{titulo}</h2>
-              <ul className={admin ? '' : 'pilha-curta'}>
-                {viagens.map((v) => (
-                  <li key={v.id}>
-                    {admin ? (
-                      <Linha viagem={v} aberta={aberta?.id === v.id ? aberta.secao : undefined} />
-                    ) : (
-                      <Cartao viagem={v} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ),
+      {troca && estado.viagens.length > 0 && (
+        <ul className="grupo linhas">
+          {[...proximas, ...passadas].map((v) => (
+            <li key={v.id}>
+              <LinhaDeTroca viagem={v} troca={troca} />
+            </li>
+          ))}
+        </ul>
       )}
+      {!troca &&
+        grupos.map(
+          ([titulo, viagens]) =>
+            viagens.length > 0 && (
+              <section key={titulo} className={admin ? '' : 'pilha-curta'}>
+                <h2 className="titulo-lista">{titulo}</h2>
+                <ul className={admin ? '' : 'pilha-curta'}>
+                  {viagens.map((v) => (
+                    <li key={v.id}>
+                      {admin ? (
+                        <Linha viagem={v} aberta={aberta?.id === v.id ? aberta.secao : undefined} />
+                      ) : (
+                        <Cartao viagem={v} />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ),
+        )}
     </div>
   );
 }

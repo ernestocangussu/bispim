@@ -30,6 +30,7 @@ import {
   abrirEdicao,
   abrirLista,
   abrirOpcoes,
+  abrirMembro,
   abrirSairDaViagem,
   escolherViagem,
   fecharCamada,
@@ -250,7 +251,7 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto(`/viagens/${v.id}`);
+    await abrirViagem(page, v);
     await expect(page.getByTestId('convidar')).toBeVisible();
     v.membrosConvidam = false;
     const antes = m.contar(viagemGet(v.id));
@@ -268,6 +269,7 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     const v = m.viagens[0]!;
     const [ana, bia, cris] = [...m.pessoas.values()];
     await abrirViagem(page, v);
+    await abrirMembro(page, cris!.id);
     await expect(page.getByTestId(`remover-${cris!.id}`)).toBeVisible();
     v.criadorId = bia!.id;
     const antes = m.contar(viagemGet(v.id));
@@ -275,11 +277,12 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
     await expect.poll(() => m.contar(viagemGet(v.id))).toBeGreaterThan(antes);
+    await expect(page.locator('[data-testid^="opcoes-membro-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
     await abrirSairDaViagem(page);
     await expect(page.getByTestId('sair-viagem')).toBeVisible();
-    await expect(page.getByTestId(`membro-${ana!.id}`)).toContainText('membro');
+    await expect(page.getByTestId(`membro-${ana!.id}`)).toContainText('Membro');
     await expect(page.getByTestId(`membro-${cris!.id}`)).toBeVisible();
     expect(v.ativos).toContain(cris!.id);
   });
@@ -293,7 +296,7 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     });
     const v = m.viagens[0]!;
     const bia = m.eu!;
-    await page.goto(`/viagens/${v.id}`);
+    await abrirViagem(page, v);
     await expect(page.getByTestId('sair-viagem')).toBeVisible();
     v.criadorId = bia.id;
     const antes = m.contar(viagemGet(v.id));
@@ -303,6 +306,10 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
     await expect.poll(() => m.contar(viagemGet(v.id))).toBeGreaterThan(antes);
     await expect(page.getByTestId('sair-viagem')).toHaveCount(0);
+    await abrirMembro(
+      page,
+      v.ativos.find((id) => id !== bia.id)!,
+    );
     await expect(page.locator('[data-testid^="transferir-"]').first()).toBeVisible();
     expect(v.ativos).toContain(bia.id);
   });
@@ -954,4 +961,81 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
       expect(patches, 'o PATCH foi repetido').toEqual([ana.id]);
       expect(m.contar(PATCH_ME), 'PATCH repetido (chegou ao servidor)').toBe(0);
     });
+});
+
+// P135: os mesmos casos, com a pessoa na viagem que o app abriu sozinho (F16, C1), e não na lista.
+test.describe('B5b: trocar o próprio nome com a resposta perdida, com a viagem aberta sozinha', () => {
+  const naViagem = async (page: Page) => {
+    await page.goto('/');
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await irParaGrupo(page);
+    await vigiarTela(page);
+    await vigiarStatus(page);
+  };
+
+  test('P135/B5b: o servidor gravou → sucesso, e a lista de membros mostra o nome novo', async ({ page }) => {
+    const m = await simularF14(page, (m) => void cenario(m));
+    const ana = m.eu!;
+    await naViagem(page);
+    m.perder(PATCH_ME);
+    await salvarMeuNome(page, 'Aninha');
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Aninha');
+    await page.waitForTimeout(600);
+    expect((await vistos(page)).mensagens.join(' | ')).not.toMatch(NAO_CONFIRMOU);
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+    expect(m.contar(PATCH_ME)).toBe(1);
+    await fecharCamada(page);
+    await expect(page.getByTestId(`membro-${ana.id}`)).toContainText('Aninha');
+  });
+
+  for (const releitura of ['traz o nome antigo', 'também falha'] as const)
+    test(`P135/B5b: nada foi gravado e a releitura ${releitura} → "não deu para confirmar", sem mostrar o nome digitado`, async ({
+      page,
+    }) => {
+      const m = await simularF14(page, (m) => void cenario(m));
+      const ana = m.eu!;
+      await naViagem(page);
+      m.regra(PATCH_ME, SEM_REDE);
+      if (releitura === 'também falha') m.regra(GET_ME, SEM_REDE, 'resposta', 1000);
+      await salvarMeuNome(page, 'Aninha');
+      await expect(page.locator('body')).toContainText(NAO_CONFIRMOU);
+      await page.waitForTimeout(600);
+      expect((await vistos(page)).mensagens.join(' | ')).not.toMatch(/foi atualizada/i);
+      expect(await statusVistos(page)).not.toContain('Conectado como Aninha');
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+      await fecharCamada(page);
+      await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+      await expect(page.getByTestId(`membro-${ana.id}`)).toContainText('Ana');
+      await expect(page.getByTestId(`membro-${ana.id}`)).not.toContainText('Aninha');
+    });
+
+  test('P135/B5b: a releitura traz outra conta → tela da Bia, sem a viagem da Ana, e nada repetido', async ({
+    page,
+  }) => {
+    let ana!: Pessoa;
+    let bia!: Pessoa;
+    const m = await simularF14(page, (m) => {
+      ana = m.pessoa('Ana');
+      bia = m.pessoa('Bia');
+      m.viagem({ id: 'praia', nome: 'Praia', criador: ana });
+      m.viagem({ id: 'serra', nome: 'Serra', criador: bia });
+      m.entrarComo(ana);
+    });
+    await naViagem(page);
+    let enviados = 0;
+    await page.route('**/api/me', (r) => {
+      if (r.request().method() !== 'PATCH') return r.fallback();
+      enviados++;
+      m.entrarComo(bia);
+      return r.abort('internetdisconnected');
+    });
+    await vigiarViagemSob(page, 'praia', 'Bia');
+    await salvarMeuNome(page, 'Aninha');
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Bia');
+    await page.waitForTimeout(700);
+    await expect(page.locator('body')).not.toContainText('Praia');
+    await expect(page.getByTestId('lista-membros').filter({ hasText: 'Ana' })).toHaveCount(0);
+    expect(await viuSob(page), 'a lista da Ana apareceu sob a Bia').toBe(false);
+    expect([ana.nome, bia.nome, enviados]).toEqual(['Ana', 'Bia', 1]);
+  });
 });

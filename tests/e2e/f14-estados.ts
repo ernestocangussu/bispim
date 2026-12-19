@@ -1,7 +1,16 @@
 import type { Page } from '@playwright/test';
 import { expect } from './helpers';
 import { comCompartilhar, Mundo, simularF14 } from './f14-tela-apoio';
-import { abrirBarra, abrirConta, abrirEdicao, abrirLista, abrirOpcoes, abrirSairDaViagem } from './f16-navegar';
+import {
+  abrirBarra,
+  abrirConta,
+  abrirEdicao,
+  abrirLista,
+  abrirMembro,
+  abrirOpcoes,
+  abrirSairDaViagem,
+  irParaGrupo,
+} from './f16-navegar';
 
 // Estados das telas novas da F14, usados pelas medidas (WebKit) e pela área segura (Chromium).
 
@@ -18,7 +27,7 @@ async function cena(page: Page, o: { dono?: boolean; membro?: boolean } = {}) {
   await comCompartilhar(page);
   return simularF14(page, (m: Mundo) => {
     const ana = m.pessoa(PESSOA_LONGA);
-    const bia = m.pessoa('Bia');
+    const bia = m.pessoa('Bia', 'bia');
     const cris = m.pessoa('Cris');
     const v = m.viagem({ id: 'v1', nome: NOME_LONGO, criador: ana, outros: [bia, cris] });
     m.viagem({ id: 'v2', nome: 'Serra', criador: bia, outros: [ana], dataInicio: '2025-01-01', dataFim: '2025-01-05' });
@@ -63,7 +72,7 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page);
       await page.goto('/viagens/v1');
-      await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+      await irParaGrupo(page);
       await page.getByTestId('convidar').click();
       await expect(page.getByTestId('link-convite')).toBeVisible();
     },
@@ -73,7 +82,8 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page);
       await page.goto('/viagens/v1');
-      await page.locator('[data-testid^="remover-"]').first().click();
+      await abrirMembro(page, 'bia');
+      await page.getByTestId('remover-bia').click();
       await expect(page.getByTestId('confirmar')).toBeVisible();
     },
   },
@@ -82,7 +92,8 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page);
       await page.goto('/viagens/v1');
-      await page.locator('[data-testid^="transferir-"]').first().click();
+      await abrirMembro(page, 'bia');
+      await page.getByTestId('transferir-bia').click();
       await expect(page.getByTestId('confirmar')).toBeVisible();
     },
   },

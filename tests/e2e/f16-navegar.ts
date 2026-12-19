@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-// F16, PR 1: onde cada controle foi parar no layout novo. Os testes das outras features chegam aos controles por aqui, e
+// F16, PRs 1 e 2a: onde cada controle foi parar no layout novo. Os testes das outras features chegam aos controles por aqui, e
 // não por passos repetidos em cada arquivo. Nenhum ajudante confere regra: só abre a camada ou a seção certa.
 
 /** Camada (diálogo, folha ou menu) aberta. */
@@ -87,23 +87,37 @@ export async function abrirEdicao(page: Page): Promise<void> {
   await expect(page.getByTestId('campo-nome-viagem')).toBeVisible();
 }
 
-/** Deixa `sair-viagem` à vista: no computador está no menu "…"; no iPhone, na própria tela. */
+/** Deixa `sair-viagem` à vista: no computador está no menu "…"; no iPhone, na aba Grupo. */
 export async function abrirSairDaViagem(page: Page): Promise<void> {
   if (new URL(page.url()).pathname.startsWith('/admin')) await abrirOpcoes(page);
+  else await irParaGrupo(page);
 }
 
-/** Em /admin, vai à seção Grupo (membros e convites) da viagem aberta. No iPhone, a viagem é uma tela só. */
+/** Deixa `transferir-{id}` e `remover-{id}` à vista: no computador são botões da seção; no iPhone, estão no menu "…". */
+export async function abrirMembro(page: Page, id: string): Promise<void> {
+  await irParaGrupo(page);
+  if (new URL(page.url()).pathname.startsWith('/admin')) return;
+  if (await page.getByTestId('menu').isVisible()) return;
+  await page.getByTestId(`opcoes-membro-${id}`).click();
+  await expect(page.getByTestId('menu')).toBeVisible();
+}
+
+/** Vai à seção (computador) ou à aba (iPhone) Grupo da viagem aberta: membros, convites e, no iPhone, sair dela. */
 export async function irParaGrupo(page: Page): Promise<void> {
-  if (!new URL(page.url()).pathname.startsWith('/admin')) return;
-  await abrirBarra(page);
+  if (new URL(page.url()).pathname.endsWith('/grupo')) {
+    await expect(page.getByTestId('lista-membros')).toBeVisible();
+    return;
+  }
+  if (new URL(page.url()).pathname.startsWith('/admin')) await abrirBarra(page);
   await page.getByTestId('aba-grupo').click();
   await expect(page).toHaveURL(/\/grupo$/);
   await expect(page.getByTestId('lista-membros')).toBeVisible();
 }
 
-/** Do endereço de uma viagem no iPhone para a lista, pelo link do topo (navegação dentro do app). */
+/** Do endereço de uma viagem no iPhone para a lista, por "Suas viagens" no topo (navegação dentro do app). */
 export async function voltarALista(page: Page): Promise<void> {
-  await page.getByRole('link', { name: 'Viagens', exact: true }).click();
+  await page.getByTestId('trocar-viagem').click();
+  await page.getByTestId('ver-todas').click();
   await expect(page).toHaveURL(/\/$/);
   await expect(listaPronta(page)).toBeVisible();
 }
@@ -115,7 +129,7 @@ interface ComViagens {
 
 /**
  * Carrega `/` e termina na lista de viagens. Com viagem em andamento ou futura, o app abre a viagem sozinho (F16, C1):
- * espera isso e volta pelo link do topo. `abre`: se vai abrir; com a API simulada, sai do estado dela.
+ * espera isso e volta pelo topo. `abre`: se vai abrir; com a API simulada, sai do estado dela.
  */
 export async function abrirLista(page: Page, abre: boolean | ComViagens): Promise<void> {
   await page.goto('/');

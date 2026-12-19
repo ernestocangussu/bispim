@@ -1,6 +1,7 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { ESTADOS_F16 } from './f16-estados';
+import { rolagem } from './f16-apoio';
 import { expect, test } from './helpers';
 import { esperarParada } from './f16-navegar';
 
@@ -20,7 +21,8 @@ interface Medida {
 /**
  * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
  * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
- * outra camada cobre.
+ * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
+ * mais, 3:1; ícones 3:1.
  */
 async function contrastes(page: Page): Promise<Medida[]> {
   await esperarParada(page);
@@ -43,6 +45,8 @@ async function contrastes(page: Page): Promise<Medida[]> {
       if (!noTopo(e, x, y)) return;
       itens.push({ o, cor, op: opacidade(e), minimo, x: r.left, y: r.top, w: r.width, h: r.height });
     };
+    const minimoDoTexto = (c: CSSStyleDeclaration) =>
+      Number(c.fontWeight) >= 600 || parseFloat(c.fontSize) >= 24 ? 3 : 4.5;
     const textos = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (textos.nextNode()) {
       const n = textos.currentNode;
@@ -51,14 +55,20 @@ async function contrastes(page: Page): Promise<Medida[]> {
       const faixa = document.createRange();
       faixa.selectNodeContents(n);
       for (const r of faixa.getClientRects())
-        por(e, r, getComputedStyle(e).color, 4.5, n.textContent.trim().slice(0, 40));
+        por(e, r, getComputedStyle(e).color, minimoDoTexto(getComputedStyle(e)), n.textContent.trim().slice(0, 40));
     }
     for (const e of document.querySelectorAll<HTMLInputElement>('input, select, textarea')) {
       if (desligado(e) || ['checkbox', 'radio', 'file'].includes(e.type)) continue;
       const r = e.getBoundingClientRect();
       const c = getComputedStyle(e);
       const dentro = new DOMRect(r.left + 12, r.top + r.height / 2 - 8, Math.min(60, r.width - 24), 16);
-      por(e, dentro, e.value ? c.color : getComputedStyle(e, '::placeholder').color, 4.5, `campo ${e.dataset.testid}`);
+      por(
+        e,
+        dentro,
+        e.value ? c.color : getComputedStyle(e, '::placeholder').color,
+        minimoDoTexto(c),
+        `campo ${e.dataset.testid}`,
+      );
     }
     for (const e of document.querySelectorAll('svg')) {
       const dono = e.closest('button, a');
@@ -142,7 +152,7 @@ async function contrastes(page: Page): Promise<Medida[]> {
 test.describe('C9: contraste', () => {
   for (const tema of ['light', 'dark'] as const)
     for (const estado of ESTADOS_F16)
-      test(`C9: tema ${tema === 'light' ? 'claro' : 'escuro'}: ${estado.nome}: texto 4,5:1 e ícones 3:1`, async ({
+      test(`C9: tema ${tema === 'light' ? 'claro' : 'escuro'}: ${estado.nome}: texto 4,5:1 (3:1 em negrito ou grande) e ícones 3:1`, async ({
         page,
       }) => {
         await page.emulateMedia({ colorScheme: tema });
@@ -158,6 +168,26 @@ test.describe('C9: contraste', () => {
         ]).toEqual([]);
       });
 
+  for (const tema of ['light', 'dark'] as const)
+    test(`C9: tema ${tema === 'light' ? 'claro' : 'escuro'}: no tamanho do aparelho, a barra e o topo do iPhone sobre o que rola: texto 4,5:1 (3:1 em negrito ou grande) e ícones 3:1`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: tema });
+      await ESTADOS_F16.find((e) => e.nome === 'iPhone, Reservas com nomes longos e todos os tipos')!.abrir(page);
+      const doVidro = /^(Reservas|Grupo|W+|A|M|ícone em (Reservas|Grupo|Trocar de viagem.*|Sua conta.*))$/;
+      const ruins = new Map<string, number>();
+      let medidos = 0;
+      for (let y = 0; y <= 1500; y += 100) {
+        await rolagem(page, y);
+        for (const m of (await contrastes(page)).filter((m) => doVidro.test(m.o))) {
+          medidos++;
+          if (m.ratio < m.minimo) ruins.set(m.o, Math.min(m.ratio, ruins.get(m.o) ?? 99));
+        }
+      }
+      expect(medidos).toBeGreaterThan(32);
+      expect(Object.fromEntries(ruins), 'pior contraste de cada um').toEqual({});
+    });
+
   test('C9: controle: a medida acusa um texto e um ícone apagados', async ({ page }) => {
     await ESTADOS_F16.find((e) => e.nome.startsWith('/admin, Reservas'))!.abrir(page);
     await page.getByTestId('titulo-viagem').evaluate((e) => (e.style.color = '#b0b0b0'));
@@ -165,6 +195,35 @@ test.describe('C9: contraste', () => {
     const ruins = (await contrastes(page)).filter((m) => m.ratio < m.minimo).map((m) => m.o);
     expect(ruins).toContain('Férias na praia');
     expect(ruins).toContain('ícone em Opções da viagem');
+  });
+
+  test('C9: controle: o mesmo cinza (3,9:1) é acusado no texto comum, e não no de peso 600 nem no de 24 px', async ({
+    page,
+  }) => {
+    await ESTADOS_F16.find((e) => e.nome.startsWith('/admin, Reservas'))!.abrir(page);
+    await page.evaluate(() => {
+      const caixa = document.createElement('div');
+      caixa.style.cssText = 'position:fixed;inset:0;z-index:99;background:#fff;color:#808080;line-height:2';
+      for (const [texto, peso, px] of [
+        ['comum', 400, 17],
+        ['quase negrito', 500, 23],
+        ['negrito', 600, 12],
+        ['grande', 400, 24],
+      ] as const) {
+        const p = document.createElement('p');
+        p.textContent = texto;
+        p.style.cssText = `font-weight:${peso};font-size:${px}px`;
+        caixa.append(p);
+      }
+      document.body.append(caixa);
+    });
+    const medidas = (await contrastes(page)).filter((m) => /^(comum|quase negrito|negrito|grande)$/.test(m.o));
+    expect(medidas.map((m) => [m.o, m.minimo, m.ratio < m.minimo])).toEqual([
+      ['comum', 4.5, true],
+      ['quase negrito', 4.5, true],
+      ['negrito', 3, false],
+      ['grande', 3, false],
+    ]);
   });
 
   test('C9: o tema escuro muda as cores e o theme-color', async ({ page }) => {
@@ -275,6 +334,11 @@ const cortadosESobrepostos = (page: Page) =>
           // Só recorte sem rolagem é corte: área que rola mostra o resto.
           if (['hidden', 'clip'].includes(cp.overflowX) && (r.right > b.right + 1.5 || r.left < b.left - 1.5))
             problemas.add(`cortado na largura: ${rotulo(e)}`);
+          // Única exceção (esclarecimento 8 de 19/12): o nome em `trocar-viagem` encurta, mas só depois de 2 linhas, e
+          // só se `titulo-viagem`, na mesma tela e medido aqui como os outros, mostra o nome inteiro.
+          const topo = e.closest('[data-testid="trocar-viagem"]');
+          const inteiro = document.querySelector('[data-testid="titulo-viagem"]')?.textContent?.trim() === t;
+          if (topo?.contains(p) && inteiro && p.clientHeight >= r.height * 1.9) continue;
           if (['hidden', 'clip'].includes(cp.overflowY) && (r.bottom > b.bottom + 3 || r.top < b.top - 3))
             problemas.add(`cortado na altura: ${rotulo(e)}`);
           if (['auto', 'scroll'].includes(cp.overflowY)) break;
@@ -295,6 +359,22 @@ const cortadosESobrepostos = (page: Page) =>
         if (w > 2 && h > 6) problemas.add(`sobrepostos: "${a.t}" e "${b.t}"`);
       }
     return [...problemas];
+  });
+
+/** Rola a área do controle de 20 em 20 px e diz se em alguma posição o meio dele recebe o toque. */
+const recebeToqueRolando = (alvo: Locator) =>
+  alvo.evaluate((e) => {
+    let area: Element | null = e.parentElement;
+    while (area && !(area.scrollHeight > area.clientHeight + 1 && getComputedStyle(area).overflowY !== 'visible'))
+      area = area.parentElement;
+    area ??= document.scrollingElement!;
+    for (let y = 0; y <= area.scrollHeight - area.clientHeight; y += 20) {
+      area.scrollTop = y;
+      const r = e.getBoundingClientRect();
+      const topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (topo && (topo === e || e.contains(topo))) return true;
+    }
+    return false;
   });
 
 test.describe('C11: letra 200% maior', () => {
@@ -342,8 +422,49 @@ test.describe('C11: letra 200% maior', () => {
         ? page.locator('dialog[open]').last()
         : page.locator('body');
       for (const b of await camada.locator('button:visible:enabled').all())
-        await b.click({ trial: true, timeout: 3000 });
+        await b.click({ trial: true, timeout: 3000 }).catch(async (e: unknown) => {
+          // O Playwright tenta poucas posições de rolagem. Uma mensagem fixa pode cobrir todas elas e ainda deixar espaço
+          // para quem rola com o dedo: só falha se em nenhuma posição o meio do controle recebe o toque.
+          if (!(await recebeToqueRolando(b))) throw e;
+        });
     });
+
+  test('C11: controle: a exceção do topo só vale depois de 2 linhas e com o nome inteiro no título', async ({
+    page,
+  }) => {
+    await ESTADOS_F16.find((e) => e.nome.startsWith('iPhone, Reservas com nomes longos'))!.abrir(page);
+    expect(await cortadosESobrepostos(page)).toEqual([]);
+    // Uma linha só: acusa.
+    await page.getByTestId('trocar-viagem').evaluate((e) => {
+      const s = [...e.querySelectorAll('span')].find((x) => x.textContent!.length >= 60)!;
+      Object.assign(s.style, {
+        maxHeight: '1.2em',
+        overflow: 'hidden',
+        whiteSpace: 'normal',
+        overflowWrap: 'anywhere',
+      });
+    });
+    expect((await cortadosESobrepostos(page)).join()).toContain('cortado na altura');
+    await page.reload();
+    await expect(page.getByTestId('reserva-r1')).toBeVisible();
+    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '32px', 'important'));
+    expect(await cortadosESobrepostos(page)).toEqual([]);
+    // O título também encurtado: acusa.
+    await page.getByTestId('titulo-viagem').evaluate((e) => (e.textContent = 'Outro nome'));
+    expect((await cortadosESobrepostos(page)).join()).toContain('cortado na altura');
+  });
+
+  test('C11: controle: rolar acusa um controle que nenhuma posição descobre', async ({ page }) => {
+    await ESTADOS_F16.find((e) => e.nome === 'iPhone, reserva não encontrada')!.abrir(page);
+    const cartao = page.getByTestId('abrir-reserva-r1');
+    expect(await recebeToqueRolando(cartao)).toBe(true);
+    await page.evaluate(() => {
+      const capa = document.createElement('div');
+      Object.assign(capa.style, { position: 'fixed', inset: '0', zIndex: '2147483647' });
+      document.body.append(capa);
+    });
+    expect(await recebeToqueRolando(cartao)).toBe(false);
+  });
 
   test('C11: controle: a medida acusa texto cortado e texto sobreposto', async ({ page }) => {
     await ESTADOS_F16.find((e) => e.nome.startsWith('/admin, Reservas'))!.abrir(page);

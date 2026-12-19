@@ -20,14 +20,20 @@ import type { ReactNode } from 'react';
 import type { TipoReserva } from '../shared/reserva';
 
 const DESENHOS = {
-  'chevron-left': (
+  'chevron-down': (
     <>
-      <path d="m15 18-6-6 6-6" />
+      <path d="m6 9 6 6 6-6" />
     </>
   ),
   'chevron-right': (
     <>
       <path d="m9 18 6-6-6-6" />
+    </>
+  ),
+  'arrow-right': (
+    <>
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
     </>
   ),
   plus: (
@@ -47,6 +53,18 @@ const DESENHOS = {
       <circle cx="12" cy="12" r="1" />
       <circle cx="19" cy="12" r="1" />
       <circle cx="5" cy="12" r="1" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </>
+  ),
+  crown: (
+    <>
+      <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" />
+      <path d="M5 21h14" />
     </>
   ),
   pencil: (

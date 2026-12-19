@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Page, Request, Route } from '@playwright/test';
 import { comConta } from './f14-conta-esperada-apoio';
 import { expect } from './helpers';
-import { esperarParada } from './f16-navegar';
+import { esperarParada, irParaGrupo } from './f16-navegar';
 
 // F14, telas: uma API simulada com estado (o WebKit do Playwright não simula passkey).
 // Segue a tabela "API" da spec. O servidor de verdade é conferido nos testes .passkey.spec.ts.
@@ -273,6 +273,8 @@ export class Mundo {
       this.viagens = this.viagens.filter((x) => x !== v);
       return { status: 204 };
     }
+    // Viagem sem reservas (as da F03 estão em f03-tela-apoio): o iPhone também lê a lista ao abrir (F16, PR 2a).
+    if (sub === 'reservas' && !alvo && metodo === 'GET') return { status: 200, json: [] };
     if (sub === 'convites') {
       if (metodo === 'GET') return { status: 200, json: this.visiveis(v) };
       if (metodo === 'POST') {
@@ -439,12 +441,13 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
 }
 
 /**
- * Abre a viagem em /viagens/:id ou, com `admin`, em /admin/viagens/:id, e espera o nome. Com 'grupo', abre a seção dos
- * membros e convites (F16: no computador, ela tem endereço próprio).
+ * Abre a viagem em /viagens/:id ou, com `admin`, em /admin/viagens/:id, e espera o nome. No iPhone, segue pela aba até o
+ * Grupo, onde estão os membros, os convites e sair da viagem (F16, PR 2a); com 'grupo', abre a mesma seção do computador.
  */
 export async function abrirViagem(page: Page, v: ViagemSim, admin: boolean | 'grupo' = false): Promise<void> {
   await page.goto(`${admin ? '/admin/viagens' : '/viagens'}/${v.id}${admin === 'grupo' ? '/grupo' : ''}`);
   await expect(page.getByTestId('titulo-viagem')).toHaveText(v.nome);
+  if (!admin) await irParaGrupo(page);
 }
 
 /** O diálogo de confirmação aberto (F16: `alertdialog`, no lugar do painel em linha). */

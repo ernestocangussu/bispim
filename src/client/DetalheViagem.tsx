@@ -20,12 +20,14 @@ import {
 } from './api';
 import { Camada, Confirmacao } from './camadas';
 import type { Usuario } from './conta';
-import { formatarData } from './datas';
+import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { Icone } from './icones';
-import { Reservas, type AcoesReservas } from './Reservas';
+import { Reservas } from './Reservas';
+import { ReservasNoIphone } from './ReservasNoIphone';
 import { deixarViagem, navegar, useLocal } from './rota';
 import { useReleitura } from './useReleitura';
+import { telaSemConta, type AcoesReservas } from './useReservas';
 import { esquecerViagem } from './useViagens';
 import {
   Avatar,
@@ -44,23 +46,25 @@ interface Props {
   id: string;
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
-  /** No computador, a seção à vista. No iPhone, a viagem é uma tela só. */
-  secao?: 'reservas' | 'grupo';
+  /** A seção (no iPhone, a aba) à vista. No iPhone, a outra aba continua montada: trocar não corta uma ação. */
+  secao: 'reservas' | 'grupo';
   usuario: Usuario;
   /** A viagem mudou de um jeito que aparece na lista (nome, datas, membros, papel). */
   aoMudar: () => void;
+  /** A viagem foi lida agora (ex.: o nome dela, para o topo do iPhone). */
+  aoLer?: (viagem: Viagem) => void;
 }
 
 interface Atual {
   viagem: Viagem;
-  convites: ConvitePendente[];
+  /** null: ainda não lidos. No iPhone, só a aba Grupo os lê. */
+  convites: ConvitePendente[] | null;
+  /** Os convites vieram na mesma leitura da viagem. */
+  convitesEmDia: boolean;
 }
 
 type Pedido =
   { tipo: 'remover'; membro: Membro } | { tipo: 'transferir'; membro: Membro } | { tipo: 'sair' } | { tipo: 'excluir' };
-
-/** A tela já não vale: a sessão acabou (401) ou é de outra conta (409 conta_mudou). O App refaz a tela. */
-const telaSemConta = (e: unknown) => e instanceof ErroApi && (e.status === 401 || e.codigo === 'conta_mudou');
 
 const formatoVencimento = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
 const formatoHora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -134,7 +138,7 @@ function LinkDoConvite({
 }
 
 /** Uma viagem aberta: dados, membros, convites e as ações de cada papel. Use `key` com a conta e o id. */
-export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
+export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Props) {
   const { erro, aviso } = useMensagens();
   // A conta que esta tela mostra (P64): vai em todo pedido. Com `key` pela conta, não muda durante a vida da tela.
   const conta = usuario.id;
@@ -147,12 +151,13 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
   const [falhou, setFalhou] = useState(false);
   // Uma escrita valeu, mas a releitura não chegou: o que está na tela pode ser o de antes.
   const [desatualizada, setDesatualizada] = useState(false);
-  // Quando cada parte foi lida pela última vez (ms). No iPhone, as reservas não aparecem, e não contam.
+  // Quando cada parte foi lida pela última vez (ms).
   const [lidaEm, setLidaEm] = useState<number | null>(null);
   const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
   const [pedido, setPedido] = useState<Pedido | null>(null);
-  const [menu, setMenu] = useState(false);
+  // O menu aberto: o da viagem, ou o de um membro (o id).
+  const [menu, setMenu] = useState<{ tipo: 'viagem' } | { tipo: 'membro'; id: string } | null>(null);
   const [editando, setEditando] = useState(false);
   const [convite, setConvite] = useState<ConviteNovo | null>(null);
   const [versao, setVersao] = useState(0);
@@ -165,25 +170,40 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
   const focarAoAbrir = useRef(local.foco);
   // O pai pode passar uma função nova a cada desenho; ela não deve refazer a leitura da viagem.
   const aoMudarAtual = useRef(aoMudar);
-  useEffect(() => {
+  const aoLerAtual = useRef(aoLer);
+  const comConvites = admin || secao === 'grupo';
+  const comConvitesAtual = useRef(comConvites);
+  useLayoutEffect(() => {
     aoMudarAtual.current = aoMudar;
+    aoLerAtual.current = aoLer;
+    comConvitesAtual.current = comConvites;
   });
 
-  /** Lê viagem e convites juntos. Uma leitura mais velha nunca sobrescreve uma mais nova. */
-  const carregar = useCallback(async (): Promise<Atual> => {
-    const numero = ++ultima.current;
-    const [viagem, convites] = await Promise.all([abrirViagem(conta, id), listarConvites(conta, id)]);
-    const lido = { viagem, convites };
-    if (vivo.current && numero === ultima.current) {
-      setAtual(lido);
-      setFalhou(false);
-      setDesatualizada(false);
-      setLidaEm(Date.now());
-      // Um link cancelado (um, todos, por remover, transferir ou desligar a opção) ou já usado não fica na tela.
-      setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
-    }
-    return lido;
-  }, [conta, id, vivo]);
+  /**
+   * Lê a viagem e, se a seção à vista os mostra (ou com `lerConvites`), os convites, juntos. Uma leitura mais velha nunca
+   * sobrescreve uma mais nova.
+   */
+  const carregar = useCallback(
+    async (lerConvites = false): Promise<Atual> => {
+      const numero = ++ultima.current;
+      const [viagem, convites] = await Promise.all([
+        abrirViagem(conta, id),
+        lerConvites || comConvitesAtual.current ? listarConvites(conta, id) : null,
+      ]);
+      const lido = { viagem, convites, convitesEmDia: convites !== null };
+      if (vivo.current && numero === ultima.current) {
+        setAtual((antes) => (convites ? lido : { ...lido, convites: antes?.convites ?? null }));
+        aoLerAtual.current?.(viagem);
+        setFalhou(false);
+        setDesatualizada(false);
+        setLidaEm(Date.now());
+        // Um link cancelado (um, todos, por remover, transferir ou desligar a opção) ou já usado não fica na tela.
+        if (convites) setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
+      }
+      return lido;
+    },
+    [conta, id, vivo],
+  );
 
   /** A pessoa não vê mais esta viagem (removida, saiu ou foi excluída). Voltar não a reabre. */
   const sumiu = useCallback(
@@ -223,12 +243,20 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
     carregar().catch(aoFalharAoAbrir);
   }, [carregar, aoFalharAoAbrir, usuario.nome]);
 
+  // Abriu a aba Grupo, e os convites não vieram na última leitura da viagem.
+  const faltamConvites = atual !== null && comConvites && !atual.convitesEmDia;
+  useEffect(() => {
+    if (faltamConvites) void reler();
+  }, [faltamConvites]);
+
   const carregou = atual !== null;
   useLayoutEffect(() => {
     if (!carregou || !focarAoAbrir.current) return;
     focarAoAbrir.current = false;
-    if (focoPerdido() || document.activeElement?.tagName === 'MAIN') titulo.current?.focus();
-  }, [carregou]);
+    if (focoPerdido() || document.activeElement?.tagName === 'MAIN') {
+      titulo.current?.focus({ preventScroll: !admin });
+    }
+  }, [carregou, admin]);
 
   /** Relê depois de uma escrita que tirou algo da tela. Se só a releitura falhar, a tela diz que pode estar velha. */
   /** 'velha': a releitura falhou e a tela ficou como estava; 'fim': a tela saiu (404, 401 ou desmontada). */
@@ -263,7 +291,8 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
     if (!vivo.current || telaSemConta(e)) return;
     if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404)) {
       try {
-        const lido = await carregar();
+        // Com os convites: a pessoa pode ter trocado de aba no meio da ação.
+        const lido = await carregar(true);
         if (!vivo.current) return;
         setVersao((v) => v + 1);
         if (conferir?.(lido)) {
@@ -352,7 +381,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
   }
 
   // O que está na tela é tão velho quanto a parte lida há mais tempo.
-  const leitura = admin && reservasLidasEm !== null && lidaEm !== null ? Math.min(lidaEm, reservasLidasEm) : lidaEm;
+  const leitura = reservasLidasEm !== null && lidaEm !== null ? Math.min(lidaEm, reservasLidasEm) : lidaEm;
   useReleitura(leitura, relerTudo);
 
   if (!atual) {
@@ -439,7 +468,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
     tentar(
       () => cancelarConvite(conta, id, c.id),
       () => depois(undefined, true),
-      (a) => !a.convites.some((x) => x.id === c.id),
+      (a) => a.convites !== null && !a.convites.some((x) => x.id === c.id),
     );
   }
 
@@ -447,7 +476,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
     tentar(
       () => cancelarTodosConvites(conta, id),
       () => depois(undefined, true),
-      (a) => a.convites.length === 0,
+      (a) => a.convites?.length === 0,
     );
   }
 
@@ -481,11 +510,11 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
     setPedido(p);
   }
 
-  /** Escolha no menu "…": ele fecha, e o foco volta ao botão dele quando o que abriu fechar. */
-  function doMenu(acao: () => void) {
-    setMenu(false);
+  /** Escolha num menu "…": ele fecha, e o foco volta ao botão dele quando o que abriu fechar. */
+  function doMenu(botao: string, acao: () => void) {
+    setMenu(null);
     acao();
-    abridor.current = 'opcoes-viagem';
+    abridor.current = botao;
   }
 
   // ---- Confirmações ----
@@ -499,7 +528,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
       else pedirFoco([titulo, 'main']);
     };
     if (p.tipo === 'remover') {
-      const n = convites.length;
+      const n = convites?.length ?? 0;
       return (
         <Confirmacao
           titulo={textos.viagem.confirmarRemover(p.membro.nome)}
@@ -559,31 +588,84 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
   }
 
   const unico = v.membros.length === 1;
+  const doMembro = menu?.tipo === 'membro' ? v.membros.find((m) => m.id === menu.id) : undefined;
 
-  const cabecalho = (
+  const papelEConvites = (
+    <>
+      {textos.viagem.seuPapel(textos.viagens.papel[v.papel])}{' '}
+      {v.membrosConvidam ? textos.viagem.membrosConvidam : textos.viagem.soCriadorConvida}
+    </>
+  );
+
+  const cabecalho = admin ? (
     <header className="cabeca">
       <div>
         <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="serifa titulo-viagem">
           {v.nome}
         </h1>
         <p>{textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim))}</p>
-        <p className="leve">
-          {textos.viagem.seuPapel(textos.viagens.papel[v.papel])}{' '}
-          {v.membrosConvidam ? textos.viagem.membrosConvidam : textos.viagem.soCriadorConvida}
-        </p>
+        <p className="leve">{papelEConvites}</p>
       </div>
-      {admin && (
-        <BotaoRedondo rotulo={textos.viagem.opcoes} data-testid="opcoes-viagem" onClick={() => setMenu(true)}>
-          <Icone nome="ellipsis" />
-        </BotaoRedondo>
-      )}
+      <BotaoRedondo
+        rotulo={textos.viagem.opcoes}
+        data-testid="opcoes-viagem"
+        onClick={() => setMenu({ tipo: 'viagem' })}
+      >
+        <Icone nome="ellipsis" />
+      </BotaoRedondo>
+    </header>
+  ) : (
+    // O nome da viagem já está no topo, em `trocar-viagem`: aqui, só para o leitor de tela.
+    <header className="cabeca-aba">
+      <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="so-leitor">
+        {v.nome}
+      </h1>
+      <h2 className="titulo-grande">{textos.viagem.secoes[secao]}</h2>
+      <p className="leve">{periodoPorExtenso(v.dataInicio, v.dataFim)}</p>
     </header>
   );
 
+  const mostraConvites = v.podeConvidar || (convites !== null && convites.length > 0);
+  const linkCriado = convite && (
+    <LinkDoConvite
+      key={convite.id}
+      link={convite.link}
+      viagem={v.nome}
+      ocupado={ocupado}
+      aoFechar={() => {
+        setConvite(null);
+        pedirFoco([seletorDe('convidar'), titulo], true);
+      }}
+    />
+  );
+  const pendentes =
+    convites === null ? (
+      <p className="leve">{desatualizada ? textos.convites.naoCarregou : textos.viagens.carregando}</p>
+    ) : convites.length === 0 ? (
+      <p className="leve">{textos.convites.nenhum}</p>
+    ) : (
+      <ul data-testid="lista-convites" className="grupo">
+        {convites.map((c) => (
+          <li key={c.id} data-testid={`convite-${c.id}`} className="item">
+            <p>{textos.convites.criadoPor(nomeDe(c.criadoPor), formatoVencimento.format(c.expiraEm))}</p>
+            <Botao
+              tipo="suave"
+              curto
+              data-testid={`cancelar-convite-${c.id}`}
+              ocupado={ocupado}
+              onClick={() => cancelarUm(c)}
+            >
+              {textos.convites.cancelar}
+            </Botao>
+          </li>
+        ))}
+      </ul>
+    );
+
   const grupo = (
     <>
-      <Secao titulo={textos.viagem.membros(v.membros.length)}>
-        <ul data-testid="lista-membros" className="grupo">
+      <Secao titulo={admin ? textos.viagem.membros(v.membros.length) : textos.viagens.quantasPessoas(v.membros.length)}>
+        <ul data-testid="lista-membros" className={admin ? 'grupo' : 'grupo membros'}>
           {v.membros.map((m) => {
             const eu = m.id === usuario.id;
             return (
@@ -592,9 +674,22 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
                 <p>
                   {m.nome}
                   {eu && ` (${textos.viagem.voce})`}
-                  <span className="mini block">{textos.viagens.papel[m.papel]}</span>
+                  <span className="mini block">
+                    {admin ? textos.viagens.papel[m.papel] : textos.viagens.papelNaLista[m.papel]}
+                  </span>
                 </p>
-                {souCriador && !eu && (
+                {souCriador && !eu && !admin && (
+                  <BotaoRedondo
+                    rotulo={textos.viagem.opcoesDe(m.nome)}
+                    data-testid={`opcoes-membro-${m.id}`}
+                    aria-haspopup="dialog"
+                    aria-disabled={ocupado || undefined}
+                    onClick={() => !ocupado && setMenu({ tipo: 'membro', id: m.id })}
+                  >
+                    <Icone nome="ellipsis" />
+                  </BotaoRedondo>
+                )}
+                {souCriador && !eu && admin && (
                   <div className="acoes">
                     <Botao
                       tipo="suave"
@@ -622,58 +717,49 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
             );
           })}
         </ul>
+        {!admin && <p className="leve">{papelEConvites}</p>}
       </Secao>
 
-      {v.podeConvidar && (
-        <div className="pilha-curta">
-          <Botao
-            icone="user-plus"
-            curto={admin}
-            className={admin ? 'self-start' : ''}
-            data-testid="convidar"
-            ocupado={ocupado}
-            onClick={convidar}
-          >
-            {textos.convites.convidar}
-          </Botao>
-          {convite && (
-            <LinkDoConvite
-              key={convite.id}
-              link={convite.link}
-              viagem={v.nome}
-              ocupado={ocupado}
-              aoFechar={() => {
-                setConvite(null);
-                pedirFoco([seletorDe('convidar'), titulo], true);
-              }}
-            />
+      {admin ? (
+        <>
+          {v.podeConvidar && (
+            <div className="pilha-curta">
+              <Botao
+                icone="user-plus"
+                curto
+                className="self-start"
+                data-testid="convidar"
+                ocupado={ocupado}
+                onClick={convidar}
+              >
+                {textos.convites.convidar}
+              </Botao>
+              {linkCriado}
+            </div>
           )}
-        </div>
-      )}
-
-      {(v.podeConvidar || convites.length > 0) && (
-        <Secao titulo={textos.convites.pendentesTitulo}>
-          {convites.length === 0 ? (
-            <p className="leve">{textos.convites.nenhum}</p>
-          ) : (
-            <ul data-testid="lista-convites" className="grupo">
-              {convites.map((c) => (
-                <li key={c.id} data-testid={`convite-${c.id}`} className="item">
-                  <p>{textos.convites.criadoPor(nomeDe(c.criadoPor), formatoVencimento.format(c.expiraEm))}</p>
-                  <Botao
-                    tipo="suave"
-                    curto
-                    data-testid={`cancelar-convite-${c.id}`}
-                    ocupado={ocupado}
-                    onClick={() => cancelarUm(c)}
-                  >
-                    {textos.convites.cancelar}
-                  </Botao>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Secao>
+          {mostraConvites && <Secao titulo={textos.convites.pendentesTitulo}>{pendentes}</Secao>}
+        </>
+      ) : (
+        mostraConvites && (
+          <Secao titulo={textos.convites.titulo}>
+            {v.podeConvidar && (
+              <div className="grupo">
+                <Botao tipo="linha" data-testid="convidar" ocupado={ocupado} onClick={convidar}>
+                  <span className="ladrilho tipo-convite">
+                    <Icone nome="user-plus" />
+                  </span>
+                  <span className="linha-texto">
+                    <span className="linha-titulo">{textos.convites.convidarAlguem}</span>{' '}
+                    <span className="linha-sub">{textos.convites.umPorPessoa}</span>
+                  </span>
+                  <Icone nome="chevron-right" />
+                </Botao>
+              </div>
+            )}
+            {v.podeConvidar && linkCriado}
+            {pendentes}
+          </Secao>
+        )
       )}
 
       {souCriador ? (
@@ -701,7 +787,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
         </div>
       )}
 
-      {admin && (
+      {admin ? (
         // Fora da vista, e não desmontada: ver o grupo não apaga uma reserva sendo digitada nem corta um envio.
         <div hidden={secao !== 'reservas'}>
           <Reservas
@@ -715,9 +801,27 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
             }}
           />
         </div>
+      ) : (
+        <ReservasNoIphone
+          ref={reservas}
+          visivel={secao === 'reservas'}
+          viagemId={id}
+          conta={conta}
+          membros={v.membros}
+          aoLer={setReservasLidasEm}
+          aoPerderViagem={() => {
+            void reler();
+          }}
+        />
       )}
 
-      {(!admin || secao === 'grupo') && grupo}
+      {admin ? (
+        secao === 'grupo' && grupo
+      ) : (
+        <div hidden={secao !== 'grupo'} className="pilha">
+          {grupo}
+        </div>
+      )}
 
       <footer className="atualizado">
         {leitura !== null && <p className="mini">{textos.viagem.atualizadoAs(formatoHora.format(leitura))}</p>}
@@ -726,13 +830,45 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
         </Botao>
       </footer>
 
-      {menu && (
+      {menu?.tipo === 'membro' && souCriador && doMembro && (
+        <Camada
+          tipo="menu"
+          titulo={textos.viagem.opcoesDe(doMembro.nome)}
+          testid="menu"
+          ancora={`opcoes-membro-${doMembro.id}`}
+          aoFechar={() => setMenu(null)}
+        >
+          <button
+            type="button"
+            data-testid={`transferir-${doMembro.id}`}
+            aria-label={textos.viagem.transferirPara(doMembro.nome)}
+            onClick={() =>
+              doMenu(`opcoes-membro-${doMembro.id}`, () => abrir({ tipo: 'transferir', membro: doMembro }))
+            }
+          >
+            <Icone nome="crown" />
+            {textos.viagem.botaoTransferir}
+          </button>
+          <button
+            type="button"
+            data-testid={`remover-${doMembro.id}`}
+            aria-label={textos.viagem.removerA(doMembro.nome)}
+            className="menu-perigo"
+            onClick={() => doMenu(`opcoes-membro-${doMembro.id}`, () => pedirRemover(doMembro))}
+          >
+            <Icone nome="x" />
+            {textos.viagem.botaoRemover}
+          </button>
+        </Camada>
+      )}
+
+      {menu?.tipo === 'viagem' && (
         <Camada
           tipo="menu"
           titulo={textos.viagem.opcoes}
           testid="menu"
           ancora="opcoes-viagem"
-          aoFechar={() => setMenu(false)}
+          aoFechar={() => setMenu(null)}
         >
           {souCriador ? (
             <>
@@ -740,7 +876,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
                 type="button"
                 data-testid="editar-viagem"
                 onClick={() =>
-                  doMenu(() => {
+                  doMenu('opcoes-viagem', () => {
                     erro(null);
                     aviso(null);
                     setEditando(true);
@@ -755,7 +891,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
                   type="button"
                   data-testid="excluir-viagem"
                   className="menu-perigo"
-                  onClick={() => doMenu(() => abrir({ tipo: 'excluir' }))}
+                  onClick={() => doMenu('opcoes-viagem', () => abrir({ tipo: 'excluir' }))}
                 >
                   <Icone nome="trash-2" />
                   {textos.viagem.excluir}
@@ -769,7 +905,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar }: Props) {
               type="button"
               data-testid="sair-viagem"
               className="menu-perigo"
-              onClick={() => doMenu(() => abrir({ tipo: 'sair' }))}
+              onClick={() => doMenu('opcoes-viagem', () => abrir({ tipo: 'sair' }))}
             >
               <Icone nome="log-out" />
               {textos.viagem.sair}

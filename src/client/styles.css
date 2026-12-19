@@ -470,6 +470,169 @@
     flex: 1 1 8rem;
     min-width: 0;
   }
+  /* Bloco de linhas do iPhone: o fio começa no texto, e não na borda. */
+  .linhas > li {
+    position: relative;
+  }
+  .linhas > li + li::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 1rem;
+    border-top: 0.5px solid var(--lin);
+  }
+  .linhas:has(.ladrilho) > li + li::before {
+    left: 4.3125rem;
+  }
+  .linha {
+    display: flex;
+    align-items: center;
+    gap: 0.8125rem;
+    width: 100%;
+    min-height: max(44px, 3.875rem);
+    padding: 0.625rem 1rem;
+    text-align: start;
+  }
+  .grupo > .linha {
+    border-radius: 1.375rem;
+  }
+  .linha[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .linha:active:not([aria-disabled='true']) {
+    background: var(--realce);
+  }
+  .linha:focus-visible {
+    outline-offset: -3px;
+  }
+  .linhas > li:first-child > .linha {
+    border-start-start-radius: 1.375rem;
+    border-start-end-radius: 1.375rem;
+  }
+  .linhas > li:last-child > .linha {
+    border-end-start-radius: 1.375rem;
+    border-end-end-radius: 1.375rem;
+  }
+  .linha[aria-current='true'] {
+    background: color-mix(in srgb, var(--azul) 13%, var(--card));
+  }
+  .linha > .icone,
+  .reserva-alto > .icone {
+    width: 1.125rem;
+    height: 1.125rem;
+    color: var(--ink2);
+  }
+  .linha-texto {
+    flex: 1;
+    min-width: 0;
+  }
+  .linha-titulo {
+    display: block;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+  .linha-sub {
+    display: block;
+    color: var(--ink2);
+    font-size: 0.875rem;
+    line-height: 1.3;
+  }
+  /* Com a letra grande, o texto desce para baixo do ícone, e o clipe e a seta, para baixo do título. */
+  .linha-reserva {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    min-height: max(44px, 3.5rem);
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+  }
+  /* Dia, horário e siglas cabem numa linha só. */
+  .linha-reserva .linha-sub {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+  }
+  .linha-reserva .linha-texto {
+    flex-basis: 10rem;
+  }
+  .linha-reserva .linha-titulo {
+    flex: 1 1 8rem;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .reserva-alto {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0 0.5rem;
+  }
+  .clipe {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.1875rem;
+    color: var(--ink2);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .quando {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.4375rem;
+  }
+  .quando > .horario {
+    color: var(--ink);
+  }
+  .para-quem {
+    display: flex;
+    align-items: center;
+    gap: 0.3125rem;
+  }
+  .titulo-bloco {
+    margin-bottom: 0.3125rem;
+    line-height: 1.25;
+  }
+  .lista-reservas {
+    gap: 0.875rem;
+  }
+  .membros > .item > p {
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .membros .mini {
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+  .membros > .item + .item {
+    position: relative;
+    border-top: 0;
+  }
+  .membros > .item + .item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 3.9375rem;
+    border-top: 0.5px solid var(--lin);
+  }
+  .nada {
+    padding: 2.75rem 1.75rem;
+    color: var(--ink2);
+    text-align: center;
+  }
+  .nada > .icone {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: 0 auto 0.75rem;
+    stroke-width: 1.5;
+  }
+  .nada-titulo {
+    margin-bottom: 0.25rem;
+    color: var(--ink);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
   .vazio {
     padding: 2.5rem 1.5rem;
     border-radius: 1.375rem;
@@ -487,6 +650,9 @@
     border-radius: 0.8125rem;
     color: var(--tipo);
     background: color-mix(in srgb, var(--tipo) 15%, var(--card));
+  }
+  .tipo-convite {
+    --tipo: var(--azul);
   }
   .tipo-voo {
     --tipo: var(--voo);
@@ -545,6 +711,11 @@
     flex: 1;
     min-width: 0;
   }
+  .reserva strong {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
   .reserva h4 {
     font-size: 1.125rem;
     font-weight: 600;
@@ -572,6 +743,120 @@
   .anexos li > .icone {
     color: var(--azul);
   }
+
+  /* Os quatro filtros cabem numa linha; com a letra grande, quebram. */
+  .filtros {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3125rem;
+  }
+  .filtros button {
+    flex: 1 1 auto;
+    min-height: max(44px, 2.75rem);
+    min-width: max(44px, 2.75rem);
+    padding: 0.375rem 0.5rem;
+    border-radius: 1.5rem;
+    background: var(--card);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  .filtros [aria-pressed='true'] {
+    background: var(--btn);
+    color: var(--sobre-cor);
+  }
+
+  .detalhe {
+    gap: 0.75rem;
+  }
+  .detalhe h3 {
+    font-size: 1.6875rem;
+    text-wrap: balance;
+  }
+  .detalhe header {
+    padding-inline: 0.25rem;
+  }
+  .detalhe header > p {
+    margin-top: 0.125rem;
+  }
+  .localizador {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+  .localizador > div {
+    flex: 1 1 9rem;
+    min-width: 0;
+  }
+  .localizador > div > p {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 1.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+    user-select: all;
+  }
+  .horarios {
+    position: relative;
+    container-type: inline-size;
+  }
+  .horarios dl {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .horarios .hora {
+    display: block;
+    font-size: 1.5625rem;
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .horarios .hora small {
+    color: var(--ink2);
+    font-size: 0.9375rem;
+    font-weight: 500;
+  }
+  .horarios > .icone {
+    display: none;
+  }
+  /* Início à esquerda, seta, fim à direita; com a letra grande, um embaixo do outro. */
+  @container (min-width: 16rem) {
+    .horarios dl:has(> :nth-child(2)) {
+      grid-template-columns: 1fr 1fr;
+      gap: 2.5rem;
+    }
+    .horarios dl > :nth-child(2) {
+      text-align: end;
+    }
+    .horarios > .icone {
+      display: block;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      color: var(--ink2);
+    }
+  }
+  .duracao {
+    margin-top: 0.5rem;
+  }
+  .arquivos li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+    line-height: 1.3;
+  }
+  .arquivos li + li {
+    border-top: 0.5px solid var(--lin);
+  }
+  .arquivos li > .icone {
+    color: var(--azul);
+  }
+  .arquivos + p {
+    margin-top: 0.375rem;
+  }
+
   .formulario {
     box-shadow: 0 0 0 2px var(--azul);
   }
@@ -718,6 +1003,88 @@
   }
   .coluna > .mensagens {
     margin-bottom: 0;
+  }
+  .com-abas .titulo-secao,
+  .com-abas .pilha > .leve,
+  .com-abas section.pilha-curta > .leve {
+    padding-inline: 0.25rem;
+  }
+  .cabeca-aba {
+    position: relative;
+    padding-inline: 0.25rem;
+  }
+  /* As reservas logo abaixo do título. */
+  .cabeca-aba + .lista-reservas {
+    margin-top: -0.375rem;
+  }
+  .troca {
+    gap: 6px;
+    min-width: 0;
+    padding: 0.25rem 12px 0.25rem 16px;
+    white-space: normal;
+    text-align: start;
+    line-height: 1.15;
+  }
+  /* Nome comprido ou letra grande: duas linhas antes de encurtar. */
+  .troca > span {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  /* Barra inferior, acima da faixa do ambiente de teste. `--pe` é o lugar que ela ocupa no pé da tela. */
+  .com-abas {
+    scroll-padding-bottom: calc(var(--pe) + 1rem);
+  }
+  .com-abas,
+  .abas {
+    --beira: max(env(safe-area-inset-bottom), 0.625rem);
+    --pe: calc(max(44px, 3.375rem) + 0.5rem + var(--beira));
+  }
+  .com-abas .coluna {
+    padding-bottom: calc(var(--pe) + 1.5rem);
+  }
+  .abas {
+    position: fixed;
+    z-index: 5;
+    inset: auto 0 var(--faixa);
+    display: flex;
+    justify-content: center;
+    padding: 1rem calc(1rem + env(safe-area-inset-right)) var(--beira) calc(1rem + env(safe-area-inset-left));
+    /* O que rola por baixo some antes de chegar ao pé. Só a barra recebe o toque. */
+    background: linear-gradient(transparent, var(--bg) 85%);
+    pointer-events: none;
+  }
+  .abas > div {
+    display: flex;
+    max-width: 100%;
+    padding: 0.25rem;
+    border-radius: 2rem;
+    pointer-events: auto;
+  }
+  .abas a {
+    display: flex;
+    flex: 1 1 7rem;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.125rem;
+    width: 7rem;
+    min-width: 0;
+    min-height: max(44px, 3.375rem);
+    border-radius: 1.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .abas .icone {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .abas [aria-current='page'] {
+    color: var(--azul);
+    background: var(--realce);
   }
   .convite {
     padding-top: 12vh;
@@ -921,7 +1288,34 @@
     /* No escuro, a folha e a tela por baixo são pretas: a linha mostra onde ela começa. */
     box-shadow: 0 0 0 1px var(--lin);
   }
+  .com-alca > .camada-caixa {
+    padding-top: 0.625rem;
+  }
+  .com-alca > .camada-caixa::before {
+    content: '';
+    flex: none;
+    align-self: center;
+    width: 2.375rem;
+    height: 0.3125rem;
+    margin-bottom: -0.375rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--ink2) 35%, transparent);
+  }
+  .com-alca > .camada-caixa > .camada-topo h2 {
+    padding-left: 0.25rem;
+  }
+  /* Sem botões no pé, o conteúdo rola até a borda da tela. */
+  .com-alca > .camada-caixa:not(:has(> .camada-pe)) {
+    padding-bottom: 0;
+  }
+  .com-alca > .camada-caixa > .camada-corpo:last-child {
+    margin-bottom: 0;
+    padding-bottom: max(env(safe-area-inset-bottom), 1.25rem);
+  }
   @media (min-width: 600px) {
+    .com-alca > .camada-caixa::before {
+      display: none;
+    }
     .folha {
       inset: 0;
       width: 30rem;
