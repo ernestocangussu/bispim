@@ -45,10 +45,15 @@ jobs:
       - name: Testes da API (Vitest)
         run: npm run test:unit
 
-  tela:
-    name: tela
+  # Cada parte tem a própria máquina, com servidores e bancos próprios. O preparo e os testes @escreve-banco rodam em todas.
+  tela-partes:
+    name: tela ${{ matrix.parte }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -72,13 +77,26 @@ jobs:
         if: steps.cache-pw.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium webkit
       - name: Testes de tela (Playwright)
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.parte }}/4
       - name: Relatório do Playwright
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.parte }}
           path: |
             playwright-report/
             test-results/
           retention-days: 7
+
+  # O check que scripts/publicar.ts exige: verde só se todas as partes passaram.
+  tela:
+    name: tela
+    needs: tela-partes
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Todas as partes passaram
+        env:
+          RESULTADO: ${{ needs.tela-partes.result }}
+        run: test "$RESULTADO" = success

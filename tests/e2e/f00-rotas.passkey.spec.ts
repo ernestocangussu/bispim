@@ -26,6 +26,7 @@ import {
   trocarIp,
   verificarCadastro,
 } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F00, C11 (rotas fechadas) e C12 (cadastro com sessão recusado), com passkey e servidor HTTP de verdade.
 // A matriz completa de rotas e caminhos está em tests/unit/f00-rotas.test.ts.
@@ -321,8 +322,9 @@ test.describe('C12: cadastro de passkey com sessão é recusado', () => {
     await page.getByTestId('criar-conta').click();
     await expect(page.getByTestId('erro')).toHaveText(JA_CONECTADO);
     await expect(page.getByTestId('status')).toHaveText(`Conectado como ${ana}`);
-    await expect(page.getByTestId('sair')).toBeVisible();
     // A saída que a mensagem indica funciona, e a mensagem some.
+    await abrirConta(page);
+    await expect(page.getByTestId('sair')).toBeVisible();
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await expect(page.getByTestId('erro')).toHaveCount(0);

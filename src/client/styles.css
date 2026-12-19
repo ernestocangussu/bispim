@@ -3,19 +3,1068 @@
 
 @source './';
 
-html,
-body,
-#root {
-  height: 100%;
+/* O Konsta troca de tema por uma classe; aqui ele segue o aparelho, como o resto do app. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme {
+  --color-primary: var(--azul);
+  --color-ios-light-surface: var(--bg);
+  --color-ios-dark-surface: var(--bg);
+  --color-ios-light-surface-1: var(--card);
+  --color-ios-dark-surface-1: var(--card);
 }
 
-/* Quem usa só o teclado precisa ver onde está o foco. */
-a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid #007aff;
-  outline-offset: 2px;
+/* ---- Cores: as telas só usam estas variáveis ---- */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f2f2f7;
+  --card: #fff;
+  --card2: #f2f2f7;
+  --ink: #111114;
+  --ink2: #5b5b62;
+  --lin: #0000001a;
+  --azul: #0066d6;
+  --btn: #0066d6;
+  --verm: #c4241b;
+  --verm-btn: #c4241b;
+  --vidro: #ffffffe0;
+  --brilho: #ffffffd9;
+  --realce: #0000000f;
+  --voo: #0062c4;
+  --trem: #5a45c9;
+  --onibus: #0b7268;
+  --traslado: #56565e;
+  --hospedagem: #a34700;
+  --evento: #b3246b;
+  --atracao: #1d7537;
+  --restaurante: #b02a1c;
+  --outro: #6b5a00;
+  --k-hairline-color: var(--lin);
+  /* Iguais nos dois temas, com letra branca por cima. */
+  --sobre-cor: #fff;
+  --avatar-0: #8a3ffc;
+  --avatar-1: #b3470e;
+  --avatar-2: #0b7268;
+  --avatar-3: #b3246b;
+  --sombra: #0006;
+  /* Altura da faixa do ambiente de teste (FaixaTeste.tsx). */
+  --faixa: 0px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000;
+    --card: #1c1c1e;
+    --card2: #2c2c2e;
+    --ink: #f5f5f7;
+    --ink2: #a9a9b1;
+    --lin: #ffffff24;
+    --azul: #4da3ff;
+    --btn: #0a6fe0;
+    --verm: #ff6961;
+    --verm-btn: #c9302a;
+    --vidro: #2a2a2ee6;
+    --brilho: #ffffff2e;
+    --realce: #ffffff14;
+    --voo: #6db4ff;
+    --trem: #a99bff;
+    --onibus: #4fd0c2;
+    --traslado: #b9b9c2;
+    --hospedagem: #ffb26b;
+    --evento: #ff8fc0;
+    --atracao: #6fdc8c;
+    --restaurante: #ff958a;
+    --outro: #e6cf5a;
+  }
+}
+
+@layer base {
+  /* No iPhone, 1rem é o tamanho de letra escolhido nos Ajustes (17 px no padrão). */
+  @supports (-webkit-touch-callout: none) {
+    html {
+      font: -apple-system-body;
+    }
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+    font-size: 1rem;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--bg);
+  }
+
+  /* Nome longo quebra, em vez de empurrar a tela para o lado. */
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  a,
+  button,
+  label,
+  legend,
+  span {
+    overflow-wrap: anywhere;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  ::placeholder {
+    color: var(--ink2);
+    opacity: 1;
+  }
+
+  /* Quem usa só o teclado precisa ver onde está o foco. */
+  :focus-visible {
+    outline: 3px solid var(--azul);
+    outline-offset: 2px;
+  }
+
+  /* Títulos e a página recebem o foco para o leitor de tela seguir dali; não são controles. */
+  main:focus,
+  h1:focus,
+  h2:focus,
+  dialog:focus {
+    outline: none;
+  }
+}
+
+@layer components {
+  /* ---- Texto ---- */
+
+  .serifa {
+    font-family: ui-serif, 'New York', Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    line-height: 1.12;
+  }
+  .leve {
+    color: var(--ink2);
+    font-size: 0.9375rem;
+  }
+  .mini {
+    color: var(--ink2);
+    font-size: 0.8125rem;
+  }
+  .marca {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .titulo-grande {
+    font-size: 2.125rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .titulo-viagem {
+    font-size: 2.25rem;
+    text-wrap: balance;
+  }
+  .titulo-secao {
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+  .titulo-dia {
+    font-size: 1.375rem;
+    margin-top: 0.5rem;
+  }
+  .titulo-lista {
+    color: var(--ink2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  /* Só para o leitor de tela. Dentro da tela, e não fora dela: assim não cria rolagem. */
+  .so-leitor {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: 100%;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+
+  /* ---- Arranjo ---- */
+
+  .pilha {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .pilha-curta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+  .pilha > *,
+  .pilha-curta > * {
+    min-width: 0;
+  }
+  /* Dois botões na mesma linha; com a letra grande, um embaixo do outro. */
+  .lado-a-lado {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+  .dois-campos {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    gap: 0.75rem;
+    align-items: end;
+  }
+  .acoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .estreito {
+    max-width: 34rem;
+  }
+
+  /* ---- Vidro ---- */
+
+  .vidro {
+    background: var(--vidro);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    box-shadow:
+      inset 0 0 0 0.5px var(--brilho),
+      inset 0 1px 0 var(--brilho),
+      0 0 0 0.5px var(--lin),
+      0 4px 18px #0000001f;
+  }
+
+  /* ---- Controles ---- */
+  /* 44 px é o mínimo para o toque, também com a letra do aparelho menor que o padrão. */
+
+  .icone {
+    width: 1.25em;
+    height: 1.25em;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .bt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4375rem;
+    min-height: max(44px, 2.75rem);
+    min-width: max(44px, 2.75rem);
+    padding: 0.5rem 1.125rem;
+    border-radius: 1.5rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    user-select: none;
+  }
+  .bt-largo {
+    width: 100%;
+    min-height: max(44px, 3.125rem);
+  }
+  .bt-cheio {
+    background: var(--btn);
+    color: var(--sobre-cor);
+  }
+  .bt-suave {
+    background: color-mix(in srgb, var(--azul) 10%, var(--card));
+    color: var(--azul);
+  }
+  .bt-perigo {
+    background: color-mix(in srgb, var(--verm) 10%, var(--card));
+    color: var(--verm);
+  }
+  .bt-perigo-cheio {
+    background: var(--verm-btn);
+    color: var(--sobre-cor);
+  }
+  .bt-texto {
+    color: var(--azul);
+  }
+  .bt:active {
+    filter: brightness(0.92);
+  }
+  .bt:disabled,
+  .bt[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .bt-arquivo {
+    position: relative;
+  }
+  .bt-arquivo input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .bt-arquivo input::file-selector-button {
+    cursor: pointer;
+  }
+  .bt-arquivo:has(:focus-visible) {
+    outline: 3px solid var(--azul);
+    outline-offset: 2px;
+  }
+
+  .redondo {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: max(44px, 2.75rem);
+    height: max(44px, 2.75rem);
+    border-radius: 50%;
+    background: var(--card);
+  }
+  .pilula {
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: max(44px, 2.75rem);
+    padding: 0.375rem 1rem 0.375rem 0.75rem;
+    border-radius: 1.5rem;
+    font-weight: 600;
+  }
+  /* Depois de .redondo: o vidro vale sobre o fundo do botão. */
+  .redondo.vidro {
+    background: var(--vidro);
+  }
+
+  .avatar {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.125rem;
+    height: 2.125rem;
+    border-radius: 50%;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--sobre-cor);
+  }
+  .avatar-0 {
+    background: var(--avatar-0);
+  }
+  .avatar-1 {
+    background: var(--avatar-1);
+  }
+  .avatar-2 {
+    background: var(--avatar-2);
+  }
+  .avatar-3 {
+    background: var(--avatar-3);
+  }
+  .com-ponto {
+    position: relative;
+    flex: none;
+  }
+  .ponto {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 0.8125rem;
+    height: 0.8125rem;
+    border-radius: 50%;
+    border: 2px solid var(--card);
+    background: var(--verm);
+  }
+
+  .campo {
+    display: block;
+    min-width: 0;
+  }
+  .campo > span {
+    display: block;
+    margin: 0 0.25rem 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--ink2);
+  }
+  .campo :is(input, select, textarea) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: max(44px, 2.75rem);
+    padding: 0.5625rem 0.8125rem;
+    border: 1px solid color-mix(in srgb, var(--ink2) 45%, transparent);
+    border-radius: 0.875rem;
+    background: var(--card);
+    color: var(--ink);
+    /* Abaixo de 16 px, o iPhone amplia a tela ao tocar no campo. */
+    font-size: max(1rem, 16px);
+    text-align: start;
+  }
+  /* No iPhone, o campo de data tem largura própria e vaza da coluna. */
+  .campo input:is([type='date'], [type='time']) {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  /* O desenho do sistema ignora a altura mínima de toque no Safari do Mac. A seta é feita de dois gradientes. */
+  .campo select {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--ink2) 50%),
+      linear-gradient(-45deg, transparent 50%, var(--ink2) 50%);
+    background-position:
+      right 1.25rem center,
+      right 0.875rem center;
+    background-size: 0.375rem 0.375rem;
+    background-repeat: no-repeat;
+  }
+  .opcao {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: max(44px, 2.75rem);
+  }
+  .opcao input {
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    accent-color: var(--btn);
+  }
+
+  /* ---- Cartões e listas ---- */
+
+  .cartao {
+    padding: 0.875rem 1rem;
+    border-radius: 1.375rem;
+    background: var(--card);
+  }
+  .grupo {
+    border-radius: 1.375rem;
+    background: var(--card);
+  }
+  .item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 0.8125rem;
+    min-height: 3.875rem;
+    padding: 0.6875rem 1rem;
+  }
+  .item + .item {
+    border-top: 0.5px solid var(--lin);
+  }
+  .item > p {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+  .vazio {
+    padding: 2.5rem 1.5rem;
+    border-radius: 1.375rem;
+    border: 1.5px dashed var(--lin);
+    color: var(--ink2);
+    text-align: center;
+  }
+
+  .ladrilho {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 0.8125rem;
+    color: var(--tipo);
+    background: color-mix(in srgb, var(--tipo) 15%, var(--card));
+  }
+  .tipo-voo {
+    --tipo: var(--voo);
+  }
+  .tipo-trem {
+    --tipo: var(--trem);
+  }
+  .tipo-onibus {
+    --tipo: var(--onibus);
+  }
+  .tipo-traslado {
+    --tipo: var(--traslado);
+  }
+  .tipo-hospedagem {
+    --tipo: var(--hospedagem);
+  }
+  .tipo-evento {
+    --tipo: var(--evento);
+  }
+  .tipo-atracao {
+    --tipo: var(--atracao);
+  }
+  .tipo-restaurante {
+    --tipo: var(--restaurante);
+  }
+  .tipo-outro {
+    --tipo: var(--outro);
+  }
+
+  .cartao-viagem {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .cartao-viagem > span {
+    flex: 1;
+    min-width: 0;
+  }
+  .cartao-viagem span span {
+    display: block;
+  }
+  .cartao-viagem .serifa {
+    margin-bottom: 0.25rem;
+    font-size: 1.375rem;
+  }
+  .cartao-viagem > .icone {
+    color: var(--ink2);
+  }
+
+  .reserva {
+    display: flex;
+    gap: 0.8125rem;
+    align-items: flex-start;
+  }
+  .reserva > :last-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .reserva h4 {
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .reserva .horario {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .recebendo {
+    outline: 2px dashed var(--azul);
+  }
+  .anexos li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.625rem;
+    padding: 0.5rem 0;
+    border-top: 0.5px solid var(--lin);
+  }
+  .anexos li > p {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+  .anexos li > .icone {
+    color: var(--azul);
+  }
+  .formulario {
+    box-shadow: 0 0 0 2px var(--azul);
+  }
+  .formulario h3,
+  .formulario legend {
+    margin-bottom: 0.375rem;
+    font-weight: 600;
+  }
+  .formulario .campo :is(input, select, textarea) {
+    background-color: var(--card2);
+  }
+
+  .titulo-com-acao {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .cabeca {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+  .cabeca > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .cabeca .titulo-viagem {
+    margin-bottom: 0.5rem;
+  }
+  .atualizado {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0 0.25rem;
+  }
+  .link-convite {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.875rem;
+    user-select: all;
+  }
+  .codigo {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 1.375rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: center;
+    user-select: all;
+  }
+  .editor-de-nome {
+    display: flex;
+    flex: 1 1 8rem;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    min-width: 0;
+  }
+  .editor-de-nome > p {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+  .editor-de-nome-aberto {
+    display: flex;
+    flex-flow: column;
+    align-items: stretch;
+  }
+  .linha-conta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.8125rem;
+  }
+
+  /* ---- Mensagens ---- */
+
+  .mensagens {
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .coluna > .mensagens,
+  .meio-corpo > .mensagens {
+    position: sticky;
+    top: var(--alto);
+    margin-bottom: 1rem;
+  }
+  .mensagem {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    padding: 0.75rem 1rem;
+    border-radius: 1.125rem;
+    background: var(--card);
+    box-shadow:
+      0 0 0 0.5px var(--lin),
+      0 6px 20px #0000001f;
+    font-weight: 500;
+  }
+  .mensagem > p {
+    min-width: 0;
+  }
+  .mensagem > .icone {
+    margin-top: 0.1rem;
+    color: var(--azul);
+  }
+  .mensagem-erro,
+  .mensagem-erro > .icone {
+    color: var(--verm);
+  }
+
+  /* ---- iPhone ---- */
+
+  .k-page {
+    --alto: calc(max(env(safe-area-inset-top), 0.5rem) + 3.5rem);
+    scroll-padding: calc(var(--alto) + 0.5rem) 0 1rem;
+  }
+  .topo {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    max-width: 36rem;
+    margin: 0 auto;
+    padding: max(env(safe-area-inset-top), 0.5rem) calc(1rem + env(safe-area-inset-right)) 0.5rem
+      calc(1rem + env(safe-area-inset-left));
+    /* O que rola por baixo some antes de chegar à barra de status. */
+    background: linear-gradient(var(--bg) 78%, transparent);
+  }
+  .coluna {
+    max-width: 36rem;
+    margin: 0 auto;
+    padding: 0.5rem calc(1rem + env(safe-area-inset-right)) max(env(safe-area-inset-bottom), 1.5rem)
+      calc(1rem + env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .coluna > .mensagens {
+    margin-bottom: 0;
+  }
+  .convite {
+    padding-top: 12vh;
+    text-align: center;
+  }
+  .entrada {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1.5rem;
+    max-width: 26rem;
+    min-height: 100%;
+    margin: 0 auto;
+    padding: max(env(safe-area-inset-top), 1.5rem) calc(1.25rem + env(safe-area-inset-right))
+      max(env(safe-area-inset-bottom), 1.5rem) calc(1.25rem + env(safe-area-inset-left));
+  }
+  .entrada > header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .entrada > header img {
+    border-radius: 22.5%;
+  }
+  .entrada h1 {
+    font-size: 2.125rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+
+  /* ---- Computador ---- */
+
+  .mesa {
+    position: absolute;
+    inset: 0;
+    display: flex;
+  }
+  .lado {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 18rem;
+    /* Com a letra aumentada, sobra lugar para o meio. */
+    max-width: 40%;
+    margin: max(env(safe-area-inset-top), 0.625rem) 0 max(env(safe-area-inset-bottom), 0.625rem)
+      calc(0.625rem + env(safe-area-inset-left));
+    padding: 1rem 0.625rem 0.625rem;
+    border-radius: 1.5rem;
+  }
+  .lado > .marca {
+    padding: 0 0.75rem;
+  }
+  .lado > .navegacao {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    /* Espaço para o contorno do foco, que a rolagem cortaria. */
+    margin: 0 -0.3125rem;
+    padding: 0.3125rem;
+  }
+  .navegacao {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .navegacao .bt {
+    flex: none;
+  }
+  .navegacao .titulo-lista {
+    margin: 0.375rem 0.75rem 0.25rem;
+  }
+  .lado-item {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: max(44px, 2.75rem);
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.875rem;
+    font-weight: 500;
+    text-align: start;
+  }
+  .lado-item > .icone {
+    color: var(--azul);
+  }
+  .lado-item:hover {
+    background: var(--realce);
+  }
+  .lado-item[aria-current='page'] {
+    background: var(--btn);
+    color: var(--sobre-cor);
+  }
+  .lado-item[aria-current='page'] > .icone {
+    color: inherit;
+  }
+  .lado-item[aria-current='true'] {
+    background: var(--realce);
+  }
+  .lado-secoes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    margin: 0.25rem 0 0.5rem 0.875rem;
+  }
+  .lado-conta {
+    flex: none;
+  }
+  .meio {
+    --alto: 0.75rem;
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    scroll-padding: 5rem 0 1rem;
+  }
+  .meio:has(> .topo) {
+    --alto: calc(max(env(safe-area-inset-top), 0.5rem) + 3.5rem);
+  }
+  .meio > .topo {
+    max-width: none;
+  }
+  .meio-corpo {
+    max-width: 56rem;
+    margin: 0 auto;
+    padding: 0.5rem calc(1rem + env(safe-area-inset-right)) max(env(safe-area-inset-bottom), 2rem)
+      calc(1rem + env(safe-area-inset-left));
+  }
+  @media (min-width: 900px) {
+    .meio-corpo {
+      /* Deitado, o iPhone Pro Max passa de 900 px. À esquerda, quem respeita a área segura é a barra lateral. */
+      padding: max(env(safe-area-inset-top), 1.75rem) calc(2rem + env(safe-area-inset-right))
+        max(env(safe-area-inset-bottom), 2.5rem) 2rem;
+    }
+    .meio .titulo-viagem {
+      font-size: 2.5rem;
+    }
+  }
+
+  /* ---- Camadas ---- */
+
+  .camada {
+    position: fixed;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: transparent;
+    color: var(--ink);
+    overscroll-behavior: contain;
+  }
+  .camada::backdrop {
+    background: var(--sombra);
+  }
+  .camada-caixa {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: inherit;
+    padding: 1.125rem 1rem;
+    background: var(--bg);
+  }
+  .camada-topo {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .camada-topo h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .camada .mensagens {
+    flex: none;
+  }
+  .camada-corpo {
+    flex: 1 1 auto;
+    min-height: 3rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Espaço para o contorno do foco, que a rolagem cortaria. */
+    margin: -0.3125rem;
+    padding: 0.3125rem;
+  }
+
+  .folha {
+    inset: auto 0 var(--faixa);
+    width: 100%;
+    max-height: calc(100dvh - max(env(safe-area-inset-top), 0.5rem) - 0.75rem - var(--faixa));
+    margin: 0;
+    animation: sobe 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .folha > .camada-caixa {
+    padding: 1.125rem calc(1rem + env(safe-area-inset-right)) max(env(safe-area-inset-bottom), 1.25rem)
+      calc(1rem + env(safe-area-inset-left));
+    border-radius: 2.125rem 2.125rem 0 0;
+    /* No escuro, a folha e a tela por baixo são pretas: a linha mostra onde ela começa. */
+    box-shadow: 0 0 0 1px var(--lin);
+  }
+  @media (min-width: 600px) {
+    .folha {
+      inset: 0;
+      width: 30rem;
+      max-width: calc(100% - 2rem);
+      height: fit-content;
+      max-height: calc(100dvh - 2rem);
+      margin: auto;
+    }
+    .folha > .camada-caixa {
+      padding: 1.25rem;
+      border-radius: 1.75rem;
+    }
+  }
+
+  .dialogo {
+    inset: 0;
+    width: 22rem;
+    max-width: calc(100% - 2rem);
+    height: fit-content;
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    animation: surge 0.18s ease-out;
+  }
+  .dialogo > .camada-caixa {
+    padding: 1.375rem 1.25rem 1.125rem;
+    border-radius: 1.875rem;
+    background: var(--card);
+    box-shadow:
+      0 0 0 1px var(--lin),
+      0 24px 70px var(--sombra);
+  }
+  .dialogo .camada-corpo {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    color: var(--ink2);
+  }
+  .dialogo .mensagem {
+    background: var(--card2);
+  }
+  .camada-pe {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+
+  /* O lugar, junto do botão que o abriu, vem de camadas.tsx. */
+  .menu {
+    inset: 5rem 1rem auto auto;
+    width: 17rem;
+    max-width: calc(100% - 2rem);
+    max-height: calc(100dvh - 6rem);
+    margin: 0;
+    animation: surge 0.15s ease-out;
+  }
+  .menu::backdrop {
+    background: transparent;
+  }
+  .menu > .camada-caixa {
+    padding: 0.375rem;
+    border-radius: 1.375rem;
+    background: var(--vidro);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    box-shadow:
+      inset 0 0 0 0.5px var(--brilho),
+      0 0 0 0.5px var(--lin),
+      0 12px 40px #00000040;
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 0.6875rem;
+    width: 100%;
+    min-height: max(44px, 2.75rem);
+    padding: 0.5rem 0.8125rem;
+    border-radius: 1rem;
+    text-align: start;
+  }
+  .menu button:hover {
+    background: var(--realce);
+  }
+  .menu .menu-perigo {
+    color: var(--verm);
+  }
+  .menu p {
+    padding: 0.5rem 0.8125rem;
+  }
+
+  .lateral {
+    inset: 0 auto var(--faixa) 0;
+    width: 20rem;
+    max-width: calc(100% - 3rem);
+    height: calc(100dvh - var(--faixa));
+    margin: 0;
+    animation: entra 0.25s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .lateral > .camada-caixa {
+    height: 100%;
+    padding: max(env(safe-area-inset-top), 0.75rem) 0.75rem max(env(safe-area-inset-bottom), 0.75rem)
+      calc(0.75rem + env(safe-area-inset-left));
+    border-radius: 0 1.75rem 1.75rem 0;
+    box-shadow: 0 0 0 1px var(--lin);
+  }
+
+  @keyframes sobe {
+    from {
+      transform: translateY(40%);
+      opacity: 0;
+    }
+  }
+  @keyframes surge {
+    from {
+      transform: scale(0.96);
+      opacity: 0;
+    }
+  }
+  @keyframes entra {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+}
+
+/* ---- Preferências do aparelho ---- */
+
+@media (prefers-reduced-transparency: reduce) {
+  .vidro,
+  .redondo.vidro,
+  .menu > .camada-caixa {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

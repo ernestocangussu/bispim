@@ -3,6 +3,7 @@ import { type Ambiente, comConta, gravarPedidos, PERCURSOS } from './f14-conta-e
 import { caminhoDo, Convites } from './f14-convite-simulado';
 import { Mundo } from './f14-tela-apoio';
 import { expect, test } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F14, C28 (P64), na tela, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
 // O Mundo de f14-tela-apoio.ts já confere X-Conta por padrão (P68); a rota a mais na frente repete a regra da spec
@@ -81,6 +82,7 @@ async function montar(page: Page): Promise<{ a: Ambiente; m: Mundo }> {
       const abaB = await ctx.newPage();
       await abaB.goto('/');
       await expect(abaB.getByTestId('status')).toHaveText(`Conectado como ${ana.nome}`);
+      await abrirConta(abaB);
       await abaB.getByTestId('sair').click();
       await expect(abaB.getByTestId('status')).toHaveText('Sem sessão');
       await abaB.getByTestId('entrar').click();

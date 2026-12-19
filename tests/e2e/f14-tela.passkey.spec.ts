@@ -1,5 +1,14 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_BANCO, test } from './helpers';
+import {
+  abrirConta,
+  abrirEdicao,
+  abrirLista,
+  abrirOpcoes,
+  abrirSairDaViagem,
+  fecharCamada,
+  irParaGrupo,
+} from './f16-navegar';
 
 // F14, telas, no Chromium com o servidor de verdade (banco local, passkey virtual). A API em si está em tests/unit/f14-*.
 // Aqui: os percursos principais pela tela, com duas ou três pessoas de verdade, em contextos separados.
@@ -68,6 +77,7 @@ async function criarViagemPelaTela(page: Page, nome: string, ini = '2027-03-01',
 
 /** Convida pela tela e devolve o token do link mostrado. */
 async function convidarPelaTela(page: Page): Promise<string> {
+  await irParaGrupo(page);
   await page.getByTestId('convidar').click();
   const link = (await page.getByTestId('link-convite').innerText()).trim();
   await page.getByTestId('fechar-link').click();
@@ -82,7 +92,17 @@ async function entrarNaViagem(dono: Page, viagem: string, quem: Page): Promise<v
   expect(r.status, JSON.stringify(r.json)).toBe(200);
 }
 
-const EDICAO = ['nova-viagem', 'campo-nome-viagem', 'campo-inicio', 'campo-fim', 'salvar-viagem', 'excluir-viagem'];
+// F16: editar e excluir ficam no menu `opcoes-viagem`, que só existe em /admin.
+const EDICAO = [
+  'nova-viagem',
+  'campo-nome-viagem',
+  'campo-inicio',
+  'campo-fim',
+  'salvar-viagem',
+  'excluir-viagem',
+  'opcoes-viagem',
+  'editar-viagem',
+];
 
 test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
   test('C1/C16/B6: criar em /admin → lista com criador e 1 membro; / e /viagens/:id não oferecem editar', async ({
@@ -98,9 +118,10 @@ test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
     await expect(ana.page.getByTestId('aviso')).toBeVisible();
     await expect(ana.page.getByTestId(`viagem-${id}`)).toContainText(nome);
     await expect(ana.page.getByTestId(`viagem-${id}`)).toContainText('criador');
+    await irParaGrupo(ana.page);
     await expect(ana.page.getByTestId('lista-membros').locator('li')).toHaveCount(1);
 
-    await ana.page.goto('/');
+    await abrirLista(ana.page, true);
     await expect(ana.page.getByTestId(`viagem-${id}`)).toContainText(nome);
     await expect(ana.page.getByTestId(`viagem-${id}`)).toContainText('criador');
     for (const x of EDICAO) await expect(ana.page.getByTestId(x), x).toHaveCount(0);
@@ -133,12 +154,14 @@ test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
   test('B3: as datas aparecem iguais em aparelhos de fusos opostos', async ({ browser }) => {
     const ana = await pessoaNova(browser, 'Ana', { fuso: 'Pacific/Kiritimati' });
     const id = await criarViagemPelaTela(ana.page, 'Fuso', '2027-03-01', '2027-03-01');
+    await abrirEdicao(ana.page);
     await expect(ana.page.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
     const estado = await ana.ctx.storageState();
     const outro = await browser.newContext({ timezoneId: 'Pacific/Pago_Pago', storageState: estado });
     const pagina = await outro.newPage();
     await pagina.goto(`/admin/viagens/${id}`);
     await expect(pagina.getByTestId('titulo-viagem')).toHaveText('Fuso');
+    await abrirEdicao(pagina);
     await expect(pagina.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
     await expect(pagina.getByTestId('campo-fim')).toHaveValue('2027-03-01');
     await outro.close();
@@ -155,6 +178,7 @@ test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
     await bia.page.goto(`/viagens/${id}`);
     await expect(bia.page.getByTestId('convidar')).toBeVisible();
     await ana.page.goto(`/admin/viagens/${id}`);
+    await abrirEdicao(ana.page);
     await ana.page.getByTestId('campo-nome-viagem').fill('Praia 🌴');
     await ana.page.getByTestId('campo-membros-convidam').uncheck();
     await ana.page.getByTestId('salvar-viagem').click();
@@ -173,6 +197,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
   }) => {
     const ana = await pessoaNova(browser, 'Ana');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
+    await irParaGrupo(ana.page);
     await ana.page.getByTestId('convidar').click();
     const link = (await ana.page.getByTestId('link-convite').innerText()).trim();
     expect(link).toMatch(/\?convite=[A-Za-z0-9_-]{43}$/);
@@ -203,10 +228,11 @@ test.describe('Convidar, membros, C9 e C10', () => {
     await entrarNaViagem(ana.page, id, bia.page);
 
     // Criador, em /admin.
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toContainText('membro');
     await expect(ana.page.getByTestId(`remover-${bia.id}`)).toBeVisible();
     await expect(ana.page.getByTestId(`transferir-${bia.id}`)).toBeVisible();
+    await abrirOpcoes(ana.page);
     await expect(ana.page.getByTestId('sair-viagem')).toHaveCount(0);
     await expect(ana.page.getByTestId('excluir-viagem')).toHaveCount(0);
 
@@ -214,13 +240,15 @@ test.describe('Convidar, membros, C9 e C10', () => {
     for (const base of ['/viagens', '/admin/viagens']) {
       await bia.page.goto(`${base}/${id}`);
       await expect(bia.page.getByTestId('titulo-viagem')).toHaveText('Praia');
-      await expect(bia.page.getByTestId('sair-viagem')).toBeVisible();
+      await irParaGrupo(bia.page);
       await expect(bia.page.getByTestId('convidar')).toBeVisible();
-      for (const x of ['salvar-viagem', 'excluir-viagem', 'campo-nome-viagem'])
+      await abrirSairDaViagem(bia.page);
+      await expect(bia.page.getByTestId('sair-viagem')).toBeVisible();
+      for (const x of ['salvar-viagem', 'excluir-viagem', 'editar-viagem', 'campo-nome-viagem'])
         await expect(bia.page.getByTestId(x), `${base} ${x}`).toHaveCount(0);
       await expect(bia.page.locator('[data-testid^="remover-"], [data-testid^="transferir-"]')).toHaveCount(0);
     }
-    await bia.page.goto('/');
+    await abrirLista(bia.page, true);
     await expect(bia.page.getByTestId(`viagem-${id}`)).toContainText('membro');
 
     // Estranho: nada da viagem, e a tela é igual à de um id que não existe.
@@ -231,7 +259,9 @@ test.describe('Convidar, membros, C9 e C10', () => {
       await expect(cris.page.getByTestId('erro')).toBeVisible();
       await expect(cris.page.getByTestId('sem-viagens')).toBeVisible();
       await expect(cris.page.getByTestId('avisar-codigo')).toBeVisible();
+      await abrirConta(cris.page);
       await expect(cris.page.getByTestId('gerar-codigo')).toBeVisible();
+      await fecharCamada(cris.page);
       return (await cris.page.locator('main').innerText()).replaceAll(trocar, 'ID');
     };
     const estranho = await telaCarregada(`/viagens/${id}`, id);
@@ -252,7 +282,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     const tokenDaBia = await convidarPelaTela(bia.page);
     await expect(bia.page.locator('[data-testid^="convite-"]')).toHaveCount(1);
 
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await expect(ana.page.locator('[data-testid^="convite-"]')).toHaveCount(1);
     await ana.page.getByTestId(`remover-${bia.id}`).click();
     await expect(ana.page.getByTestId('confirmar')).toBeVisible();
@@ -283,7 +313,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     const bia = await pessoaNova(browser, 'Bia');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     await entrarNaViagem(ana.page, id, bia.page);
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await convidarPelaTela(ana.page);
     await expect(ana.page.locator('[data-testid^="convite-"]')).toHaveCount(1);
     await ana.page.getByTestId(`remover-${bia.id}`).click();
@@ -304,7 +334,7 @@ test.describe('Convidar, membros, C9 e C10', () => {
     await entrarNaViagem(ana.page, id, bia.page);
     await ana.page.goto(`/viagens/${id}`);
     await expect(ana.page.getByTestId('sair-viagem')).toHaveCount(0);
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await ana.page.getByTestId(`transferir-${bia.id}`).click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toContainText('criador');
@@ -313,9 +343,13 @@ test.describe('Convidar, membros, C9 e C10', () => {
     await expect(ana.page.getByTestId('sair-viagem')).toBeVisible();
     // Bia agora edita.
     await bia.page.goto(`/admin/viagens/${id}`);
+    await abrirEdicao(bia.page);
     await expect(bia.page.getByTestId('salvar-viagem')).toBeVisible();
+    await fecharCamada(bia.page);
+    await irParaGrupo(bia.page);
     await expect(bia.page.getByTestId(`remover-${ana.id}`)).toBeVisible();
     // Ana sai.
+    await abrirSairDaViagem(ana.page);
     await ana.page.getByTestId('sair-viagem').click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId('lista-membros')).toHaveCount(0);
@@ -330,15 +364,19 @@ test.describe('Convidar, membros, C9 e C10', () => {
     const ana = await pessoaNova(browser, 'Ana');
     const bia = await pessoaNova(browser, 'Bia');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
+    await abrirOpcoes(ana.page);
     await ana.page.getByTestId('excluir-viagem').click();
     await ana.page.getByTestId('cancelar').click();
     expect((await api(ana.page, 'GET', `/api/viagens/${id}`)).status).toBe(200);
     await entrarNaViagem(ana.page, id, bia.page);
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
+    await abrirOpcoes(ana.page);
     await expect(ana.page.getByTestId('excluir-viagem')).toHaveCount(0);
+    await fecharCamada(ana.page);
     await ana.page.getByTestId(`remover-${bia.id}`).click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toHaveCount(0);
+    await abrirOpcoes(ana.page);
     await ana.page.getByTestId('excluir-viagem').click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`viagem-${id}`)).toHaveCount(0);
@@ -356,12 +394,13 @@ test.describe('C20, C22, C23: nomes na tela', () => {
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     await entrarNaViagem(ana.page, id, bia.page);
     await bia.page.goto('/');
+    await abrirConta(bia.page);
     await bia.page.getByTestId('editar-meu-nome').click();
     const novo = nomeUnico('Beatriz');
     await bia.page.getByTestId('campo-meu-nome').fill(novo);
     await bia.page.getByTestId('salvar-meu-nome').click();
     await expect(bia.page.getByTestId('status')).toHaveText(`Conectado como ${novo}`);
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toContainText(novo);
     await bia.page.reload();
     await expect(bia.page.getByTestId('status')).toHaveText(`Conectado como ${novo}`);
@@ -378,7 +417,9 @@ test.describe('C20, C22, C23: nomes na tela', () => {
   }) => {
     const ana = await pessoaNova(browser, 'Ana');
     await ana.page.goto('/admin');
+    await abrirConta(ana.page);
     await expect(ana.page.getByTestId('editar-meu-nome')).toBeVisible();
+    await fecharCamada(ana.page);
     await expect(ana.page.getByTestId('pessoas')).toHaveCount(0);
     await expect(ana.page.getByTestId('erro')).toHaveCount(0);
     expect((await api(ana.page, 'GET', '/api/pessoas')).status).toBe(404);
@@ -388,6 +429,7 @@ test.describe('C20, C22, C23: nomes na tela', () => {
   test('C23: nome inválido na tela → erro, e o nome da conta não muda', async ({ browser }) => {
     const ana = await pessoaNova(browser, 'Ana');
     await ana.page.goto('/');
+    await abrirConta(ana.page);
     await ana.page.getByTestId('editar-meu-nome').click();
     await ana.page.getByTestId('campo-meu-nome').fill('   ');
     await ana.page.getByTestId('salvar-meu-nome').click();
@@ -420,6 +462,7 @@ test.describe('Uso real, com o servidor de verdade', () => {
   test('Sessão que acaba: sem o cookie, a próxima ação não funciona e a viagem some da tela', async ({ browser }) => {
     const ana = await pessoaNova(browser, 'Ana');
     await criarViagemPelaTela(ana.page, 'Praia');
+    await irParaGrupo(ana.page);
     await ana.ctx.clearCookies();
     await ana.page.getByTestId('convidar').click();
     await expect(ana.page.getByTestId('link-convite')).toHaveCount(0);
@@ -434,9 +477,10 @@ test.describe('Uso real, com o servidor de verdade', () => {
     const ana = await pessoaNova(browser, 'Ana');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     // Na mesma janela do navegador, outra aba sai e cria outra conta: o cookie é o mesmo para as duas abas.
+    await irParaGrupo(ana.page);
     const outraAba = await ana.ctx.newPage();
     await outraAba.goto('/');
-    await expect(outraAba.getByTestId('sair')).toBeVisible();
+    await abrirConta(outraAba);
     await outraAba.getByTestId('sair').click();
     await expect(outraAba.getByTestId('status')).toHaveText('Sem sessão');
     await autenticadorVirtual(outraAba);
@@ -455,7 +499,7 @@ test.describe('Uso real, com o servidor de verdade', () => {
   test('Voltar no navegador: da viagem para a lista e de volta; criar e voltar não duplica', async ({ browser }) => {
     const ana = await pessoaNova(browser, 'Ana');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
-    await ana.page.goto('/');
+    await abrirLista(ana.page, true);
     await ana.page.getByTestId(`viagem-${id}`).click();
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Praia');
     await ana.page.goBack();
@@ -479,6 +523,7 @@ test.describe('Uso real, com o servidor de verdade', () => {
       await ana.page.getByTestId(`viagem-${b}`).click();
     }
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Segunda');
+    await abrirEdicao(ana.page);
     await expect(ana.page.getByTestId('campo-nome-viagem')).toHaveValue('Segunda');
     await ana.page.waitForLoadState('networkidle');
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Segunda');
@@ -492,18 +537,20 @@ test.describe('Uso real, com o servidor de verdade', () => {
     const bia = await pessoaNova(browser, 'Bia');
     const id = await criarViagemPelaTela(ana.page, 'Praia');
     await entrarNaViagem(ana.page, id, bia.page);
-    await ana.page.goto(`/admin/viagens/${id}`);
+    await ana.page.goto(`/admin/viagens/${id}/grupo`);
     await ana.page.getByTestId('transferir-' + bia.id).click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`membro-${bia.id}`)).toContainText('criador');
     // Bia (agora criadora) e Ana, com a tela velha, mexem na mesma hora: Ana recebe 403, e a tela relê.
     await bia.page.goto(`/admin/viagens/${id}`);
+    await abrirEdicao(bia.page);
     await bia.page.getByTestId('campo-nome-viagem').fill('Da Bia');
     await bia.page.getByTestId('salvar-viagem').click();
     await expect(bia.page.getByTestId('titulo-viagem')).toHaveText('Da Bia');
     await ana.page.reload();
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText('Da Bia');
-    await expect(ana.page.getByTestId('salvar-viagem')).toHaveCount(0);
+    await abrirOpcoes(ana.page);
+    for (const x of ['salvar-viagem', 'editar-viagem']) await expect(ana.page.getByTestId(x), x).toHaveCount(0);
     for (const p of [ana, bia]) await p.ctx.close();
   });
 });

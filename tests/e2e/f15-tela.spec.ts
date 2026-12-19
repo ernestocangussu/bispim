@@ -13,6 +13,7 @@ import {
 } from './f15-apoio';
 import { expect, test } from './helpers';
 import { conferirFaixa, ORIGEM_TESTE, TEM_SERVIDOR_TESTE } from './i01-apoio';
+import { abrirConta, esperarParada } from './f16-navegar';
 
 // F15 nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada: textos, medidas e mensagens.
 // O fluxo de verdade, com passkey e banco, está em f15-recuperacao.passkey.spec.ts (Chromium) e em tests/unit.
@@ -27,6 +28,7 @@ test.describe('Telas: medidas', () => {
   for (const estado of ESTADOS_F15) {
     test(`${estado.nome}: botões com 44 px, nada cortado e nada fora da tela`, async ({ page }) => {
       await estado.abrir(page);
+      await esperarParada(page);
       const { width } = page.viewportSize()!;
       const alturas = await page
         .locator('button:visible, [role="button"]:visible, input:visible')
@@ -208,6 +210,7 @@ test.describe('Sem sessão', () => {
     await expect(page.getByTestId('erro')).toHaveText('Você já está conectado. Saia para entrar em outra conta.');
     await expect(page.getByTestId('status')).toHaveText(`Conectado como ${NOME_LARGO}`);
     await expect(page.getByTestId('entrar')).toHaveCount(0);
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await expect(page.getByTestId('erro')).toHaveCount(0);
@@ -265,10 +268,11 @@ test.describe('Link do dono', () => {
       await simular(page, { conectado: true, temCodigo: true });
       if (aberto) {
         await page.goto('/');
-        await expect(page.getByTestId('sair')).toBeVisible();
+        await expect(page.getByTestId('abrir-conta')).toBeVisible();
       }
       await page.goto(`/#recuperar=${CODIGO_LARGO}`);
       await expect(page.getByTestId('erro')).toHaveText('Saia para recuperar outra conta.');
+      await abrirConta(page);
       await expect(page.getByTestId('sair')).toBeVisible();
       await expect(page.getByTestId('recuperar')).toHaveCount(0);
       await semCodigoNaUrl(page);
@@ -282,9 +286,11 @@ test.describe('Com sessão', () => {
     await expect(page.getByTestId('avisar-codigo')).toHaveText(/^Guarde um código para não perder sua conta\.?$/);
     await page.getByTestId('fechar-aviso').click();
     await expect(page.getByTestId('avisar-codigo')).toHaveCount(0);
+    await abrirConta(page);
     await expect(page.getByTestId('gerar-codigo')).toBeVisible();
     await page.reload();
     await expect(page.getByTestId('avisar-codigo')).toBeVisible();
+    await abrirConta(page);
     await page.getByTestId('gerar-codigo').click();
     await expect(page.getByTestId('codigo')).toHaveText(CODIGO_LARGO);
     await expect(page.getByTestId('avisar-codigo')).toHaveCount(0);
@@ -296,6 +302,7 @@ test.describe('Com sessão', () => {
     await page.getByTestId('codigo-guardado').click();
     await expect(page.getByTestId('codigo')).toHaveCount(0);
     await page.reload();
+    await abrirConta(page);
     await expect(page.getByTestId('gerar-codigo')).toBeVisible();
     await expect(page.getByText('Gerar outro código faz o anterior deixar de valer.')).toBeVisible();
     await expect(page.getByTestId('avisar-codigo')).toHaveCount(0);
@@ -308,6 +315,7 @@ test.describe('Com sessão', () => {
     const s = await simular(page, { conectado: true });
     s.respostas['/api/recuperacao/codigo'] = { status: 409, json: { erro: 'outra_conta' } };
     await page.goto('/');
+    await abrirConta(page);
     await page.getByTestId('gerar-codigo').click();
     await expect(page.getByTestId('erro')).toHaveText('Este passkey é de outra conta. Nada foi gerado.');
     await expect(page.getByTestId('codigo')).toHaveCount(0);
@@ -321,6 +329,7 @@ test.describe('Com sessão', () => {
     s.respostas['/api/recuperacao/codigo'] = { status: 403, json: { erro: 'confirme_passkey' } };
     s.respostas['/api/auth/passkey/verify-authentication'] = OUTRA_CONTA;
     await page.goto('/');
+    await abrirConta(page);
     await page.getByTestId('gerar-codigo').click();
     await expect(page.getByTestId('erro')).toHaveText('Este passkey é de outra conta. Nada foi gerado.');
     await expect(page.getByTestId('codigo')).toHaveCount(0);
@@ -331,8 +340,9 @@ test.describe('Com sessão', () => {
   test('B4: sem internet ao gerar → "Sem conexão", sem código', async ({ page }) => {
     const s = await simular(page, { conectado: true });
     await page.goto('/');
-    await expect(page.getByTestId('gerar-codigo')).toBeVisible();
+    await expect(page.getByTestId('abrir-conta')).toBeVisible();
     s.respostas['/api/recuperacao/codigo'] = null;
+    await abrirConta(page);
     await page.getByTestId('gerar-codigo').click();
     await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
     await expect(page.getByTestId('codigo')).toHaveCount(0);
@@ -355,6 +365,7 @@ test.describe('Com sessão', () => {
     );
     await simular(outra, { conectado: true });
     await outra.goto('/');
+    await abrirConta(outra);
     await outra.getByTestId('gerar-codigo').click();
     await expect(outra.getByTestId('copiar-codigo')).toBeVisible();
     await expect(outra.getByTestId('compartilhar-codigo')).toHaveCount(0);
@@ -366,6 +377,7 @@ test.describe('Com sessão', () => {
     await page.goto('/');
     await expect(page.getByTestId('recuperada-em')).toContainText('23 de setembro de 2026');
     await expect(page.getByTestId('avisar-codigo')).toBeVisible();
+    await abrirConta(page);
     await expect(page.getByTestId('gerar-codigo')).toBeVisible();
   });
 });

@@ -15,6 +15,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { test as base, expect, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
+import { abrirConta, guardarCodigo } from './f16-navegar';
 
 const exec = promisify(execFile);
 
@@ -469,6 +470,8 @@ export async function criarConta(page: Page, nome: string): Promise<Convite> {
 
 export async function sair(page: Page): Promise<void> {
   await trocarIp(page);
+  await guardarCodigo(page);
+  await abrirConta(page);
   await page.getByTestId('sair').click();
   await expect(page.getByTestId('status')).toHaveText('Sem sessão');
 }

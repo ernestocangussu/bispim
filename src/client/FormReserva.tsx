@@ -30,7 +30,6 @@ export interface DadosCompletos {
 }
 
 const t = textos.reservas.form;
-const CLASSE_CAMPO = 'block w-full min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-[17px]';
 
 const iguaisPonta = (a: PontaDigitada | null, b: PontaDigitada | null) =>
   a === b || (a !== null && b !== null && a.local === b.local && a.fuso === b.fuso);
@@ -86,10 +85,10 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
   );
   if (!comuns.includes(valor) && !outros.includes(valor)) outros.unshift(valor);
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      <label className="block space-y-1">
-        <span className="text-sm text-gray-700">{`${t.fuso} (${momento})`}</span>
-        <select data-testid={testid} value={valor} onChange={(e) => aoMudar(e.target.value)} className={CLASSE_CAMPO}>
+    <div className="dois-campos">
+      <label className="campo">
+        <span>{`${t.fuso} (${momento})`}</span>
+        <select data-testid={testid} value={valor} onChange={(e) => aoMudar(e.target.value)}>
           <optgroup label={t.fusosComuns}>
             {comuns.map((f) => (
               <option key={f} value={f}>
@@ -106,8 +105,8 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
           </optgroup>
         </select>
       </label>
-      <label className="block space-y-1">
-        <span className="text-sm text-gray-700">{`${t.buscarFuso} (${momento})`}</span>
+      <label className="campo">
+        <span>{`${t.buscarFuso} (${momento})`}</span>
         <input
           type="search"
           data-testid={`${testid}-busca`}
@@ -127,11 +126,10 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
             const achados = filtrarFusos([...comuns, ...outrosFusos()], busca);
             if (busca.trim() && achados[0]) aoMudar(achados[0]);
           }}
-          className={CLASSE_CAMPO}
         />
       </label>
       {busca.trim() !== '' && outros.length === 0 && filtrarFusos(comuns, busca).length === 0 && (
-        <p className="text-sm text-gray-700 sm:col-span-2">{t.nenhumFuso}</p>
+        <p className="mini">{t.nenhumFuso}</p>
       )}
     </div>
   );
@@ -139,8 +137,8 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
 
 function Rotulado({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1">
-      <span className="text-sm text-gray-700">{rotulo}</span>
+    <label className="campo">
+      <span>{rotulo}</span>
       {children}
     </label>
   );
@@ -179,12 +177,15 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
   const [detalhes, setDetalhes] = useState(reserva?.detalhes ?? '');
   const [pessoas, setPessoas] = useState<string[]>(reserva?.pessoas.map((p) => p.id) ?? []);
 
-  // Opções: os membros ativos e quem já está na reserva e saiu da viagem (só sai se for desmarcado).
-  const ativos = new Set(membros.map((m) => m.id));
-  const opcoes = [
-    ...membros.map((m) => ({ id: m.id, nome: m.nome, ativo: true })),
-    ...(reserva?.pessoas.filter((p) => !ativos.has(p.id)).map((p) => ({ ...p, ativo: false })) ?? []),
-  ];
+  // Opções: os membros ativos e quem já está na reserva e saiu da viagem (só sai se for desmarcado). As de quando o
+  // formulário abriu: uma releitura não o altera, nem esconde alguém que está marcado.
+  const [opcoes] = useState(() => {
+    const ativos = new Set(membros.map((m) => m.id));
+    return [
+      ...membros.map((m) => ({ id: m.id, nome: m.nome, ativo: true })),
+      ...(reserva?.pessoas.filter((p) => !ativos.has(p.id)).map((p) => ({ ...p, ativo: false })) ?? []),
+    ];
+  });
 
   /** Dados conferidos, ou a mensagem do que está errado. */
   function conferir(): DadosCompletos | string {
@@ -253,19 +254,14 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       }}
       aria-labelledby={`${id}-titulo`}
       data-testid="form-reserva"
-      className="space-y-4 rounded-xl border-2 border-blue-200 bg-white p-4"
+      className="cartao formulario pilha"
     >
       <h3 id={`${id}-titulo`} className="font-semibold">
         {reserva ? t.tituloEditar : t.tituloNova}
       </h3>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="dois-campos">
         <Rotulado rotulo={t.tipo}>
-          <select
-            data-testid="campo-tipo"
-            value={tipo}
-            onChange={(e) => setTipo(e.target.value as TipoReserva)}
-            className={CLASSE_CAMPO}
-          >
+          <select data-testid="campo-tipo" value={tipo} onChange={(e) => setTipo(e.target.value as TipoReserva)}>
             {TIPOS_RESERVA.map((x) => (
               <option key={x} value={x}>
                 {textos.reservas.tipos[x]}
@@ -280,21 +276,19 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             autoFocus
             autoComplete="off"
             onChange={(e) => setTitulo(e.target.value)}
-            className={CLASSE_CAMPO}
           />
         </Rotulado>
       </div>
 
-      <fieldset className="space-y-2">
+      <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="dois-campos">
           <Rotulado rotulo={t.data}>
             <input
               type="date"
               data-testid="campo-inicio-data"
               value={inicioData}
               onChange={(e) => setInicioData(e.target.value)}
-              className={CLASSE_CAMPO}
             />
           </Rotulado>
           <Rotulado rotulo={t.hora}>
@@ -303,7 +297,6 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
               data-testid="campo-inicio-hora"
               value={inicioHora}
               onChange={(e) => setInicioHora(e.target.value)}
-              className={CLASSE_CAMPO}
             />
           </Rotulado>
         </div>
@@ -315,16 +308,15 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
         />
       </fieldset>
 
-      <fieldset className="space-y-2">
+      <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.fim}</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="dois-campos">
           <Rotulado rotulo={t.data}>
             <input
               type="date"
               data-testid="campo-fim-data"
               value={fimData}
               onChange={(e) => setFimData(e.target.value)}
-              className={CLASSE_CAMPO}
             />
           </Rotulado>
           <Rotulado rotulo={t.hora}>
@@ -333,7 +325,6 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
               data-testid="campo-fim-hora"
               value={fimHora}
               onChange={(e) => setFimHora(e.target.value)}
-              className={CLASSE_CAMPO}
             />
           </Rotulado>
         </div>
@@ -348,14 +339,13 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
         />
       </fieldset>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="dois-campos">
         <Rotulado rotulo={t.origem}>
           <input
             data-testid="campo-origem"
             value={origem}
             autoComplete="off"
             onChange={(e) => setOrigem(e.target.value)}
-            className={CLASSE_CAMPO}
           />
         </Rotulado>
         <Rotulado rotulo={t.destino}>
@@ -364,7 +354,6 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             value={destino}
             autoComplete="off"
             onChange={(e) => setDestino(e.target.value)}
-            className={CLASSE_CAMPO}
           />
         </Rotulado>
         <Rotulado rotulo={t.localizador}>
@@ -373,7 +362,6 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             value={localizador}
             autoComplete="off"
             onChange={(e) => setLocalizador(e.target.value)}
-            className={CLASSE_CAMPO}
           />
         </Rotulado>
       </div>
@@ -383,15 +371,14 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
           value={detalhes}
           rows={3}
           onChange={(e) => setDetalhes(e.target.value)}
-          className={`${CLASSE_CAMPO} py-2`}
         />
       </Rotulado>
 
-      <fieldset className="space-y-1">
+      <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.paraQuem}</legend>
-        <p className="text-sm text-gray-700">{t.paraQuemAjuda}</p>
+        <p className="mini">{t.paraQuemAjuda}</p>
         {opcoes.map((p) => (
-          <label key={p.id} className="flex min-h-11 items-center gap-3 text-base">
+          <label key={p.id} className="opcao">
             <input
               type="checkbox"
               data-testid={`pessoa-reserva-${p.id}`}
@@ -399,27 +386,17 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
               onChange={(e) =>
                 setPessoas((atual) => (e.target.checked ? [...atual, p.id] : atual.filter((x) => x !== p.id)))
               }
-              className="size-6"
             />
-            <span className="break-words">{p.ativo ? p.nome : textos.reservas.exMembro(p.nome)}</span>
+            <span>{p.ativo ? p.nome : textos.reservas.exMembro(p.nome)}</span>
           </label>
         ))}
       </fieldset>
 
-      <div className="flex flex-wrap gap-3">
-        <Botao large rounded type="submit" data-testid="salvar-reserva" ocupado={ocupado} className="w-auto">
+      <div className="acoes">
+        <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado}>
           {t.salvar}
         </Botao>
-        <Botao
-          large
-          rounded
-          tonal
-          type="button"
-          data-testid="cancelar-reserva"
-          ocupado={ocupado}
-          onClick={aoCancelar}
-          className="w-auto"
-        >
+        <Botao tipo="suave" curto data-testid="cancelar-reserva" ocupado={ocupado} onClick={aoCancelar}>
           {t.cancelar}
         </Botao>
       </div>

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
+import { abrirConta } from './f16-navegar';
 
 // F00 C12 nos perfis WebKit (iphone-pro, iphone-pro-max, desktop). O WebKit do Playwright não simula passkey;
 // por isso as respostas da API são simuladas. O fluxo real está em f00-rotas.passkey.spec.ts (Chromium).
@@ -48,28 +49,33 @@ for (const [rotulo, nome] of [
     await page.getByTestId('criar-conta').click();
     await expect(page.getByTestId('erro')).toHaveText('Você já está conectado. Saia para criar outra conta.');
     await expect(page.getByTestId('status')).toHaveText(`Conectado como ${nome}`);
-    await expect(page.getByTestId('sair')).toBeVisible();
     await expect(page.getByTestId('criar-conta')).toBeHidden();
     // Mede a tela pronta: a lista de viagens (F14) chega depois do status, e muda a altura da página.
     await expect(page.getByTestId('sem-viagens')).toBeVisible();
-    await expect(page.getByTestId('gerar-codigo')).toBeVisible();
 
     const vp = page.viewportSize()!;
-    for (const id of ['erro', 'status', 'sair']) {
-      const b = (await page.getByTestId(id).boundingBox())!;
-      expect(b.x, `${id}: esquerda`).toBeGreaterThanOrEqual(0);
-      expect(b.y, `${id}: topo`).toBeGreaterThanOrEqual(0);
-      expect(b.x + b.width, `${id}: direita`).toBeLessThanOrEqual(vp.width);
-      expect(b.y + b.height, `${id}: base`).toBeLessThanOrEqual(vp.height);
-    }
-    // O texto também não pode vazar da caixa para fora da tela.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
-    const alturas = await page
-      .locator('button:visible, [role="button"]:visible')
-      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-    expect(alturas.length).toBeGreaterThan(0);
-    for (const h of alturas) expect(h).toBeGreaterThanOrEqual(44);
-
+    const conferir = async (ids: string[]) => {
+      for (const id of ids) {
+        const b = (await page.getByTestId(id).boundingBox())!;
+        expect(b.x, `${id}: esquerda`).toBeGreaterThanOrEqual(0);
+        expect(b.y, `${id}: topo`).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width, `${id}: direita`).toBeLessThanOrEqual(vp.width);
+        expect(b.y + b.height, `${id}: base`).toBeLessThanOrEqual(vp.height);
+      }
+      // O texto também não pode vazar da caixa para fora da tela.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
+      const alturas = await page
+        .locator('button:visible, [role="button"]:visible')
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+      expect(alturas.length).toBeGreaterThan(0);
+      for (const h of alturas) expect(h).toBeGreaterThanOrEqual(44);
+    };
+    await conferir(['erro', 'status']);
+    // F16: Sair e o código de recuperação ficam na folha da conta.
+    await abrirConta(page);
+    await expect(page.getByTestId('gerar-codigo')).toBeVisible();
+    await expect(page.getByTestId('sair')).toBeVisible();
+    await conferir(['status', 'sair']);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await expect(page.getByTestId('erro')).toHaveCount(0);

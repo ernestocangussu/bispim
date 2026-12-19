@@ -10,6 +10,7 @@ import {
   VERIFICAR,
   type Cena,
 } from './f14-convite-simulado';
+import { abrirConta, abrirLista } from './f16-navegar';
 
 // F14, entrada por convite de viagem, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
 // O servidor de verdade: f14-convite.passkey.spec.ts.
@@ -129,6 +130,7 @@ test.describe('Sem sessão', () => {
     const liberar = s.cs.segurar(CONSULTAR);
     await page.goto(caminhoDo(s.c));
     await expect.poll(() => s.cs.contar(CONSULTAR)).toBe(1);
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     s.cs.quemEntra = bia;
@@ -334,7 +336,7 @@ test.describe('Rede, limite e repetição', () => {
 test.describe('Link com o app já no ar', () => {
   test('em /, com a lista na tela, abrir o link na mesma aba → tela de participar', async ({ page }) => {
     const s = await cenaConvite(page);
-    await page.goto('/');
+    await abrirLista(page, s.m);
     await expect(page.getByTestId('lista-viagens')).toBeVisible();
     await page.goto(caminhoDo(s.c));
     await verConvite(page, s);
@@ -342,11 +344,28 @@ test.describe('Link com o app já no ar', () => {
 
   test('navegação dentro do app (voltar/avançar) para um link de convite → tela de participar', async ({ page }) => {
     const s = await cenaConvite(page);
-    await page.goto('/');
+    await abrirLista(page, s.m);
     await expect(page.getByTestId('lista-viagens')).toBeVisible();
     await irNoApp(page, caminhoDo(s.c));
     await verConvite(page, s);
   });
+
+  // F16 (C1, C3): carregar / abre a viagem sozinho; o link tem de funcionar também a partir dela.
+  for (const [como, ir] of [
+    ['na mesma aba', (page: Page, c: string) => page.goto(c)],
+    ['por navegação dentro do app', irNoApp],
+  ] as const)
+    test(`F16 C3: com a viagem aberta sozinha, abrir o link ${como} → participar, e entra na viagem do convite`, async ({
+      page,
+    }) => {
+      const s = await cenaConvite(page);
+      await page.goto('/');
+      await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra de Ana');
+      await ir(page, caminhoDo(s.c));
+      await verConvite(page, s);
+      await page.getByTestId('participar').click();
+      await naViagem(page, s);
+    });
 
   test('ordem: a consulta do link antigo responde depois da do link novo → a tela fica com o novo, e Participar usa o token novo', async ({
     page,

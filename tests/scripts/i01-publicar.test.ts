@@ -146,17 +146,54 @@ describe('C1: situacaoDoCi', () => {
   });
 });
 
+/**
+ * Jobs do workflow que podem falhar sem barrar a produção. Um job barra se o check dele é exigido, ou se um job exigido
+ * depende dele, roda sempre (`if: always()`; pulado, ele não ficaria vermelho) e só passa com o resultado `success`.
+ */
+function jobsSemGarantia(yml: string, exigidos: readonly string[]): string[] {
+  const jobs = yml
+    .slice(yml.search(/^jobs:/m))
+    .split(/^ {2}(?=[\w-]+:\s*$)/m)
+    .slice(1)
+    .map((bloco) => {
+      const id = /^[\w-]+/.exec(bloco)![0];
+      // O GitHub usa o `name` do job no check; sem ele, o id.
+      return { id, nome: /^ {4}name:\s*(.+?)\s*$/m.exec(bloco)?.[1] ?? id, bloco };
+    });
+  for (const nome of exigidos) if (!jobs.some((j) => j.nome === nome)) return [`sem job: ${nome}`];
+  const barra = (id: string) =>
+    jobs.some(
+      ({ nome, bloco }) =>
+        exigidos.includes(nome) &&
+        new RegExp(`^ {4}needs: ${id}$`, 'm').test(bloco) &&
+        /^ {4}if: always\(\)$/m.test(bloco) &&
+        bloco.includes(`RESULTADO: \${{ needs.${id}.result }}`) &&
+        /^ {8}run: test "\$RESULTADO" = success$/m.test(bloco) &&
+        !/continue-on-error/.test(bloco),
+    );
+  return jobs.filter((j) => !exigidos.includes(j.nome) && !barra(j.id)).map((j) => j.id);
+}
+
 describe('Interface: CHECKS_EXIGIDOS', () => {
-  it('são exatamente os jobs de .github/workflows/testes.yml', () => {
-    const yml = readFileSync(path.join(RAIZ, '.github/workflows/testes.yml'), 'utf8');
-    const blocos = yml
-      .slice(yml.search(/^jobs:/m))
-      .split(/^ {2}(?=[\w-]+:\s*$)/m)
-      .slice(1);
-    // O GitHub usa o `name` do job no check; sem ele, o id.
-    const nomes = blocos.map((b) => /^ {4}name:\s*(.+?)\s*$/m.exec(b)?.[1] ?? /^[\w-]+/.exec(b)![0]);
-    expect(nomes.length).toBeGreaterThan(0);
-    expect([...CHECKS_EXIGIDOS].sort()).toEqual(nomes.sort());
+  const yml = readFileSync(path.join(RAIZ, '.github/workflows/testes.yml'), 'utf8');
+
+  it('todo job de .github/workflows/testes.yml barra a produção se falhar', () => {
+    expect([...CHECKS_EXIGIDOS].sort()).toEqual(['api', 'checagem', 'tela']);
+    expect(jobsSemGarantia(yml, CHECKS_EXIGIDOS)).toEqual([]);
+  });
+
+  it.each([
+    ['sem depender das partes', '    needs: tela-partes\n', ''],
+    ['pulado quando uma parte falha', '    if: always()\n', ''],
+    ['sem conferir o resultado', 'test "$RESULTADO" = success', 'true'],
+  ])('controle: o job `tela` %s é acusado', (_caso, de, para) => {
+    expect(yml).toContain(de);
+    expect(jobsSemGarantia(yml.replace(de, para), CHECKS_EXIGIDOS)).toEqual(['tela-partes']);
+  });
+
+  it('controle: um job novo fora da lista é acusado', () => {
+    const job = '\n  outro:\n    name: outro\n    runs-on: ubuntu-latest\n';
+    expect(jobsSemGarantia(yml + job, CHECKS_EXIGIDOS)).toEqual(['outro']);
   });
 });
 

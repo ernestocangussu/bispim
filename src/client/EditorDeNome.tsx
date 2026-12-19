@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react';
-import { Button, List } from 'konsta/react';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import { mensagemDe } from './api';
@@ -61,36 +60,40 @@ export function EditorDeNome({ nome, texto, rotuloEditar, ids, salvar }: Props) 
 
   if (!editando) {
     return (
-      <div ref={raiz} className="space-y-2">
-        <p className="text-base break-words">{texto}</p>
-        <Button large rounded tonal data-testid={ids.editar} aria-label={rotuloEditar} onClick={abrir}>
+      <div ref={raiz} className="editor-de-nome">
+        <p>{texto}</p>
+        <Botao tipo="suave" curto data-testid={ids.editar} aria-label={rotuloEditar} onClick={abrir}>
           {textos.nomes.trocar}
-        </Button>
+        </Botao>
       </div>
     );
   }
 
   return (
-    <div ref={raiz} className="space-y-2">
-      <List strong inset className="!mx-0">
-        <Campo
-          rotulo={textos.nomes.rotuloCampo}
-          valor={valor}
-          aoMudar={setValor}
-          testid={ids.campo}
-          autoFocus
-          aoTeclar={(tecla) => {
-            if (tecla === 'Enter' && !ocupado) enviar();
-            if (tecla === 'Escape' && !ocupado) fechar();
-          }}
-        />
-      </List>
-      <Botao large rounded data-testid={ids.salvar} ocupado={ocupado} onClick={enviar}>
-        {textos.nomes.salvar}
-      </Botao>
-      <Botao large rounded clear ocupado={ocupado} onClick={fechar}>
-        {textos.nomes.cancelar}
-      </Botao>
+    <div ref={raiz} className="pilha-curta editor-de-nome-aberto">
+      <Campo
+        rotulo={textos.nomes.rotuloCampo}
+        valor={valor}
+        aoMudar={setValor}
+        testid={ids.campo}
+        autoFocus
+        aoTeclar={(e) => {
+          if (e.key === 'Enter' && !ocupado) enviar();
+          if (e.key === 'Escape') {
+            // Só deixa de editar: numa folha, o mesmo Esc a fecharia.
+            e.preventDefault();
+            if (!ocupado) fechar();
+          }
+        }}
+      />
+      <div className="lado-a-lado">
+        <Botao data-testid={ids.salvar} ocupado={ocupado} onClick={enviar}>
+          {textos.nomes.salvar}
+        </Botao>
+        <Botao tipo="texto" ocupado={ocupado} onClick={fechar}>
+          {textos.nomes.cancelar}
+        </Botao>
+      </div>
     </div>
   );
 }

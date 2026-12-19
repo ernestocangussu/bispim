@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Block, Button, List, ListInput } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { entrar, ErroCancelado, ErroCodigoInvalido } from './conta';
 import { consultarCodigo, recuperarConta } from './recuperacao';
+import { Botao, Campo } from './ui';
 
 interface Props {
   /** Código do link do dono: é consultado sozinho ao abrir. */
@@ -49,84 +49,61 @@ export function TelaRecuperar({ codigoDoLink, ocupado, executar, aoFechar }: Pro
 
   const botaoEntrar = oferecerEntrar && (
     <>
-      <p className="text-base">{textos.recuperacao.tenteEntrar}</p>
-      <Button
-        large
-        rounded
-        tonal
-        data-testid="entrar"
-        disabled={ocupado}
-        onClick={() => void executar(entrar, aoFechar)}
-      >
+      <p>{textos.recuperacao.tenteEntrar}</p>
+      <Botao tipo="suave" data-testid="entrar" disabled={ocupado} onClick={() => void executar(entrar, aoFechar)}>
         {textos.botoes.entrar}
-      </Button>
+      </Botao>
     </>
   );
 
   if (nome !== null) {
     return (
-      <>
-        <Block>
-          <p data-testid="recuperar-nome" className="text-base font-semibold break-words">
-            {textos.recuperacao.contaDe(nome)}
-          </p>
-          <p className="mt-2 text-base">{textos.recuperacao.efeito}</p>
-        </Block>
-        <Block className="space-y-3">
-          <Button large rounded data-testid="recuperar" disabled={ocupado} onClick={() => void recuperar()}>
-            {textos.recuperacao.recuperar}
-          </Button>
-          {botaoEntrar}
-          <BotaoVoltar ocupado={ocupado} aoFechar={aoFechar} />
-        </Block>
-      </>
+      <div className="pilha">
+        <p data-testid="recuperar-nome" className="font-semibold">
+          {textos.recuperacao.contaDe(nome)}
+        </p>
+        <p>{textos.recuperacao.efeito}</p>
+        <Botao data-testid="recuperar" disabled={ocupado} onClick={() => void recuperar()}>
+          {textos.recuperacao.recuperar}
+        </Botao>
+        {botaoEntrar}
+        <BotaoVoltar ocupado={ocupado} aoFechar={aoFechar} />
+      </div>
     );
   }
 
   return (
-    <>
-      <Block>
-        <p className="text-base">{textos.recuperacao.explicacao}</p>
-      </Block>
-      <List strong inset>
-        <ListInput
-          label={textos.recuperacao.rotuloCodigo}
-          input={
-            <input
-              data-testid="campo-codigo"
-              type="text"
-              name="codigo"
-              autoComplete="off"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="XXXX-XXXX-XXXX-XXXX"
-              aria-label={textos.recuperacao.rotuloCodigo}
-              value={codigo}
-              onChange={(e) => setCodigo(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !ocupado) consultar();
-              }}
-              className="block w-full min-h-11 bg-transparent text-[17px] outline-none"
-            />
-          }
-        />
-      </List>
-      <Block className="space-y-3">
-        <Button large rounded data-testid="continuar-codigo" disabled={ocupado} onClick={consultar}>
-          {textos.recuperacao.continuar}
-        </Button>
-        {botaoEntrar}
-        <BotaoVoltar ocupado={ocupado} aoFechar={aoFechar} />
-      </Block>
-    </>
+    <div className="pilha">
+      <p>{textos.recuperacao.explicacao}</p>
+      <Campo
+        rotulo={textos.recuperacao.rotuloCodigo}
+        valor={codigo}
+        aoMudar={setCodigo}
+        testid="campo-codigo"
+        extras={{
+          name: 'codigo',
+          autoCapitalize: 'characters',
+          autoCorrect: 'off',
+          spellCheck: false,
+          placeholder: 'XXXX-XXXX-XXXX-XXXX',
+        }}
+        aoTeclar={(e) => {
+          if (e.key === 'Enter' && !ocupado) consultar();
+        }}
+      />
+      <Botao data-testid="continuar-codigo" disabled={ocupado} onClick={consultar}>
+        {textos.recuperacao.continuar}
+      </Botao>
+      {botaoEntrar}
+      <BotaoVoltar ocupado={ocupado} aoFechar={aoFechar} />
+    </div>
   );
 }
 
 function BotaoVoltar({ ocupado, aoFechar }: Pick<Props, 'ocupado' | 'aoFechar'>) {
   return (
-    <Button large rounded clear data-testid="voltar" disabled={ocupado} onClick={aoFechar}>
+    <Botao tipo="texto" data-testid="voltar" disabled={ocupado} onClick={aoFechar}>
       {textos.recuperacao.voltar}
-    </Button>
+    </Botao>
   );
 }

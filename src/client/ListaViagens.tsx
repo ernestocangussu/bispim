@@ -1,88 +1,121 @@
-import { Block } from 'konsta/react';
 import { textos } from '../shared/textos';
 import type { ResumoViagem } from './api';
 import { formatarData, hojeLocal, separarViagens } from './datas';
+import { Icone } from './icones';
+import { caminhoDaSecao, caminhoDaViagem, type Secao } from './rota';
+import { Botao, Link } from './ui';
 import type { EstadoLista } from './useViagens';
-import { caminhoDaViagem } from './rota';
-import { Link } from './ui';
 
 interface Props {
   estado: EstadoLista;
+  /** Na barra lateral do computador: linhas compactas, e as seções debaixo da viagem aberta. */
   admin: boolean;
-  /** Viagem aberta, para marcá-la na lista. */
-  selecionada?: string;
+  aberta?: { id: string; secao: Secao };
   aoTentarDeNovo: () => void;
 }
 
-function Grupo({
-  titulo,
-  viagens,
-  admin,
-  selecionada,
-}: {
-  titulo: string;
-  viagens: ResumoViagem[];
-  admin: boolean;
-  selecionada?: string;
-}) {
-  if (viagens.length === 0) return null;
+const periodoDe = (v: ResumoViagem) => textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim));
+
+function Cartao({ viagem: v }: { viagem: ResumoViagem }) {
   return (
-    <section className="space-y-2">
-      <h2 className="px-1 text-sm font-semibold uppercase text-gray-600">{titulo}</h2>
-      <ul className="space-y-2">
-        {viagens.map((v) => (
-          <li key={v.id}>
-            <Link
-              para={caminhoDaViagem(v.id, admin)}
-              selecionado={v.id === selecionada}
-              data-testid={`viagem-${v.id}`}
-              className={`block min-h-11 rounded-xl p-3 break-words ${v.id === selecionada ? 'bg-blue-100' : 'bg-white'}`}
-            >
-              <span className="block text-[17px] font-semibold">{v.nome}</span>
-              <span className="block text-sm text-gray-700">
-                {textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim))}
-              </span>
-              <span className="block text-sm text-gray-700">
-                {textos.viagens.papel[v.papel]} · {textos.viagens.quantasPessoas(v.membros)}
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <Link para={caminhoDaViagem(v.id, false)} data-testid={`viagem-${v.id}`} className="cartao cartao-viagem">
+      <span>
+        <span className="serifa">{v.nome}</span>
+        <span className="leve">{periodoDe(v)}</span>
+        <span className="leve">
+          {textos.viagens.papel[v.papel]} · {textos.viagens.quantasPessoas(v.membros)}
+        </span>
+      </span>
+      <Icone nome="chevron-right" />
+    </Link>
+  );
+}
+
+function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) {
+  return (
+    <>
+      <Link
+        para={caminhoDaViagem(v.id, true)}
+        atual={aberta && 'true'}
+        data-testid={`viagem-${v.id}`}
+        className="lado-item lado-viagem"
+      >
+        <span>
+          <span className="block font-semibold">{v.nome}</span>
+          <span className="mini block">{periodoDe(v)}</span>
+          <span className="mini block">
+            {textos.viagens.papel[v.papel]} · {textos.viagens.quantasPessoas(v.membros)}
+          </span>
+        </span>
+      </Link>
+      {aberta && (
+        <ul className="lado-secoes">
+          {(['reservas', 'grupo'] as const).map((s) => (
+            <li key={s}>
+              <Link
+                para={caminhoDaSecao(v.id, s)}
+                // Sem conteúdo próprio por enquanto, os outros endereços da viagem mostram as reservas.
+                atual={(s === 'grupo') === (aberta === 'grupo') ? 'page' : undefined}
+                data-testid={`aba-${s}`}
+                className="lado-item"
+              >
+                <Icone nome={s === 'grupo' ? 'users' : 'tickets'} />
+                {textos.viagem.secoes[s]}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
 /** Próximas e em andamento primeiro, passadas depois. "Hoje" é o dia do aparelho. */
-export function ListaViagens({ estado, admin, selecionada, aoTentarDeNovo }: Props) {
-  if (estado.tipo === 'carregando') return <p className="text-base">{textos.viagens.carregando}</p>;
-  if (estado.tipo === 'falhou') {
-    return (
-      <button type="button" className="min-h-11 rounded-xl bg-white px-4 text-base" onClick={aoTentarDeNovo}>
-        {textos.viagens.tentarDeNovo}
-      </button>
-    );
-  }
+export function ListaViagens({ estado, admin, aberta, aoTentarDeNovo }: Props) {
+  if (estado.tipo === 'carregando') return <p className="leve">{textos.viagens.carregando}</p>;
+  const tentar = (
+    <Botao tipo="suave" onClick={aoTentarDeNovo}>
+      {textos.viagens.tentarDeNovo}
+    </Botao>
+  );
+  if (estado.tipo === 'falhou') return tentar;
   const { proximas, passadas } = separarViagens(estado.viagens, hojeLocal());
+  const grupos = [
+    [textos.viagens.proximas, proximas],
+    [textos.viagens.passadas, passadas],
+  ] as const;
   return (
-    <div data-testid="lista-viagens" className="space-y-4">
+    <div data-testid="lista-viagens" className={admin ? 'pilha-curta' : 'pilha'}>
       {estado.desatualizada && (
-        <div data-testid="lista-desatualizada" role="status" className="space-y-2">
-          <p className="text-base">{textos.viagens.desatualizada}</p>
-          <button type="button" className="min-h-11 rounded-xl bg-white px-4 text-base" onClick={aoTentarDeNovo}>
-            {textos.viagens.tentarDeNovo}
-          </button>
+        <div data-testid="lista-desatualizada" role="status" className="pilha-curta">
+          <p>{textos.viagens.desatualizada}</p>
+          {tentar}
         </div>
       )}
       {estado.viagens.length === 0 && (
-        <Block className="!m-0">
-          <p data-testid="sem-viagens" className="text-base">
-            {textos.viagens.semViagens}
-          </p>
-        </Block>
+        <p data-testid="sem-viagens" className={admin ? 'leve' : 'vazio'}>
+          {textos.viagens.semViagens}
+        </p>
       )}
-      <Grupo titulo={textos.viagens.proximas} viagens={proximas} admin={admin} selecionada={selecionada} />
-      <Grupo titulo={textos.viagens.passadas} viagens={passadas} admin={admin} selecionada={selecionada} />
+      {grupos.map(
+        ([titulo, viagens]) =>
+          viagens.length > 0 && (
+            <section key={titulo} className={admin ? '' : 'pilha-curta'}>
+              <h2 className="titulo-lista">{titulo}</h2>
+              <ul className={admin ? '' : 'pilha-curta'}>
+                {viagens.map((v) => (
+                  <li key={v.id}>
+                    {admin ? (
+                      <Linha viagem={v} aberta={aberta?.id === v.id ? aberta.secao : undefined} />
+                    ) : (
+                      <Cartao viagem={v} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
     </div>
   );
 }

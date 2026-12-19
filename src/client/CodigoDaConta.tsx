@@ -1,27 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Block, Button } from 'konsta/react';
 import { textos } from '../shared/textos';
-import { buscarSituacao, gerarCodigo, type Situacao } from './recuperacao';
-
-interface Props {
-  usuarioId: string;
-  ocupado: boolean;
-  /** Executa a ação, mostra o erro dela e relê a sessão. */
-  executar: (acao: () => Promise<void>) => Promise<boolean>;
-  mostrarErro: (mensagem: string | null) => void;
-}
+import { buscarSituacao, type Situacao } from './recuperacao';
+import { Botao, useMensagens, useVivo } from './ui';
 
 const formatoData = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long', timeStyle: 'short' });
 
-/** Código de recuperação de quem está conectado: aviso, gerar, copiar e compartilhar. */
-export function CodigoDaConta({ usuarioId, ocupado, executar, mostrarErro }: Props) {
-  // null enquanto não se sabe (carregando ou sem internet): nesse caso não avisa.
+export interface CodigoDaConta {
+  /** null enquanto não se sabe (carregando ou sem internet): nesse caso não avisa. */
+  temCodigo: boolean | null;
+  /** Sabe-se que a pessoa não tem código. */
+  falta: boolean;
+  recuperadaEm: number | null;
+  marcarGerado: () => void;
+  avisoFechado: boolean;
+  fecharAviso: () => void;
+}
+
+/** Situação do código de recuperação de quem está conectado. Vale para o app todo, até a conta mudar. */
+export function useCodigo(): CodigoDaConta {
   const [situacao, setSituacao] = useState<Situacao | null>(null);
-  const [avisoFechado, setAvisoFechado] = useState(false);
-  // Só na memória desta tela: some ao esconder, sair ou trocar de conta.
-  const [codigo, setCodigo] = useState<string | null>(null);
   const [gerou, setGerou] = useState(false);
-  const [copiado, setCopiado] = useState(false);
+  const [avisoFechado, setAvisoFechado] = useState(false);
 
   useEffect(() => {
     let ativo = true;
@@ -38,94 +37,113 @@ export function CodigoDaConta({ usuarioId, ocupado, executar, mostrarErro }: Pro
   }, []);
 
   const temCodigo = gerou || (situacao?.temCodigo ?? null);
+  return {
+    temCodigo,
+    falta: temCodigo === false,
+    recuperadaEm: situacao?.recuperadaEm ?? null,
+    marcarGerado: () => setGerou(true),
+    avisoFechado,
+    fecharAviso: () => setAvisoFechado(true),
+  };
+}
 
-  function gerar() {
-    void executar(async () => {
-      const novo = await gerarCodigo(usuarioId);
-      setCodigo(novo);
-      setGerou(true);
-      setCopiado(false);
-    });
-  }
+/** Quando a conta foi recuperada. Serve de alerta: pode não ter sido a própria pessoa. */
+export function RecuperadaEm({ codigo }: { codigo: CodigoDaConta }) {
+  if (codigo.recuperadaEm === null) return null;
+  return (
+    <p data-testid="recuperada-em" className="leve">
+      {textos.codigo.recuperadaEm(formatoData.format(codigo.recuperadaEm))}
+      {codigo.falta && ` ${textos.codigo.gereOutro}`}
+    </p>
+  );
+}
+
+/** Lembrete no topo da tela, para quem não tem código. "Agora não" vale até a próxima abertura do app. */
+export function AvisoDoCodigo({
+  codigo,
+  comData,
+  aoAbrirConta,
+}: {
+  codigo: CodigoDaConta;
+  /** Com a folha da conta aberta, é ela que mostra a data da recuperação. */
+  comData: boolean;
+  aoAbrirConta: () => void;
+}) {
+  if (!codigo.falta || codigo.avisoFechado) return comData ? <RecuperadaEm codigo={codigo} /> : null;
+  return (
+    <section className="cartao pilha-curta">
+      <p data-testid="avisar-codigo" className="font-semibold">
+        {textos.codigo.aviso}
+      </p>
+      {comData && <RecuperadaEm codigo={codigo} />}
+      <div className="lado-a-lado">
+        <Botao tipo="suave" onClick={aoAbrirConta}>
+          {textos.codigo.guardar}
+        </Botao>
+        <Botao tipo="texto" data-testid="fechar-aviso" onClick={codigo.fecharAviso}>
+          {textos.codigo.fecharAviso}
+        </Botao>
+      </div>
+    </section>
+  );
+}
+
+/** O código recém-gerado, para copiar, compartilhar e guardar. */
+export function CodigoNaTela({
+  codigo,
+  ocupado,
+  aoGuardar,
+}: {
+  codigo: string;
+  ocupado: boolean;
+  aoGuardar: () => void;
+}) {
+  const { erro } = useMensagens();
+  const vivo = useVivo();
+  const [copiado, setCopiado] = useState(false);
 
   // Direto no toque: o iPhone só libera a área de transferência e o compartilhar a partir dele.
-  async function copiar(texto: string) {
+  async function copiar() {
     setCopiado(false);
-    mostrarErro(null);
+    erro(null);
     try {
-      await navigator.clipboard.writeText(texto);
+      await navigator.clipboard.writeText(codigo);
       setCopiado(true);
     } catch {
-      mostrarErro(textos.erros.naoCopiou);
+      if (vivo.current) erro(textos.erros.naoCopiou);
     }
   }
 
-  async function compartilhar(texto: string) {
-    mostrarErro(null);
+  async function compartilhar() {
+    erro(null);
     try {
-      await navigator.share({ text: texto });
-    } catch (erro) {
+      await navigator.share({ text: codigo });
+    } catch (e) {
       // Fechar o menu de compartilhar não é erro.
-      if (erro instanceof Error && erro.name === 'AbortError') return;
-      mostrarErro(textos.erros.naoCompartilhou);
+      if (!vivo.current || (e instanceof Error && e.name === 'AbortError')) return;
+      erro(textos.erros.naoCompartilhou);
     }
   }
 
   return (
-    <>
-      {situacao?.recuperadaEm != null && (
-        <Block>
-          <p data-testid="recuperada-em" className="text-base">
-            {textos.codigo.recuperadaEm(formatoData.format(situacao.recuperadaEm))}
-            {temCodigo === false && ` ${textos.codigo.gereOutro}`}
-          </p>
-        </Block>
-      )}
-
-      {temCodigo === false && !avisoFechado && (
-        <Block strong inset>
-          <p data-testid="avisar-codigo" className="text-base font-semibold">
-            {textos.codigo.aviso}
-          </p>
-          <Button clear large rounded data-testid="fechar-aviso" onClick={() => setAvisoFechado(true)}>
-            {textos.codigo.fecharAviso}
-          </Button>
-        </Block>
-      )}
-
-      {codigo !== null && (
-        <Block strong inset className="space-y-3">
-          <p data-testid="codigo" className="text-center font-mono text-xl select-all">
-            {codigo}
-          </p>
-          <p className="text-base">{textos.codigo.orientacao}</p>
-          <Button large rounded data-testid="copiar-codigo" disabled={ocupado} onClick={() => void copiar(codigo)}>
-            {copiado ? textos.codigo.copiado : textos.codigo.copiar}
-          </Button>
-          {typeof navigator.share === 'function' && (
-            <Button
-              large
-              rounded
-              tonal
-              data-testid="compartilhar-codigo"
-              disabled={ocupado}
-              onClick={() => void compartilhar(codigo)}
-            >
-              {textos.codigo.compartilhar}
-            </Button>
-          )}
-          <Button large rounded clear data-testid="codigo-guardado" onClick={() => setCodigo(null)}>
-            {textos.codigo.guardado}
-          </Button>
-        </Block>
-      )}
-
-      <Block className="space-y-3">
-        {temCodigo !== false && <p className="text-base">{textos.codigo.anteriorPerdeValor}</p>}
-        <Button large rounded tonal data-testid="gerar-codigo" disabled={ocupado} onClick={gerar}>
-          {textos.codigo.gerar}
-        </Button>
-      </Block>
-    </>
+    <div className="pilha">
+      <p data-testid="codigo" className="cartao codigo">
+        {codigo}
+      </p>
+      <p>{textos.codigo.orientacao}</p>
+      <div className="pilha-curta">
+        <Botao data-testid="copiar-codigo" disabled={ocupado} onClick={() => void copiar()}>
+          {copiado ? textos.codigo.copiado : textos.codigo.copiar}
+        </Botao>
+        {typeof navigator.share === 'function' && (
+          <Botao tipo="suave" data-testid="compartilhar-codigo" disabled={ocupado} onClick={() => void compartilhar()}>
+            {textos.codigo.compartilhar}
+          </Botao>
+        )}
+        <Botao tipo="texto" data-testid="codigo-guardado" onClick={aoGuardar}>
+          {textos.codigo.guardado}
+        </Botao>
+      </div>
+    </div>
   );
 }

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
 import { ESTADOS_F14 } from './f14-estados';
 import { alturasDosControles, conferirDentroDaTela, simularF14 } from './f14-tela-apoio';
+import { abrirConta } from './f16-navegar';
 
 // F14, C17 (iPhone): botões com 44 px e nada fora da tela, em cada estado das telas novas.
 // No WebKit do Playwright env(safe-area-inset-*) vale 0: a área segura emulada fica em f14-area-segura.passkey.spec.ts.
@@ -55,6 +56,7 @@ test.describe('C17: medidas das telas novas', () => {
     test.skip(info.project.name === 'desktop', 'vale para os perfis de iPhone');
     await simularF14(page, (m) => m.entrarComo(m.pessoa('Ana')));
     await page.goto('/');
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('salvar-meu-nome').scrollIntoViewIfNeeded();
     await expect(page.getByTestId('salvar-meu-nome')).toBeInViewport({ ratio: 1 });

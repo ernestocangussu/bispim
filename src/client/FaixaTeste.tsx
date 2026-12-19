@@ -14,7 +14,8 @@ export function ComFaixaTeste({ children }: { children: ReactNode }) {
   // Folha criada por script: a política de segurança (public/_headers) bloqueia <style> na página.
   useLayoutEffect(() => {
     const folha = new CSSStyleSheet();
-    folha.replaceSync('.k-app { min-height: 0; }');
+    // As folhas se abrem sobre a página inteira; `--faixa` as deixa acima desta.
+    folha.replaceSync('.k-app { min-height: 0; } :root { --faixa: calc(26px + env(safe-area-inset-bottom)); }');
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
     return () => {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((f) => f !== folha);
@@ -29,7 +30,7 @@ export function ComFaixaTeste({ children }: { children: ReactNode }) {
         height: '100%',
         // A área segura fica fora da faixa. Fundo igual ao das telas do app (theme-color).
         paddingBottom: 'env(safe-area-inset-bottom)',
-        background: '#f2f2f7',
+        background: 'var(--bg)',
       }}
     >
       <div style={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>{children}</div>

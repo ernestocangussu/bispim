@@ -1,0 +1,268 @@
+// O que se abre por cima da tela (folhas, confirmações, menus, barra lateral estreita) e onde aparecem as mensagens.
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { textos } from '../shared/textos';
+import { Icone } from './icones';
+import { segurarVoltar } from './rota';
+import { Botao, BotaoRedondo } from './ui';
+
+// ---- Mensagens na camada mais alta ----
+
+interface NaTela {
+  erro: string | null;
+  aviso: string | null;
+  /** A camada aberta por último, ou null com a tela livre. */
+  topo: string | null;
+  /** Registra uma camada aberta; devolve como tirá-la. */
+  empilhar: (id: string) => () => void;
+}
+
+const NaTelaContext = createContext<NaTela>({ erro: null, aviso: null, topo: null, empilhar: () => () => {} });
+
+/** Guarda as mensagens do App e a pilha de camadas abertas. */
+export function ComCamadas({
+  erro,
+  aviso,
+  children,
+}: {
+  erro: string | null;
+  aviso: string | null;
+  children: ReactNode;
+}) {
+  const [pilha, setPilha] = useState<string[]>([]);
+  const empilhar = useCallback((id: string) => {
+    setPilha((p) => [...p, id]);
+    return () => setPilha((p) => p.filter((x) => x !== id));
+  }, []);
+  const topo = pilha.at(-1) ?? null;
+  const valor = useMemo(() => ({ erro, aviso, topo, empilhar }), [erro, aviso, topo, empilhar]);
+  return <NaTelaContext.Provider value={valor}>{children}</NaTelaContext.Provider>;
+}
+
+/** Há erro ou aviso na tela, ou uma camada aberta? */
+export function useTelaOcupada(): boolean {
+  const { erro, aviso, topo } = useContext(NaTelaContext);
+  return erro !== null || aviso !== null || topo !== null;
+}
+
+/**
+ * Erro e aviso. Cada camada tem o seu lugar para eles, e só o da mais alta mostra: com uma folha ou confirmação aberta,
+ * a mensagem por baixo dela não seria vista. Sem `camada`, é o lugar da tela.
+ */
+export function Mensagens({ camada = null }: { camada?: string | null }) {
+  const { erro, aviso, topo } = useContext(NaTelaContext);
+  if (camada !== topo || (!erro && !aviso)) return null;
+  return (
+    <div className="mensagens">
+      {aviso && (
+        <div className="mensagem">
+          <Icone nome="check" />
+          <p data-testid="aviso" role="status">
+            {aviso}
+          </p>
+        </div>
+      )}
+      {erro && (
+        <div className="mensagem mensagem-erro">
+          <Icone nome="circle-alert" />
+          <p data-testid="erro" role="alert">
+            {erro}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- Camadas ----
+
+interface CamadaProps {
+  tipo: 'folha' | 'dialogo' | 'menu' | 'lateral';
+  titulo: string;
+  testid: string;
+  /** Uma ação desta camada está em curso: nada a fecha. */
+  travada?: boolean;
+  /** Tocar fora também pede para fechar. */
+  foraFecha?: boolean;
+  /** Menu: `data-testid` do botão que o abriu; ele aparece logo abaixo. */
+  ancora?: string;
+  /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
+  aoFechar: () => void;
+  /** Botões fixos no pé, sempre à vista. */
+  pe?: ReactNode;
+  /** id do texto que explica a camada. */
+  descricao?: string;
+  children: ReactNode;
+}
+
+/**
+ * Camada modal sobre `<dialog>`: o navegador prende o foco nela, deixa o resto da tela inerte e, ao fechar, devolve o
+ * foco a quem a abriu. Enquanto está aberta, voltar a fecha, em vez de trocar de tela.
+ */
+export function Camada({
+  tipo,
+  titulo,
+  testid,
+  travada = false,
+  foraFecha = true,
+  ancora,
+  aoFechar,
+  pe,
+  descricao,
+  children,
+}: CamadaProps) {
+  const id = useId();
+  const { empilhar } = useContext(NaTelaContext);
+  const el = useRef<HTMLDialogElement>(null);
+  const pedirFechar = useRef(() => {});
+  // Selecionar um texto e soltar o dedo fora da caixa não é tocar fora: o toque precisa começar lá.
+  const comecouFora = useRef(false);
+  useLayoutEffect(() => {
+    pedirFechar.current = () => {
+      if (!travada) aoFechar();
+    };
+  });
+
+  useLayoutEffect(() => {
+    const d = el.current!;
+    const botao = ancora && document.querySelector(`[data-testid="${ancora}"]`)?.getBoundingClientRect();
+    if (botao) {
+      d.style.top = `${botao.bottom + 6}px`;
+      d.style.right = `${Math.max(16, document.documentElement.clientWidth - botao.right)}px`;
+    }
+    d.showModal();
+    // O navegador poria o foco no primeiro controle (o X, quase sempre). Fica no controle que a camada escolhe ou, sem
+    // escolha, nela mesma: o leitor de tela lê o título, e o Tab segue dali.
+    (d.querySelector<HTMLElement>('[data-foco-inicial]') ?? d).focus();
+    const desempilhar = empilhar(id);
+    const soltar = segurarVoltar(() => pedirFechar.current());
+    return () => {
+      soltar();
+      desempilhar();
+      // Ainda na página: é o que faz o navegador devolver o foco.
+      d.close();
+    };
+  }, [id, empilhar, ancora]);
+
+  return (
+    <dialog
+      ref={el}
+      tabIndex={-1}
+      role={tipo === 'dialogo' ? 'alertdialog' : undefined}
+      aria-labelledby={`${id}-titulo`}
+      aria-describedby={descricao}
+      data-testid={testid}
+      className={`camada ${tipo}`}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.preventDefault();
+        pedirFechar.current();
+      }}
+      onCancel={(e) => {
+        // O cancelar de um campo de arquivo também sobe até aqui.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        pedirFechar.current();
+      }}
+      onClose={(e) => {
+        // O navegador fechou sozinho (no Chrome, o segundo Esc ignora o preventDefault): quem decide é a tela.
+        if (e.target !== e.currentTarget || !el.current?.isConnected || el.current.open) return;
+        el.current.showModal();
+        pedirFechar.current();
+      }}
+      onPointerDown={(e) => {
+        comecouFora.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (foraFecha && comecouFora.current && e.target === e.currentTarget) pedirFechar.current();
+      }}
+    >
+      <div className="camada-caixa">
+        <header className={tipo === 'menu' ? 'so-leitor' : 'camada-topo'}>
+          <h2 id={`${id}-titulo`}>{titulo}</h2>
+          {(tipo === 'folha' || tipo === 'lateral') && (
+            <BotaoRedondo
+              rotulo={textos.botoes.fechar}
+              data-testid="fechar-folha"
+              aria-disabled={travada || undefined}
+              onClick={() => pedirFechar.current()}
+            >
+              <Icone nome="x" />
+            </BotaoRedondo>
+          )}
+        </header>
+        <Mensagens camada={id} />
+        <div className="camada-corpo">{children}</div>
+        {pe && <footer className="camada-pe">{pe}</footer>}
+      </div>
+    </dialog>
+  );
+}
+
+interface ConfirmacaoProps {
+  titulo: string;
+  texto: string;
+  /** Informação ou botão extra entre o texto e os botões. */
+  extra?: ReactNode;
+  rotulo: string;
+  ocupado: boolean;
+  /** O que se confirma apaga ou tira algo: o botão fica vermelho. */
+  perigo?: boolean;
+  aoConfirmar: () => void;
+  aoCancelar: () => void;
+}
+
+/**
+ * Confirmação: diz o que acontece. O foco começa em Cancelar; Esc e voltar cancelam. Por ser modal, não há como abrir
+ * outra com ela na tela (P104).
+ */
+export function Confirmacao({
+  titulo,
+  texto,
+  extra,
+  rotulo,
+  ocupado,
+  perigo = true,
+  aoConfirmar,
+  aoCancelar,
+}: ConfirmacaoProps) {
+  const descricao = useId();
+  return (
+    <Camada
+      tipo="dialogo"
+      titulo={titulo}
+      testid="confirmacao"
+      descricao={descricao}
+      travada={ocupado}
+      foraFecha={false}
+      aoFechar={aoCancelar}
+      pe={
+        <>
+          <Botao tipo="suave" data-testid="cancelar" data-foco-inicial ocupado={ocupado} onClick={aoCancelar}>
+            {textos.botoes.cancelar}
+          </Botao>
+          <Botao
+            tipo={perigo ? 'perigo-cheio' : 'cheio'}
+            data-testid="confirmar"
+            ocupado={ocupado}
+            onClick={aoConfirmar}
+          >
+            {rotulo}
+          </Botao>
+        </>
+      }
+    >
+      <p id={descricao}>{texto}</p>
+      {extra}
+    </Camada>
+  );
+}

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect } from './helpers';
 import { comCompartilhar, Mundo, simularF14 } from './f14-tela-apoio';
+import { abrirBarra, abrirConta, abrirEdicao, abrirLista, abrirOpcoes, abrirSairDaViagem } from './f16-navegar';
 
 // Estados das telas novas da F14, usados pelas medidas (WebKit) e pela área segura (Chromium).
 
@@ -33,7 +34,7 @@ export const ESTADOS_F14: Estado[] = [
     nome: '/ com viagens (nome de 60 W) e nome de 40 M',
     async abrir(page) {
       await cena(page);
-      await page.goto('/');
+      await abrirLista(page, true);
       await expect(page.getByTestId('viagem-v1')).toBeVisible();
     },
   },
@@ -49,7 +50,8 @@ export const ESTADOS_F14: Estado[] = [
     nome: '/ trocando o próprio nome, com erro',
     async abrir(page) {
       await cena(page);
-      await page.goto('/');
+      await abrirLista(page, true);
+      await abrirConta(page);
       await page.getByTestId('editar-meu-nome').click();
       await page.getByTestId('campo-meu-nome').fill('');
       await page.getByTestId('salvar-meu-nome').click();
@@ -89,6 +91,7 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page, { membro: true });
       await page.goto('/viagens/v1');
+      await abrirSairDaViagem(page);
       await page.getByTestId('sair-viagem').click();
       await expect(page.getByTestId('confirmar')).toBeVisible();
     },
@@ -98,6 +101,7 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page);
       await page.goto('/admin');
+      await abrirBarra(page);
       await expect(page.getByTestId('viagem-v1')).toBeVisible();
     },
   },
@@ -119,6 +123,7 @@ export const ESTADOS_F14: Estado[] = [
         m.entrarComo(ana);
       });
       await page.goto('/admin/viagens/v1');
+      await abrirOpcoes(page);
       await page.getByTestId('excluir-viagem').click();
       await expect(page.getByTestId('confirmar')).toBeVisible();
     },
@@ -128,6 +133,7 @@ export const ESTADOS_F14: Estado[] = [
     async abrir(page) {
       await cena(page);
       await page.goto('/admin/viagens/v1');
+      await abrirEdicao(page);
       await page.getByTestId('salvar-viagem').click();
       await expect(page.getByTestId('aviso')).toBeVisible();
     },

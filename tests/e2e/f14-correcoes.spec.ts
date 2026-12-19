@@ -1,6 +1,17 @@
-import type { Page, Response } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { irNoApp } from './f14-conta-esperada-apoio';
 import { ACEITAR, caminhoDo, cenaConvite, CONSULTAR } from './f14-convite-simulado';
+import {
+  liberarEEsperar,
+  passkeySimulado,
+  leiturasFalham,
+  vigiarTela,
+  vistos,
+  respostaDe,
+  falharAoSair,
+  sessaoAcabaNoPrimeiro,
+  sairSemMensagem,
+} from './f14-correcoes-apoio';
 import { expect, test } from './helpers';
 import {
   abrirViagem,
@@ -13,6 +24,18 @@ import {
   type Pessoa,
   type ViagemSim,
 } from './f14-tela-apoio';
+import {
+  abrirBarra,
+  abrirConta,
+  abrirEdicao,
+  abrirLista,
+  abrirOpcoes,
+  abrirSairDaViagem,
+  escolherViagem,
+  fecharCamada,
+  irParaGrupo,
+  naBarra,
+} from './f16-navegar';
 
 // F14, telas: defeitos já corrigidos, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
 // Cada teste fixa um comportamento para o defeito não voltar. Spec: F14 (Telas, API, B5, B5a, B5b) e F15 (B2).
@@ -34,196 +57,6 @@ function cenario(m: Mundo, opcoes: Partial<ViagemSim> = {}) {
   return { ana, bia, cris, v };
 }
 
-/** Espera a resposta de uma chamada segurada: libera e aguarda o navegador recebê-la. */
-async function liberarEEsperar(page: Page, liberar: () => void, casa: (r: Response) => boolean): Promise<void> {
-  const chegou = page.waitForResponse(casa);
-  liberar();
-  await chegou;
-  // Dá tempo para a tela reagir à resposta antes de conferir o que ela mostra.
-  await page.waitForTimeout(600);
-}
-
-/**
- * Entrar com passkey no WebKit, que não simula passkey: o navegador devolve uma credencial falsa, e o servidor
- * simulado aceita e abre a sessão de `quem` no Mundo. Chame antes de abrir a tela.
- */
-async function passkeySimulado(page: Page, m: Mundo, quem: () => Pessoa): Promise<void> {
-  await page.addInitScript(() => {
-    const w = window as unknown as { PublicKeyCredential?: unknown };
-    w.PublicKeyCredential ??= class {};
-    const bytes = () => new Uint8Array([1, 2, 3, 4]).buffer;
-    const credencial = {
-      id: 'AQIDBA',
-      rawId: bytes(),
-      type: 'public-key',
-      authenticatorAttachment: 'platform',
-      getClientExtensionResults: () => ({}),
-      response: {
-        clientDataJSON: bytes(),
-        attestationObject: bytes(),
-        authenticatorData: bytes(),
-        signature: bytes(),
-        userHandle: bytes(),
-        getTransports: () => ['internal'],
-      },
-    };
-    Object.defineProperty(navigator, 'credentials', {
-      configurable: true,
-      value: { create: () => Promise.resolve(credencial), get: () => Promise.resolve(credencial) },
-    });
-  });
-  // Registrada depois da API simulada: tem prioridade sobre ela.
-  await page.route('**/api/auth/passkey/**', (r) => {
-    const { pathname } = new URL(r.request().url());
-    if (pathname.endsWith('/generate-authenticate-options'))
-      return r.fulfill({
-        status: 200,
-        json: { challenge: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', rpId: 'localhost', allowCredentials: [] },
-      });
-    if (pathname.endsWith('/verify-authentication')) {
-      const p = quem();
-      m.entrarComo(p);
-      const agora = Date.now();
-      return r.fulfill({
-        status: 200,
-        json: {
-          session: { id: 'sessao-nova', userId: p.id, token: 'tk', expiresAt: new Date(agora + 864e5).toISOString() },
-          user: { id: p.id, name: p.nome },
-        },
-      });
-    }
-    return r.fallback();
-  });
-}
-
-/**
- * Leituras que falham enquanto `ligado()`: registrada depois da API simulada, aborta as que casam e deixa as outras
- * seguirem para ela. Devolve a função que desliga a falha e o contador de leituras derrubadas.
- */
-async function leiturasFalham(page: Page, casa: RegExp) {
-  const estado = { ligado: true, derrubadas: 0 };
-  await page.route('**/api/**', (r) => {
-    const req = r.request();
-    const chave = `${req.method()} ${new URL(req.url()).pathname}`;
-    if (estado.ligado && casa.test(chave)) {
-      estado.derrubadas++;
-      return r.abort('internetdisconnected');
-    }
-    return r.fallback();
-  });
-  return estado;
-}
-
-/**
- * Vigia a tela a cada mudança: anota cada `aviso`, `erro` ou `tela-desatualizada` que aparecer, com o texto, e cada
- * mudança de endereço. Serve para pegar uma mensagem que apareça e suma entre duas conferências.
- */
-async function vigiarTela(page: Page) {
-  await page.evaluate(() => {
-    const w = window as unknown as { __vistos: string[]; __caminhos: string[] };
-    w.__vistos = [];
-    w.__caminhos = [location.pathname];
-    const conferir = () => {
-      for (const id of ['aviso', 'erro', 'tela-desatualizada', 'lista-desatualizada']) {
-        const e = document.querySelector(`[data-testid="${id}"]`);
-        if (e) {
-          const t = `${id}: ${e.textContent?.trim() ?? ''}`;
-          if (!w.__vistos.includes(t)) w.__vistos.push(t);
-        }
-      }
-      if (w.__caminhos.at(-1) !== location.pathname) w.__caminhos.push(location.pathname);
-    };
-    new MutationObserver(conferir).observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-    });
-  });
-}
-const vistos = (page: Page) =>
-  page.evaluate(() => {
-    const w = window as unknown as { __vistos: string[]; __caminhos: string[] };
-    return { mensagens: w.__vistos, caminhos: w.__caminhos };
-  });
-
-const respostaDe = (metodo: string, caminho: RegExp) => (r: Response) =>
-  r.request().method() === metodo && caminho.test(new URL(r.url()).pathname);
-
-/**
- * Prende os pedidos `chave` ("MÉTODO /caminho") dentro da página e entrega a falha no instante em que o status vira
- * "Sem sessão": numa microtarefa logo depois do desenho, antes de qualquer outra tarefa do navegador. Pela rede
- * (page.route) a resposta só às vezes cai nessa janela. `falha`: o status HTTP, ou 'rede' (o fetch é rejeitado).
- * Chame antes de abrir a tela.
- */
-async function falharAoSair(page: Page, chave: string, falha: 401 | 500 | 'rede'): Promise<void> {
-  await page.addInitScript(
-    ({ chave, falha }) => {
-      const w = window as unknown as { __presos: number; __entregues: number };
-      w.__presos = 0;
-      w.__entregues = 0;
-      // `Response`, neste arquivo, é o tipo do Playwright; aqui é a resposta do navegador.
-      type Resposta = Awaited<ReturnType<typeof fetch>>;
-      const original = window.fetch;
-      window.fetch = (alvo, opcoes) => {
-        const pedido = alvo instanceof Request ? alvo : null;
-        const metodo = (opcoes?.method ?? pedido?.method ?? 'GET').toUpperCase();
-        const { pathname } = new URL(pedido?.url ?? String(alvo), location.href);
-        if (`${metodo} ${pathname}` !== chave) return original(alvo, opcoes);
-        w.__presos++;
-        return new Promise<Resposta>((responder, rejeitar) => {
-          const vigia = new MutationObserver(() => {
-            if (document.querySelector('[data-testid="status"]')?.textContent?.trim() !== 'Sem sessão') return;
-            vigia.disconnect();
-            if (falha === 'rede') {
-              w.__entregues++;
-              return rejeitar(new TypeError('Load failed'));
-            }
-            const corpo = JSON.stringify({ erro: falha === 401 ? 'sem_sessao' : 'interno' });
-            // Só conta como entregue quando o app lê o corpo.
-            const text = () => {
-              w.__entregues++;
-              return Promise.resolve(corpo);
-            };
-            // Objeto simples: ler o corpo de uma Response de verdade pode passar da janela.
-            responder({ ok: false, status: falha, text } as Resposta);
-          });
-          vigia.observe(document, { subtree: true, childList: true, characterData: true });
-        });
-      };
-    },
-    { chave, falha },
-  );
-}
-const presos = (page: Page) => page.evaluate(() => (window as unknown as { __presos: number }).__presos);
-const entregues = (page: Page) => page.evaluate(() => (window as unknown as { __entregues: number }).__entregues);
-
-/**
- * A sessão acaba no servidor antes do primeiro pedido `chave`: ele recebe 401 sem passar pela rede, logo em seguida ao
- * envio (o mais cedo possível), e daí em diante toda chamada à API recebe 401. Chame antes de abrir a tela.
- */
-async function sessaoAcabaNoPrimeiro(page: Page, chave: string): Promise<void> {
-  await page.addInitScript((chave) => {
-    const w = window as unknown as { __lidos401: number };
-    w.__lidos401 = 0;
-    let acabou = false;
-    type Resposta = Awaited<ReturnType<typeof fetch>>;
-    const original = window.fetch;
-    window.fetch = (alvo, opcoes) => {
-      const pedido = alvo instanceof Request ? alvo : null;
-      const metodo = (opcoes?.method ?? pedido?.method ?? 'GET').toUpperCase();
-      const { pathname } = new URL(pedido?.url ?? String(alvo), location.href);
-      if (`${metodo} ${pathname}` === chave) acabou = true;
-      if (!acabou || !pathname.startsWith('/api/')) return original(alvo, opcoes);
-      const text = () => {
-        w.__lidos401++;
-        return Promise.resolve('{"erro":"sem_sessao"}');
-      };
-      return Promise.resolve({ ok: false, status: 401, text } as Resposta);
-    };
-  }, chave);
-}
-
 /** A tela voltou ao login, com o aviso de sessão encerrada. */
 async function voltouAoLogin(page: Page): Promise<void> {
   await expect
@@ -232,21 +65,6 @@ async function voltouAoLogin(page: Page): Promise<void> {
   await expect(page.getByTestId('status')).toHaveText('Sem sessão');
   await expect(page.getByTestId('entrar')).toBeVisible();
   await expect(page.getByTestId('erro')).toHaveText('Sua sessão acabou. Entre de novo.');
-}
-
-/** Com o pedido já preso: sai da conta, confere que a falha foi entregue e que a tela de entrada não mostra mensagem. */
-async function sairSemMensagem(page: Page): Promise<void> {
-  await expect.poll(() => presos(page), 'o pedido não ficou preso').toBeGreaterThan(0);
-  expect(await entregues(page), 'a falha chegou antes de sair').toBe(0);
-  await vigiarTela(page);
-  await page.getByTestId('sair').click();
-  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-  await expect.poll(() => entregues(page), 'a falha não foi entregue ao app').toBe(await presos(page));
-  // Dá tempo para a tela reagir à resposta antes de conferir o que ela mostra.
-  await page.waitForTimeout(600);
-  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-  expect((await vistos(page)).mensagens, 'mensagens que apareceram depois de sair').toEqual([]);
-  await expect(page.locator('body')).not.toContainText(SESSAO_ACABOU);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -259,16 +77,18 @@ test.describe('Sessão: 401 atrasado e Sair', () => {
       ({ ana } = cenario(m));
     });
     await passkeySimulado(page, m, () => ana);
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
 
     // Pedido antigo: trocar o nome, segurado no caminho.
     const liberar = m.segurar(/^PATCH \/api\/me$/);
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
     await expect.poll(() => m.contar(/^PATCH \/api\/me$/)).toBe(1);
 
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await page.getByTestId('entrar').click();
@@ -292,17 +112,19 @@ test.describe('Sessão: 401 atrasado e Sair', () => {
     page,
   }) => {
     const m = await simularF14(page, (m) => void cenario(m));
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await vigiarTela(page);
 
     // Um pedido em andamento no momento de sair: ao chegar, já sem sessão, o servidor responde 401.
     const liberar = m.segurar(/^PATCH \/api\/me$/);
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
     await expect.poll(() => m.contar(/^PATCH \/api\/me$/)).toBe(1);
 
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await liberarEEsperar(page, liberar, respostaDe('PATCH', /^\/api\/me$/));
@@ -318,8 +140,9 @@ test.describe('Sessão: 401 atrasado e Sair', () => {
   }) => {
     const m = await simularF14(page, (m) => void cenario(m));
     await falharAoSair(page, 'PATCH /api/me', 401);
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
@@ -412,6 +235,7 @@ test.describe('F15 B2: link de recuperação com sessão aberta', () => {
       await expect.poll(() => m.contar(VIAGENS)).toBeGreaterThan(0);
       await page.waitForTimeout(800);
       await expect(page.getByText(SAIA_PARA_RECUPERAR)).toBeVisible();
+      await abrirConta(page);
       await expect(page.getByTestId('sair')).toBeVisible();
       await expect(page.getByTestId('recuperar')).toHaveCount(0);
       expect(page.url()).not.toContain('recuperar=');
@@ -453,6 +277,7 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     await expect.poll(() => m.contar(viagemGet(v.id))).toBeGreaterThan(antes);
     await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
+    await abrirSairDaViagem(page);
     await expect(page.getByTestId('sair-viagem')).toBeVisible();
     await expect(page.getByTestId(`membro-${ana!.id}`)).toContainText('membro');
     await expect(page.getByTestId(`membro-${cris!.id}`)).toBeVisible();
@@ -472,6 +297,7 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     await expect(page.getByTestId('sair-viagem')).toBeVisible();
     v.criadorId = bia.id;
     const antes = m.contar(viagemGet(v.id));
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
@@ -493,14 +319,18 @@ test.describe('Ação recusada (403 ou 409): a tela relê a viagem', () => {
     });
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
+    await abrirOpcoes(page);
     await expect(page.getByTestId('excluir-viagem')).toBeEnabled();
     v.ativos.push(bia.id);
     const antes = m.contar(viagemGet(v.id));
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE \/api\/viagens\/[^/]+$/)).toBe(1);
     await expect.poll(() => m.contar(viagemGet(v.id))).toBeGreaterThan(antes);
+    await irParaGrupo(page);
     await expect(page.getByTestId(`membro-${bia.id}`)).toBeVisible();
+    await abrirOpcoes(page);
     const excluir = page.getByTestId('excluir-viagem');
     await expect
       .poll(async () => (await excluir.count()) === 0 || (await excluir.isDisabled()), 'excluir escondido ou desligado')
@@ -522,6 +352,7 @@ test.describe('Nome do dono em /admin', () => {
     await page.goto('/admin');
     await expect(page.getByTestId(`pessoa-${ana.id}`)).toContainText('Ana');
     await page.evaluate(() => ((window as unknown as { __semRecarregar: boolean }).__semRecarregar = true));
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
@@ -539,9 +370,10 @@ test.describe('Voltar no navegador depois de a viagem deixar de existir para a p
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto('/');
+    await abrirLista(page, m);
     await page.getByTestId(`viagem-${v.id}`).click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(m.eu!.id)).toBe(false);
@@ -565,18 +397,20 @@ test.describe('Voltar no navegador depois de a viagem deixar de existir para a p
     });
     const v = m.viagens[0]!;
     await page.goto('/admin');
-    await page.getByTestId(`viagem-${v.id}`).click();
+    await escolherViagem(page, v.id);
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.viagens.length).toBe(1);
-    await expect(page.getByTestId(`viagem-${v.id}`)).toHaveCount(0);
+    await naBarra(page, () => expect(page.getByTestId(`viagem-${v.id}`)).toHaveCount(0));
     await vigiarTela(page);
     await page.goBack();
     await page.waitForTimeout(800);
     await expect(page.getByTestId('titulo-viagem').filter({ hasText: 'Praia' })).toHaveCount(0);
     await expect(page.getByTestId('erro')).toHaveCount(0);
     expect((await vistos(page)).mensagens.filter((t) => t.startsWith('erro'))).toEqual([]);
+    await abrirBarra(page);
     await expect(page.getByTestId(`viagem-${v.id}`)).toHaveCount(0);
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
   });
@@ -591,6 +425,7 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
     const v = m.viagens[0]!;
     await abrirViagem(page, v, true);
     const falha = await leiturasFalham(page, /^GET \/api\/viagens(\/[^/]+)?$/);
+    await abrirEdicao(page);
     await page.getByTestId('campo-nome-viagem').fill('Praia Nova');
     await page.getByTestId('salvar-viagem').click();
     await expect.poll(() => m.contar(/^PATCH \/api\/viagens\//)).toBe(1);
@@ -598,7 +433,7 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
     await expect(page.getByTestId('aviso')).toBeVisible();
     await expect(page.getByTestId('tela-desatualizada')).toBeVisible();
     await expect(page.getByTestId('atualizar-viagem')).toBeVisible();
-    await expect(page.getByTestId('lista-desatualizada')).toBeVisible();
+    await naBarra(page, () => expect(page.getByTestId('lista-desatualizada')).toBeVisible());
     expect(falha.derrubadas).toBeGreaterThan(0);
     await expect(page.locator('body')).not.toContainText(SEM_CONEXAO);
 
@@ -619,6 +454,7 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
       m.entrarComo(ana);
     });
     await page.goto('/admin');
+    await abrirBarra(page);
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
     await page.getByTestId('nova-viagem').click();
     await expect(page.getByTestId('salvar-viagem')).toBeVisible();
@@ -629,6 +465,7 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
     await page.getByTestId('salvar-viagem').click();
     await expect.poll(() => m.viagens.length).toBe(2);
     await expect(page.getByTestId('aviso')).toBeVisible();
+    await abrirBarra(page);
     await expect(page.getByTestId('lista-desatualizada')).toBeVisible();
     expect(falha.derrubadas).toBeGreaterThan(0);
     await expect(page.locator('body')).not.toContainText(SEM_CONEXAO);
@@ -640,10 +477,11 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
       m.entrarComo(bia);
     });
     const v = m.viagens[0]!;
-    await page.goto('/');
+    await abrirLista(page, m);
     await page.getByTestId(`viagem-${v.id}`).click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     const falha = await leiturasFalham(page, /^GET \/api\/viagens$/);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(m.eu!.id)).toBe(false);
@@ -660,6 +498,7 @@ test.describe('Resposta perdida e releitura que também falha', () => {
       nome: 'salvar a edição (/admin)',
       escrita: /^PATCH \/api\/viagens\/[^/]+$/,
       preparar: async (page: Page) => {
+        await abrirEdicao(page);
         await page.getByTestId('campo-nome-viagem').fill('Praia Nova');
       },
       tocar: 'salvar-viagem',
@@ -668,6 +507,7 @@ test.describe('Resposta perdida e releitura que também falha', () => {
       nome: 'remover membro (/admin)',
       escrita: /^DELETE .*\/membros\//,
       preparar: async (page: Page, bia: Pessoa) => {
+        await irParaGrupo(page);
         await page.getByTestId(`remover-${bia.id}`).click();
         await expect(page.getByTestId('confirmar')).toBeVisible();
       },
@@ -681,8 +521,8 @@ test.describe('Resposta perdida e releitura que também falha', () => {
       const v = m.viagens[0]!;
       const bia = [...m.pessoas.values()][1]!;
       await abrirViagem(page, v, true);
-      await vigiarTela(page);
       await caso.preparar(page, bia);
+      await vigiarTela(page);
       m.perder(caso.escrita);
       await leiturasFalham(page, /^GET \/api\/viagens(\/[^/]+)?$/);
       await page.getByTestId(caso.tocar).click();
@@ -720,13 +560,15 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
     page,
   }) => {
     const m = await simularF14(page, duas);
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     const liberar = m.segurar(/^PATCH \/api\/me$/);
+    await abrirConta(page);
     await page.getByTestId('editar-meu-nome').click();
     await page.getByTestId('campo-meu-nome').fill('Aninha');
     await page.getByTestId('salvar-meu-nome').click();
     await expect.poll(() => m.contar(/^PATCH \/api\/me$/)).toBe(1);
+    await fecharCamada(page);
     await page.getByTestId('viagem-praia').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     await vigiarTela(page);
@@ -737,6 +579,7 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
   test('Criar viagem e abrir outra antes da resposta: nenhuma mensagem nem navegação na outra', async ({ page }) => {
     const m = await simularF14(page, duas);
     await page.goto('/admin');
+    await abrirBarra(page);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await page.getByTestId('nova-viagem').click();
     await page.getByTestId('campo-nome-viagem').fill('Lisboa');
@@ -745,7 +588,7 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
     const liberar = m.segurar(/^POST \/api\/viagens$/);
     await page.getByTestId('salvar-viagem').click();
     await expect.poll(() => m.contar(/^POST \/api\/viagens$/)).toBe(1);
-    await page.getByTestId('viagem-serra').click();
+    await escolherViagem(page, 'serra');
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
     await vigiarTela(page);
     await liberarEEsperar(page, liberar, respostaDe('POST', /^\/api\/viagens$/));
@@ -761,15 +604,16 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
       m.viagem({ id: 'serra', nome: 'Serra', criador: bia });
       m.entrarComo(bia);
     });
-    await page.goto('/');
+    await abrirLista(page, m);
     await page.getByTestId('viagem-praia').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     const liberar = m.segurar(/^DELETE .*\/membros\//);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE .*\/membros\//)).toBe(1);
-    await page.goBack();
-    await page.getByTestId('viagem-serra').click();
+    // F16 (C8): o diálogo não fecha durante a ação; sai-se pelo endereço, dentro do app.
+    await irNoApp(page, '/viagens/serra');
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
     await vigiarTela(page);
     await liberarEEsperar(page, liberar, respostaDe('DELETE', /\/membros\//));
@@ -781,13 +625,15 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
   }) => {
     const m = await simularF14(page, duas);
     await page.goto('/admin');
-    await page.getByTestId('viagem-praia').click();
+    await escolherViagem(page, 'praia');
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     const liberar = m.segurar(/^DELETE \/api\/viagens\/praia$/);
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(/^DELETE \/api\/viagens\/praia$/)).toBe(1);
-    await page.getByTestId('viagem-serra').click();
+    // F16 (C8): o diálogo não fecha durante a ação; sai-se pelo endereço, dentro do app.
+    await irNoApp(page, '/admin/viagens/serra');
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
     await vigiarTela(page);
     await liberarEEsperar(page, liberar, respostaDe('DELETE', /^\/api\/viagens\/praia$/));
@@ -832,12 +678,13 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
       m.viagem({ id: 'serra', nome: 'Serra', criador: bia });
       m.entrarComo(bia);
     });
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
     await page.getByTestId('viagem-praia').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     const falha = await leiturasFalham(page, /^GET \/api\/viagens$/);
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.viagemPorId('praia')!.ativos.includes(m.eu!.id)).toBe(false);
@@ -858,13 +705,16 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
       m.entrarComo(ana);
     });
     await page.goto('/admin');
+    await abrirBarra(page);
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
     await page.getByTestId('viagem-praia').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     const falha = await leiturasFalham(page, /^GET \/api\/viagens$/);
+    await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.viagens.map((v) => v.id)).toEqual(['serra']);
+    await abrirBarra(page);
     await expect(page.getByTestId('lista-desatualizada')).toBeVisible();
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
     await expect(page.getByTestId('viagem-praia')).toHaveCount(0);
@@ -882,6 +732,7 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
     });
     await page.goto('/viagens/praia');
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.viagemPorId('praia')!.ativos.includes(m.eu!.id)).toBe(false);
@@ -903,9 +754,10 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
       m.entrarComo(ana);
     });
     await passkeySimulado(page, m, () => bia);
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await vigiarViagemSob(page, 'praia', 'Bia');
+    await abrirConta(page);
     await page.getByTestId('sair').click();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
     await leiturasFalham(page, /^GET \/api\/viagens$/);
@@ -929,7 +781,7 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
       m.viagem({ id: 'serra', nome: 'Serra', criador: bia });
       m.entrarComo(ana);
     });
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await page.getByTestId('viagem-praia').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
@@ -985,6 +837,7 @@ async function vigiarStatus(page: Page) {
 const statusVistos = (page: Page) => page.evaluate(() => (window as unknown as { __status: string[] }).__status);
 
 async function salvarMeuNome(page: Page, nome: string) {
+  await abrirConta(page);
   await page.getByTestId('editar-meu-nome').click();
   await page.getByTestId('campo-meu-nome').fill(nome);
   await page.getByTestId('salvar-meu-nome').click();
@@ -995,7 +848,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
     page,
   }) => {
     const m = await simularF14(page, (m) => void cenario(m));
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await vigiarTela(page);
     const lidas = m.contar(GET_ME);
@@ -1020,7 +873,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
     }) => {
       const m = await simularF14(page, (m) => void cenario(m));
       const ana = m.eu!;
-      await page.goto('/');
+      await abrirLista(page, m);
       await expect(page.getByTestId('viagem-praia')).toBeVisible();
       await vigiarTela(page);
       await vigiarStatus(page);
@@ -1045,7 +898,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
     page,
   }) => {
     const m = await simularF14(page, (m) => void cenario(m));
-    await page.goto('/');
+    await abrirLista(page, m);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await vigiarStatus(page);
     m.regra(PATCH_ME, SEM_REDE);
@@ -1072,7 +925,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
         m.viagem({ id: 'serra', nome: 'Serra', criador: bia });
         m.entrarComo(ana);
       });
-      await page.goto('/');
+      await abrirLista(page, m);
       await expect(page.getByTestId('viagem-praia')).toBeVisible();
       // O PATCH sai como Ana; a resposta se perde (nada gravado) e, antes da releitura, outra aba entra como Bia.
       const patches: string[] = [];

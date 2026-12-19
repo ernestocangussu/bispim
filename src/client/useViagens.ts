@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroApi, listarViagens, mensagemDe, type ResumoViagem } from './api';
-import { useMensagens } from './ui';
+import { useMensagens, useVivo } from './ui';
 
 export type EstadoLista =
   | { tipo: 'carregando' }
@@ -39,7 +39,7 @@ export function useViagens(conta: string) {
   const { erro } = useMensagens();
   const [estado, setEstado] = useState<EstadoLista>({ tipo: 'carregando' });
   const ultima = useRef(0);
-  const vivo = useRef(true);
+  const vivo = useVivo();
   // Lido na hora da falha, sem refazer `recarregar` a cada mudança.
   const atual = useRef(estado);
   atual.current = estado;
@@ -72,7 +72,7 @@ export function useViagens(conta: string) {
       }
       return null;
     }
-  }, [conta, erro]);
+  }, [conta, erro, vivo]);
 
   useEffect(() => {
     const tirar = (dona: string, id: string) => {
@@ -86,15 +86,6 @@ export function useViagens(conta: string) {
       montadas.delete(tirar);
     };
   }, [conta]);
-
-  // useLayoutEffect: a limpeza roda no mesmo commit que tira a tela. No useEffect ela vem depois do desenho, e uma
-  // falha que chegasse nesse intervalo ainda mostrava mensagem (P114).
-  useLayoutEffect(() => {
-    vivo.current = true;
-    return () => {
-      vivo.current = false;
-    };
-  }, []);
 
   // O pedido continua no useEffect: antes disso, o App ainda não registrou o ouvinte da sessão.
   useEffect(() => {

@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import { List } from 'konsta/react';
 import { conferirNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import { dataValida, NOME_VIAGEM_MAX } from '../shared/viagem';
@@ -50,9 +49,9 @@ export function FormViagem({ inicial, comOpcao, rotuloSalvar, ocupado, aoSalvar 
   }
 
   return (
-    <form noValidate onSubmit={enviar} className="space-y-3">
-      <List strong inset>
-        <Campo rotulo={textos.formViagem.nome} valor={nome} aoMudar={setNome} testid="campo-nome-viagem" />
+    <form noValidate onSubmit={enviar} className="pilha">
+      <Campo rotulo={textos.formViagem.nome} valor={nome} aoMudar={setNome} testid="campo-nome-viagem" />
+      <div className="dois-campos">
         <Campo
           rotulo={textos.formViagem.inicio}
           valor={dataInicio}
@@ -61,24 +60,21 @@ export function FormViagem({ inicial, comOpcao, rotuloSalvar, ocupado, aoSalvar 
           tipo="date"
         />
         <Campo rotulo={textos.formViagem.fim} valor={dataFim} aoMudar={setDataFim} testid="campo-fim" tipo="date" />
-      </List>
+      </div>
       {comOpcao && (
-        <label className="mx-4 flex min-h-11 items-center gap-3 text-base">
+        <label className="opcao">
           <input
             type="checkbox"
             data-testid="campo-membros-convidam"
             checked={membrosConvidam}
             onChange={(e) => setMembrosConvidam(e.target.checked)}
-            className="size-6"
           />
           {textos.formViagem.membrosConvidam}
         </label>
       )}
-      <div className="px-4">
-        <Botao large rounded type="submit" data-testid="salvar-viagem" ocupado={ocupado}>
-          {rotuloSalvar}
-        </Botao>
-      </div>
+      <Botao envia data-testid="salvar-viagem" ocupado={ocupado}>
+        {rotuloSalvar}
+      </Botao>
     </form>
   );
 }
