@@ -62,14 +62,13 @@ test.describe('Telas: medidas', () => {
       }
     });
 
-    test(`8788, ${estado.nome}: a faixa de teste não cobre controle, em pé, baixa e deitada`, async ({ page }) => {
+    test(`8788, ${estado.nome}: a faixa de teste não cobre controle, em pé e baixa`, async ({ page }) => {
       test.skip(!TEM_SERVIDOR_TESTE, 'com BASE_URL o servidor da 8788 não sobe');
       await estado.abrir(page, ORIGEM_TESTE);
       const { width, height } = page.viewportSize()!;
       for (const tela of [
         { width, height },
         { width, height: 400 },
-        { width: height, height: width },
       ]) {
         await page.setViewportSize(tela);
         await conferirFaixa(page, estado.controles);

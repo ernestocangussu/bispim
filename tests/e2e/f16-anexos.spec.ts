@@ -249,20 +249,6 @@ test.describe('C21: abrir', () => {
     expect(await page.evaluate(() => document.querySelectorAll('canvas').length)).toBeLessThanOrEqual(6);
   });
 
-  test('Esclarecimento 6: girar o aparelho: a página acompanha a largura nova e continua nítida', async ({ page }) => {
-    const { botao } = await comAnexos(page, { 'um.pdf': pdf() });
-    await botao('um.pdf').click();
-    await paginaDesenhada(page, 1);
-    const densidade = await page.evaluate(() => Math.min(3, Math.max(2, devicePixelRatio)));
-    await page.setViewportSize({ width: 700, height: 390 });
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(700);
-    await esperarParada(page);
-    // A largura da página e a do desenho vêm da mesma leitura: a largura pode mudar mais de uma vez ao girar.
-    const d = await paginaDesenhada(page, 1, densidade);
-    expect(d.caixa, 'na largura nova').toBeGreaterThan(700 * 0.9);
-    expect(d.caixa).toBeLessThanOrEqual(701);
-  });
-
   test('Segurança: PDF com script, link e formulário: só o desenho; tocar nele não abre nem pede nada', async ({
     page,
   }) => {

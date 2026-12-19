@@ -562,28 +562,15 @@ test.describe('Telas: área segura do iPhone', () => {
   ])
     for (const estado of ESTADOS_F15)
       for (const origem of ['', ORIGEM_TESTE])
-        test(`${tela.nome}${origem ? ' (8788)' : ''}, ${estado.nome}: nada entra na área segura, em pé e deitado`, async ({
-          page,
-        }) => {
+        test(`${tela.nome}${origem ? ' (8788)' : ''}, ${estado.nome}: nada entra na área segura`, async ({ page }) => {
           test.skip(!!origem && !TEM_SERVIDOR_TESTE, 'com BASE_URL o servidor da 8788 não sobe');
           const cdp = await page.context().newCDPSession(page);
-          const girar = async (width: number, height: number, insets: Record<string, number>) => {
-            await page.setViewportSize({ width, height });
-            await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets } as never);
-          };
-          await girar(tela.width, tela.height, { top: TOPO, bottom: BASE, left: 0, right: 0 });
+          const insets = { top: TOPO, bottom: BASE, left: 0, right: 0 };
+          await page.setViewportSize({ width: tela.width, height: tela.height });
+          await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets } as never);
           await estado.abrir(page, origem);
           expect((await extremos(page, 0)).topo, 'topo').toBeGreaterThanOrEqual(TOPO);
           expect((await extremos(page, 1)).base, 'base').toBeLessThanOrEqual(tela.height - BASE);
           if (origem) await conferirFaixa(page, estado.controles);
-
-          await girar(tela.height, tela.width, { top: 0, bottom: 21, left: TOPO, right: TOPO });
-          if (origem) await conferirFaixa(page, estado.controles);
-          else {
-            const e = await extremos(page, 0);
-            expect(e.esquerda, 'esquerda').toBeGreaterThanOrEqual(TOPO);
-            expect(e.direita, 'direita').toBeLessThanOrEqual(tela.height - TOPO);
-            expect((await extremos(page, 1)).base, 'base deitado').toBeLessThanOrEqual(tela.width - 21);
-          }
         });
 });

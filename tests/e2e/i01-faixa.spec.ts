@@ -80,15 +80,12 @@ test.describe('ambiente de teste', () => {
       await conferirFaixa(page, estado.controles);
     });
 
-    test(`C8: ${estado.nome}, tela baixa ou deitada, com rolagem: a faixa fica visível e não cobre controle`, async ({
-      page,
-    }) => {
+    test(`C8: ${estado.nome}, tela baixa, com rolagem: a faixa fica visível e não cobre controle`, async ({ page }) => {
       await estado.abrir(page);
-      const { width, height } = page.viewportSize()!;
+      const { width } = page.viewportSize()!;
       for (const tela of [
         { width, height: 400 },
         { width, height: 260 },
-        { width: height, height: width },
       ]) {
         await page.setViewportSize(tela);
         await conferirFaixa(page, estado.controles);

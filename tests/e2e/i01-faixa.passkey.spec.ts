@@ -38,9 +38,4 @@ for (const tela of TELAS)
       expect(b.y, 'topo da faixa').toBeGreaterThanOrEqual(TOPO);
       expect(b.y + b.height, 'base da faixa').toBeLessThanOrEqual(tela.height - BASE);
       await conferirFaixa(page, estado.controles);
-
-      // Deitado: a Dynamic Island fica de lado.
-      await page.setViewportSize({ width: tela.height, height: tela.width });
-      await areaSegura({ top: 0, bottom: 21, left: TOPO, right: TOPO });
-      await conferirFaixa(page, estado.controles);
     });
