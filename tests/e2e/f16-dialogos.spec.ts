@@ -209,7 +209,7 @@ test.describe('C8: confirmações', () => {
         await expect.poll(() => comFoco(page), `${como}: foco`).toContain(c.origem);
         expect(new URL(page.url()).pathname).toBe(c.caminho);
       }
-      expect(m.contar(c.escrita)).toBe(0);
+      expect(await m.contarEnviadosDepois(c.escrita)).toBe(0);
     });
 
     test(`C8: ${c.nome}: durante a ação não fecha (Esc, tocar fora, voltar, Cancelar) nem repete; depois, fecha`, async ({
@@ -223,9 +223,9 @@ test.describe('C8: confirmações', () => {
       await page.getByTestId('confirmar').click();
       await expect.poll(() => m.contar(c.escrita)).toBe(1);
       const aberto = async (como: string) => {
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(300);
         await expect(dialogo(page), como).toBeVisible();
-        expect(m.contar(c.escrita), `${como}: pedidos`).toBe(1);
+        expect(m.contarEnviados(c.escrita), `${como}: pedidos`).toBe(1);
       };
       await page
         .getByTestId('confirmar')
@@ -248,7 +248,7 @@ test.describe('C8: confirmações', () => {
       expect(new URL(page.url()).pathname).toBe(c.caminho);
       liberar();
       await expect(page.locator('dialog[open]')).toHaveCount(0);
-      expect(m.contar(c.escrita)).toBe(1);
+      expect(await m.contarEnviadosDepois(c.escrita)).toBe(1);
     });
   }
 
@@ -267,7 +267,7 @@ test.describe('C8: confirmações', () => {
       expect(fora, `Tab ${i + 1}`).toBe(false);
     }
     await expect(page.getByTestId('convidar').click({ timeout: 800 })).rejects.toThrow();
-    expect(m.contar(/^POST .*\/convites$/)).toBe(0);
+    expect(await m.contarEnviadosDepois(/^POST .*\/convites$/)).toBe(0);
   });
 });
 
@@ -411,7 +411,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
     await titulo(page, 'Praia remarcada');
     await expect(page.getByTestId('reserva-r1')).toContainText('Passeio remarcado');
   };
-  const doServidor = (m: MundoF03) => m.contar(/^GET \/api\/viagens/);
+  const enviados = (m: MundoF03) => m.contarEnviados(/^GET \/api\/viagens/);
   /** Fica `segundos` fora do app. */
   const fora = (page: Page, segundos: number, fazer?: () => void) =>
     irEVoltar(page, async () => {
@@ -424,20 +424,20 @@ test.describe('C38: releitura ao voltar ao app', () => {
       page,
     }) => {
       const m = await abrir(page, caminho);
-      const antes = doServidor(m);
+      const antes = enviados(m);
       await fora(page, 40, () => mudar(m));
       await page.waitForTimeout(500);
-      expect(doServidor(m), 'pedido novo antes de 60 s').toBe(antes);
+      expect(enviados(m), 'pedido novo antes de 60 s').toBe(antes);
       await velho(page);
       await fora(page, 30);
       await novo(page);
       expect(m.contar(viagemGet('praia'))).toBeGreaterThan(1);
       expect(m.contar(LISTA)).toBeGreaterThan(1);
       // A releitura conta como leitura: voltar logo em seguida não pede de novo.
-      const depois = doServidor(m);
+      const depois = enviados(m);
       await fora(page, 20);
       await page.waitForTimeout(500);
-      expect(doServidor(m)).toBe(depois);
+      expect(enviados(m)).toBe(depois);
     });
 
     test(`C38: ${caminho}: atualizar relê na hora, e a hora da leitura muda`, async ({ page }) => {

@@ -60,6 +60,9 @@ function dataValida(d: unknown): d is string {
   return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d;
 }
 
+/** Quanto esperar antes de contar o que a página enviou, para um pedido proibido ter tempo de sair (I01, P193). */
+export const ESPERA_ENVIADOS_MS = 300;
+
 export class Mundo {
   eu: Pessoa | null = null;
   dono = false;
@@ -143,6 +146,14 @@ export class Mundo {
   contarEnviados(casa: RegExp): number {
     if (!this.enviados) throw new Error('contarEnviados sem ouvir(page): nada foi anotado');
     return this.enviados.filter((c) => casa.test(c)).length;
+  }
+  /**
+   * Espera ESPERA_ENVIADOS_MS e conta o que a página enviou (I01, P193). É a forma de conferir que nada, ou nada a mais,
+   * foi pedido depois de uma ação: um pedido proibido que acabou de sair ainda não chegou e escaparia de `contar`.
+   */
+  async contarEnviadosDepois(casa: RegExp): Promise<number> {
+    await new Promise((ok) => setTimeout(ok, ESPERA_ENVIADOS_MS));
+    return this.contarEnviados(casa);
   }
   corpos(casa: RegExp): unknown[] {
     return this.chamadas.filter((c) => casa.test(`${c.metodo} ${c.caminho}`)).map((c) => c.corpo);

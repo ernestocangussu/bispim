@@ -406,7 +406,7 @@ test.describe('Aparência 5 e 8: Grupo', () => {
     await convidar.click();
     const link = secao.getByTestId('link-convite');
     await expect(link).toBeVisible();
-    expect(m.contar(/^POST .*\/convites$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^POST .*\/convites$/)).toBe(1);
     const [l, k, p] = [await caixa(convidar), await caixa(link), await caixa(secao.getByTestId(`convite-${pendente}`))];
     expect(k.y, 'o link abaixo da linha').toBeGreaterThanOrEqual(l.y + l.height);
     expect(p.y, 'os pendentes depois do link').toBeGreaterThanOrEqual(k.y + k.height);

@@ -133,7 +133,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('salvar-reserva').click();
 
     await expect(f).toHaveCount(0);
-    expect(m.contar(CRIAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(1);
     const corpo = m.corpos(CRIAR)[0] as Record<string, unknown>;
     expect(corpo).toMatchObject({
       tipo: 'trem',
@@ -200,7 +200,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('campo-titulo').fill('Voo TAP 88');
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.contar(EDITAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(EDITAR)).toBe(1);
     expect(m.corpos(EDITAR)[0]).toMatchObject({ titulo: 'Voo TAP 88' });
     await expect(page.getByTestId('reserva-r1')).toContainText('Voo TAP 88');
     // C22 pela tela: editar só o título não tira de "para quem" quem saiu da viagem.
@@ -224,7 +224,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('campo-titulo').fill('Outro título');
     await page.getByTestId('cancelar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.contar(EDITAR)).toBe(0);
+    expect(await m.contarEnviadosDepois(EDITAR)).toBe(0);
     await expect(page.getByTestId('reserva-r1')).toContainText('Voo GRU-LIS');
   });
 
@@ -235,12 +235,12 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await expect(page.getByTestId('confirmar')).toBeVisible();
     await expect(painel(page)).toContainText('Voo GRU-LIS');
     await page.getByTestId('cancelar').click();
-    expect(m.contar(EXCLUIR)).toBe(0);
+    expect(await m.contarEnviadosDepois(EXCLUIR)).toBe(0);
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
     await page.getByTestId('excluir-reserva-r1').click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
-    expect(m.contar(EXCLUIR)).toBe(1);
+    expect(await m.contarEnviadosDepois(EXCLUIR)).toBe(1);
     expect(m.porId('r1')).toBeUndefined();
   });
 
@@ -253,7 +253,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
     expect(m.contar(LISTA), 'releu a lista').toBeGreaterThan(leituras);
-    expect(m.contar(EXCLUIR)).toBe(1);
+    expect(await m.contarEnviadosDepois(EXCLUIR)).toBe(1);
   });
 });
 
@@ -315,7 +315,7 @@ test.describe('C17: anexos pela tela', () => {
     const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`baixar-${a.id}`).click()]);
     expect(d.suggestedFilename()).toBe('bilhete.pdf');
     expect(sha256(readFileSync((await d.path())!))).toBe(sha256(a.bytes));
-    expect(m.contar(BAIXAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(BAIXAR)).toBe(1);
     expect(m.contaRecusada).toEqual([]);
   });
 
@@ -326,12 +326,12 @@ test.describe('C17: anexos pela tela', () => {
     await page.getByTestId(`apagar-anexo-${a.id}`).click();
     await expect(page.getByTestId('confirmar')).toBeVisible();
     await page.getByTestId('cancelar').click();
-    expect(m.contar(APAGAR_ANEXO)).toBe(0);
+    expect(await m.contarEnviadosDepois(APAGAR_ANEXO)).toBe(0);
     await expect(page.getByTestId(`anexo-${a.id}`)).toBeVisible();
     await page.getByTestId(`apagar-anexo-${a.id}`).click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId(`anexo-${a.id}`)).toHaveCount(0);
-    expect(m.contar(APAGAR_ANEXO)).toBe(1);
+    expect(await m.contarEnviadosDepois(APAGAR_ANEXO)).toBe(1);
     expect(m.porId('r1')!.anexos).toEqual([]);
   });
 
@@ -351,7 +351,7 @@ test.describe('C17: anexos pela tela', () => {
     };
     await expect.poll(releuDepoisDoEnvio, 'releu a lista depois do envio').toBe(true);
     await expect(page.getByTestId(`anexo-${novo()!.id}`)).toBeVisible();
-    expect(m.contar(ENVIAR), 'não reenviou sozinho').toBe(1);
+    expect(await m.contarEnviadosDepois(ENVIAR), 'não reenviou sozinho').toBe(1);
   });
 });
 
@@ -372,7 +372,7 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
     // Arrastar um arquivo para a reserva de outro não envia nada.
     await arrastar(page, page.getByTestId('reserva-r1'), [arquivo('intruso.pdf', 'x')]);
     await page.waitForTimeout(300);
-    expect(m.contar(ENVIAR)).toBe(0);
+    expect(m.contarEnviados(ENVIAR)).toBe(0);
   });
 
   for (const quem of ['ana', 'bia'] as const)

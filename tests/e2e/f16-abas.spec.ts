@@ -219,7 +219,7 @@ test.describe('C41: abas', () => {
     await liberarEEsperar(page, liberar, respostaDe('POST', /\/convites$/));
     await page.getByTestId('aba-grupo').click();
     await expect(page.getByTestId('link-convite')).toBeVisible();
-    expect(m.contar(/^POST .*\/convites$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^POST .*\/convites$/)).toBe(1);
   });
 });
 
@@ -381,7 +381,7 @@ test.describe('Topo: "Suas viagens"', () => {
     await expect(page.getByTestId('trocar-viagem')).toContainText('Praia');
     await abrirSuas(page);
     for (const id of ['praia', 'serra', 'campo']) await expect(folha(page).getByTestId(`viagem-${id}`)).toBeVisible();
-    expect(m.contar(VIAGENS), 'usa a lista já lida').toBeLessThanOrEqual(2);
+    expect(await m.contarEnviadosDepois(VIAGENS), 'usa a lista já lida').toBeLessThanOrEqual(2);
     await folha(page).getByTestId('viagem-serra').click();
     await titulo(page, 'Serra');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
