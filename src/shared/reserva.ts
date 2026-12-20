@@ -63,6 +63,18 @@ export function contarTexto(texto: string, max: number): number {
   return contarCaracteres(texto);
 }
 
+/** Os primeiros `max` caracteres como o usuário os vê, sem cortar um emoji nem um acento ao meio. */
+export function cortarTexto(texto: string, max: number): string {
+  if (contarTexto(texto, max) <= max) return texto;
+  let cortado = '';
+  let n = 0;
+  for (const { segment } of new Intl.Segmenter('pt-BR').segment(texto)) {
+    if (++n > max || cortado.length + segment.length > max * 5) break;
+    cortado += segment;
+  }
+  return cortado.trim();
+}
+
 // Barras, controles (Cc) e caracteres de formato (Cf), como os que invertem a direção do texto (U+202E).
 const NOME_ARQUIVO_PROIBIDO = /[/\\\p{Cc}\p{Cf}]/u;
 

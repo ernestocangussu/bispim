@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { api, criarViagem, pessoaNova } from './f14-convite-apoio';
 import { controleDaCsp, vigiarCsp } from './f14-apoio';
 import { detalhe, pagina, paginaDesenhada, pdf, PNG, visor } from './f16-anexos-apoio';
+import { linkDoLugar } from './f03-tela-apoio';
 import { expect, TEM_BANCO, test } from './helpers';
 
 // F16, PR 2b (C21 e esclarecimento 9): o anexo aberto com o servidor, o service worker e os caches de verdade.
@@ -34,6 +35,7 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
     tipo: 'atracao',
     titulo: 'Museu',
     inicio: { local: '2027-01-12T10:00', fuso: 'America/Sao_Paulo' },
+    mapsLink: linkDoLugar('Museu', 12.3456, -45.6789),
   });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   const reserva = r.json.id as string;

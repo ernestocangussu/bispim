@@ -3,6 +3,7 @@ import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
+import type { Ponto } from '../shared/rota-maps';
 import type { Papel } from '../shared/viagem';
 
 export interface ResumoViagem {
@@ -302,6 +303,8 @@ export interface Reserva {
   destino: string | null;
   localizador: string | null;
   detalhes: string | null;
+  mapsLink: string | null;
+  ponto: Ponto | null;
   pessoas: PessoaReserva[];
   criadoPor: PessoaReserva;
   podeEditar: boolean;
@@ -323,6 +326,7 @@ export interface DadosReserva {
   destino?: string | null;
   localizador?: string | null;
   detalhes?: string | null;
+  mapsLink?: string | null;
   pessoas?: string[];
 }
 

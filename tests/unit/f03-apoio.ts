@@ -105,6 +105,12 @@ export const reservaValida = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** Link da barra de endereço do Google Maps (F08), com o pino (`!3d…!4d…`) longe do centro da tela (`@`). */
+export const linkDoLugar = (nome: string, lat: number, lng: number) =>
+  `https://www.google.com/maps/place/${encodeURIComponent(nome).replaceAll('%20', '+')}/@${lat + 0.002},${lng - 0.002},17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d${lat}!4d${lng}!16s%2Fg%2F1?entry=ttu`;
+/** Tipos que exigem o link (F08, "Regra por tipo"). */
+export const COM_LINK_OBRIGATORIO = ['hospedagem', 'restaurante', 'atracao', 'evento'];
+
 export async function criarReserva(p: Pessoa, viagem: string, extra: Record<string, unknown> = {}): Promise<string> {
   const r = await p.pedir('POST', `${V(viagem)}/reservas`, reservaValida(extra));
   if (r.status !== 201) throw new Error(`criar reserva: ${r.status} ${r.texto}`);

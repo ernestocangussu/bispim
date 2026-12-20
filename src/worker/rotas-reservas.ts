@@ -18,6 +18,7 @@ import {
   TITULO_MAX,
   type TipoReserva,
 } from '../shared/reserva';
+import { lerLinkDoMaps, regraDoLink, type ErroDoLink } from '../shared/rota-maps';
 import { apagar, guardar, ler } from './arquivos';
 import { lerCampos, type ComSessao } from './pedido';
 import {
@@ -39,6 +40,8 @@ const STATUS = {
   sem_permissao: 403,
   datas_invalidas: 400,
   pessoas_invalidas: 400,
+  link_obrigatorio: 400,
+  link_nao_usado: 400,
   limite_de_reservas: 409,
   limite_de_anexos: 409,
   espaco_da_viagem: 409,
@@ -78,9 +81,23 @@ type ErroDeDados =
   | 'datas_invalidas'
   | 'hora_inexistente'
   | 'texto_longo'
-  | 'pessoas_invalidas';
+  | 'pessoas_invalidas'
+  | 'link_obrigatorio'
+  | 'link_nao_usado'
+  | ErroDoLink;
 
-const CAMPOS = ['tipo', 'titulo', 'inicio', 'fim', 'origem', 'destino', 'localizador', 'detalhes', 'pessoas'] as const;
+const CAMPOS = [
+  'tipo',
+  'titulo',
+  'inicio',
+  'fim',
+  'origem',
+  'destino',
+  'localizador',
+  'detalhes',
+  'pessoas',
+  'mapsLink',
+] as const;
 const TEXTOS = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX } as const;
 // Folga para um texto longo demais ainda receber texto_longo, e não corpo_invalido.
 const CORPO_RESERVA_MAX = 60_000;
@@ -146,6 +163,20 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
     }
     dados.pessoas = pessoas as string[];
   }
+  if (corpo.mapsLink !== undefined) {
+    if (corpo.mapsLink !== null && typeof corpo.mapsLink !== 'string') return 'corpo_invalido';
+    const link = corpo.mapsLink?.trim() || null;
+    if (link !== null && dados.tipo && regraDoLink(dados.tipo) === 'nao_usa') return 'link_nao_usado';
+    dados.lugar = null;
+    if (link !== null) {
+      // O ponto gravado é sempre o lido aqui.
+      const lido = lerLinkDoMaps(link);
+      if ('erro' in lido) return lido.erro;
+      dados.lugar = { link, lat: lido.lat, lng: lido.lng };
+    }
+  }
+  // Na edição, o tipo ou o link que faltam no pedido são os gravados: quem confere é o UPDATE (reservas.ts).
+  if (criando && !dados.lugar && regraDoLink(dados.tipo!) === 'obrigatorio') return 'link_obrigatorio';
   return dados;
 }
 

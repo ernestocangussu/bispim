@@ -17,7 +17,8 @@ import {
   type Reserva,
 } from './api';
 import { Confirmacao } from './camadas';
-import { diferencas, FormReserva, reservaTem, type DadosCompletos } from './FormReserva';
+import { ComoChegar } from './ComoChegar';
+import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type DestinoDeFoco } from './ui';
@@ -82,6 +83,7 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
     if (valor !== null) corpo[campo] = valor;
   }
   if (d.pessoas.length > 0) corpo.pessoas = d.pessoas;
+  if (d.mapsLink !== null) corpo.mapsLink = d.mapsLink;
   return corpo;
 }
 
@@ -140,12 +142,14 @@ export function Reservas(props: LeituraReservas) {
   /**
    * Roda uma escrita. Com a resposta perdida, ou 404, a lista é relida antes de mostrar erro: `conferir` diz se o
    * que se queria já está feito. Com 403, a tela estava velha: mostra o erro, fecha o que estava aberto e relê.
+   * `noCampo` mostra no formulário a recusa que é de um campo dele; com true, o erro geral não aparece.
    * true: a escrita valeu (ou a releitura mostrou que valeu).
    */
   async function escrever(
     acao: () => Promise<unknown>,
     conferir: ((l: Reserva[]) => boolean) | null,
     semResposta: string = textos.viagem.semResposta,
+    noCampo?: RecusarNoCampo,
   ): Promise<boolean> {
     try {
       await acao();
@@ -177,6 +181,7 @@ export function Reservas(props: LeituraReservas) {
         if (!(e instanceof ErroRespostaPerdida)) setPedido(null);
         return false;
       }
+      if (e instanceof ErroApi && noCampo?.(e.codigo)) return false;
       erro(mensagemDe(e));
       if (e instanceof ErroApi && e.status === 403) {
         setPedido(null);
@@ -213,7 +218,7 @@ export function Reservas(props: LeituraReservas) {
     );
   }
 
-  function salvar(dados: DadosCompletos) {
+  function salvar(dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) {
     const editando = modo?.tipo === 'editar' ? modo.reserva : undefined;
     void rodar(async () => {
       erro(null);
@@ -228,6 +233,8 @@ export function Reservas(props: LeituraReservas) {
               const lida = l.find((r) => r.id === editando.id);
               return lida !== undefined && reservaTem(lida, mudou);
             },
+            undefined,
+            recusarNoCampo,
           );
           if (!ok) return;
         }
@@ -240,6 +247,7 @@ export function Reservas(props: LeituraReservas) {
           },
           null,
           tr.semRespostaCriar,
+          recusarNoCampo,
         );
         if (!ok) return;
         focar = novoId ? `editar-reserva-${novoId}` : null;
@@ -465,6 +473,7 @@ export function Reservas(props: LeituraReservas) {
             </p>
             <p className="mini">{tr.cadastradaPor(nomeDe(r.criadoPor))}</p>
           </div>
+          <ComoChegar reserva={r} />
 
           {r.anexos.length > 0 && (
             <ul className="anexos">

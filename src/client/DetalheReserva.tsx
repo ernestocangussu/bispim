@@ -3,6 +3,7 @@ import { textos } from '../shared/textos';
 import { AnexosNoIphone } from './AnexosNoIphone';
 import type { PessoaReserva, Reserva } from './api';
 import { Camada } from './camadas';
+import { ComoChegar } from './ComoChegar';
 import { duracaoDaReserva } from './datas';
 import { pontasDaReserva } from './horarioReserva';
 import { Icone } from './icones';
@@ -82,6 +83,8 @@ export function DetalheReserva({ reserva: r, aoFechar, ...anexos }: Props) {
           <h3 className="serifa">{r.titulo}</h3>
           {trajeto && <p className="leve">{trajeto}</p>}
         </header>
+
+        <ComoChegar reserva={r} emLinha />
 
         {r.localizador && <Localizador key={r.localizador} codigo={r.localizador} />}
 
