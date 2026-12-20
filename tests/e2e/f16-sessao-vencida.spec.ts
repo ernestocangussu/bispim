@@ -74,7 +74,7 @@ for (const como of ['sem recarregar', 'recarregando'] as const)
       await tituloDaViagem(page, 'Praia Secreta');
       await vencer(page, m, como);
       await expect(page.locator('body')).not.toContainText(/Praia Secreta|Passeio Secreto/);
-      const lidas = m.contar(/^GET \/api\/viagens\/praia/);
+      const lidas = m.contarEnviados(/^GET \/api\/viagens\/praia/);
       await vigiarTela(page);
       await page.getByTestId('entrar').click();
       await expect(page.getByTestId('status')).toHaveText('Conectado como Bia');
@@ -87,13 +87,13 @@ for (const como of ['sem recarregar', 'recarregando'] as const)
       const v = await vistos(page);
       expect(v.mensagens, 'mensagens que apareceram').toEqual([]);
       expect(v.caminhos.slice(1).join(), 'endereços depois de entrar').not.toContain('praia');
-      expect(m.contar(/^GET \/api\/viagens\/praia/), 'pediu a viagem da Ana').toBe(lidas);
+      expect(m.contarEnviados(/^GET \/api\/viagens\/praia/), 'pediu a viagem da Ana').toBe(lidas);
       // Recarregar continua limpo.
       await page.reload();
       await expect(page.getByTestId('status')).toHaveText('Conectado como Bia');
       await page.waitForTimeout(400);
       await expect(page.getByTestId('erro')).toHaveCount(0);
-      expect(m.contar(/^GET \/api\/viagens\/praia/)).toBe(lidas);
+      expect(m.contarEnviados(/^GET \/api\/viagens\/praia/)).toBe(lidas);
     });
 
     test(`P130: ${caminho}: sessão vencida (${como}) e entra a mesma conta → o endereço e a tela são mantidos`, async ({
@@ -146,7 +146,7 @@ test('P130: a sessão vence de novo, com a outra conta, e volta a primeira → d
   await tituloDaViagem(page, 'Serra da Bia');
   await vencer(page, m, 'sem recarregar');
   s.quem = 'ana';
-  const lidas = m.contar(/^GET \/api\/viagens\/serra/);
+  const lidas = m.contarEnviados(/^GET \/api\/viagens\/serra/);
   await vigiarTela(page);
   await page.getByTestId('entrar').click();
   await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
@@ -154,7 +154,7 @@ test('P130: a sessão vence de novo, com a outra conta, e volta a primeira → d
   await page.waitForTimeout(500);
   expect((await vistos(page)).mensagens).toEqual([]);
   await expect(page.locator('body')).not.toContainText('Serra da Bia');
-  expect(m.contar(/^GET \/api\/viagens\/serra/)).toBe(lidas);
+  expect(m.contarEnviados(/^GET \/api\/viagens\/serra/)).toBe(lidas);
 });
 
 test('P130: recarregar mais de uma vez com a sessão vencida não faz o app esquecer de quem era o endereço', async ({
@@ -299,12 +299,12 @@ test('P130: controle: Sair e entrar de novo com a mesma conta continua na raiz (
   await page.getByTestId('sair').click();
   await naEntrada(page);
   expect(endereco(page)).toBe('/admin');
-  const lidas = m.contar(LISTA);
+  const lidas = m.contarEnviados(LISTA);
   await page.getByTestId('entrar').click();
   await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
   await page.waitForTimeout(400);
   expect(endereco(page)).toBe('/admin');
-  expect(m.contar(LISTA)).toBe(lidas);
+  expect(m.contarEnviados(LISTA)).toBe(lidas);
 });
 
 test('P130: sem sessão desde o começo, ninguém vê a viagem do endereço antes de entrar', async ({ page }) => {
@@ -352,13 +352,13 @@ test.describe('P130, voltar: as entradas da conta anterior no histórico', () =>
     const achados: string[] = [];
     let voltas = 0;
     const passo = async (rotulo: string, delta: -1 | 1) => {
-      const lidas = m.contar(/^\w+ \/api\/viagens\/praia/);
+      const lidas = m.contarEnviados(/^\w+ \/api\/viagens\/praia/);
       await page.evaluate((d) => setTimeout(() => history.go(d)), delta).catch(() => undefined);
       await page.waitForTimeout(500);
       if (!page.url().startsWith('http')) return false;
       await expect(page.getByTestId('status')).toHaveText(/^Conectado como /);
       if (!pode.includes(endereco(page))) achados.push(`${rotulo}: endereço ${endereco(page)}`);
-      if (m.contar(/^\w+ \/api\/viagens\/praia/) !== lidas) achados.push(`${rotulo}: pediu a viagem da Ana`);
+      if (m.contarEnviados(/^\w+ \/api\/viagens\/praia/) !== lidas) achados.push(`${rotulo}: pediu a viagem da Ana`);
       for (const id of ['erro', 'aviso', 'detalhe-reserva'])
         if (await page.getByTestId(id).count()) achados.push(`${rotulo}: ${id}`);
       const titulo = page.getByTestId('titulo-viagem');

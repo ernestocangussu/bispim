@@ -103,9 +103,9 @@ function erroDaCerimonia(erro: unknown): ErroConta {
   return new ErroConta(textos.erros.passkeyNaoFuncionou);
 }
 
-/** Sessão atual, ou null sem sessão. */
-export async function buscarUsuario(): Promise<Usuario | null> {
-  const resposta = await chamar('/api/me', { cache: 'no-store' });
+/** Sessão atual, ou null sem sessão. `sinal` interrompe a leitura, inclusive a do corpo da resposta. */
+export async function buscarUsuario(sinal?: AbortSignal): Promise<Usuario | null> {
+  const resposta = await chamar('/api/me', { cache: 'no-store', signal: sinal });
   if (resposta.status === 401) return null;
   return json<Usuario>(resposta);
 }

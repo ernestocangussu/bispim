@@ -81,6 +81,8 @@ export function App() {
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // A ação falhou, a mensagem já está na tela, e só falta reler a sessão. `ocupado` continua valendo.
+  const [relendo, setRelendo] = useState(false);
   const [convite, setConvite] = useState<string | null>(lerConviteDaUrl);
   // O cadastro recusou o convite: quem o reservou pode já ter conta, e entrar conclui.
   const [conviteRecusado, setConviteRecusado] = useState(false);
@@ -136,7 +138,9 @@ export function App() {
   // filhas pedirem qualquer coisa: a resposta atrasada de um pedido feito antes de sair, ou de antes de a conta
   // mudar, chega a um ouvinte que já não vale, e é ignorada.
   const usuarioId = estado.tipo === 'pronto' ? (estado.usuario?.id ?? null) : null;
+  const contaNaTela = useRef(usuarioId);
   useLayoutEffect(() => {
+    contaNaTela.current = usuarioId;
     if (usuarioId === null) return;
     guardarUltimaConta(usuarioId);
     saindo.current = false;
@@ -238,14 +242,18 @@ export function App() {
       setConviteRecusado(e instanceof ErroConviteInvalido);
       // A tela estava desatualizada: mostra a sessão que existe. Sem resposta, fica como está.
       if (e instanceof ErroJaConectado || e instanceof ErroSessaoMudou) {
-        const usuario = await buscarUsuario().catch(() => undefined);
+        setRelendo(true);
+        const usuario = await buscarUsuario(AbortSignal.timeout(10_000)).catch(() => undefined);
         if (usuario !== undefined) {
           largarEnderecoDeOutra(usuario, mensagemDe(e));
+          // Com a folha fechada durante a releitura, a mensagem pode ter saído da tela: a conta não troca calada.
+          if (contaNaTela.current !== null && contaNaTela.current !== usuario?.id) mensagens.erro(mensagemDe(e));
           setEstado({ tipo: 'pronto', usuario });
         }
       }
       return false;
     } finally {
+      setRelendo(false);
       setOcupado(false);
     }
   }
@@ -371,6 +379,7 @@ export function App() {
               rota={rota}
               principal={principal}
               ocupado={ocupado}
+              relendo={relendo}
               executar={executar}
               aoSair={sairDaConta}
               aoTrocarNome={trocarNome}

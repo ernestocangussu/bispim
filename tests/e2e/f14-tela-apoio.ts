@@ -129,6 +129,18 @@ export class Mundo {
   contar(casa: RegExp): number {
     return this.chamadas.filter((c) => casa.test(`${c.metodo} ${c.caminho}`)).length;
   }
+  private enviados: string[] = [];
+  /** Anota o que a página envia. Já chamada por simularF14 e simularF03. */
+  ouvir(page: Page): void {
+    page.on('request', (r) => void this.enviados.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  }
+  /**
+   * Quantos pedidos a página enviou, tenham chegado ou não. Para conferir que ela não pede mais nada: um pedido de antes,
+   * ainda a caminho, chega depois e pareceria novo em `contar` (I01).
+   */
+  contarEnviados(casa: RegExp): number {
+    return this.enviados.filter((c) => casa.test(c)).length;
+  }
   corpos(casa: RegExp): unknown[] {
     return this.chamadas.filter((c) => casa.test(`${c.metodo} ${c.caminho}`)).map((c) => c.corpo);
   }
@@ -176,17 +188,16 @@ export class Mundo {
    * Spec, "Conta esperada": nas rotas listadas, com sessão, X-Conta ausente ou diferente da conta da sessão → 409
    * conta_mudou, depois da sessão (401) e antes do corpo e da permissão, sem tocar no estado. Comparação exata; mais de
    * um valor conta como diferente. Devolve a resposta 409 ou null (segue).
-   * A sessão pode acabar ou mudar enquanto o cabeçalho é lido: vale a de depois da leitura. Sem ela, o pedido segue, e
-   * quem responde trata como sem sessão (401 sem_sessao nas rotas que a exigem), como o servidor.
+   * Síncrona de propósito (I01): entre registrar o pedido e gravar não há espera, ou o teste conferiria no meio. Sem
+   * sessão, o pedido segue, e quem responde trata (401 sem_sessao nas rotas que a exigem), como o servidor.
    */
-  async contaMudou(req: Request): Promise<Resp> {
+  contaMudou(req: Request): Resp {
     if (!this.conferirConta || !this.eu) return null;
     const metodo = req.method();
     const caminho = new URL(req.url()).pathname;
     if (!comConta({ metodo, caminho })) return null;
-    const conta = await req.headerValue('x-conta');
-    const eu = this.eu as Pessoa | null;
-    if (!eu || conta === eu.id) return null;
+    const conta = req.headers()['x-conta'] ?? null;
+    if (conta === this.eu.id) return null;
     this.contaRecusada.push({ chave: `${metodo} ${caminho}`, conta });
     return { status: 409, json: { erro: 'conta_mudou' } };
   }
@@ -334,7 +345,7 @@ export class Mundo {
     }
     this.chamadas.push({ metodo, caminho: pathname, corpo });
     for (const g of this.comportas) if (g.casa.test(chave)) await g.abrir;
-    const recusa = await this.contaMudou(req);
+    const recusa = this.contaMudou(req);
     if (recusa) return rota.fulfill({ status: recusa.status, json: recusa.json });
     const i = this.regras.findIndex((r) => r.vezes > 0 && r.casa.test(chave));
     const regra = i >= 0 ? this.regras[i] : undefined;
@@ -355,6 +366,7 @@ export class Mundo {
 export async function simularF14(page: Page, preparo?: (m: Mundo) => void): Promise<Mundo> {
   const m = new Mundo();
   preparo?.(m);
+  m.ouvir(page);
   await page.route('**/api/**', (r) => m.tratar(r));
   await page.addInitScript(() => {
     const w = window as unknown as { __copiado?: string; __compartilhado?: unknown[] };
@@ -450,7 +462,7 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
 export async function abrirViagem(page: Page, v: ViagemSim, admin: boolean | 'grupo' = false): Promise<void> {
   await page.goto(`${admin ? '/admin/viagens' : '/viagens'}/${v.id}${admin === 'grupo' ? '/grupo' : ''}`);
   await expect(page.getByTestId('titulo-viagem')).toHaveText(v.nome);
-  if (!admin) await irParaGrupo(page);
+  if (admin !== true) await irParaGrupo(page);
 }
 
 /** O diálogo de confirmação aberto (F16: `alertdialog`, no lugar do painel em linha). */

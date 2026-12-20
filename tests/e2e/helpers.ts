@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { test as base, expect, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { abrirConta, guardarCodigo } from './f16-navegar';
+import { atrasarNavegador, lerAtraso, sorteadorDoTeste } from './i01-atraso';
 
 const exec = promisify(execFile);
 
@@ -35,6 +36,26 @@ export const test = base.extend({
   extraHTTPHeaders: async ({}, use) => {
     await use({ 'CF-Connecting-IP': ipAleatorio() });
   },
+  // I01 (E2E_ATRASO_MS): sem a variável, o navegador fica como veio.
+  browser: [
+    async ({ browser }, use) => {
+      const maximo = lerAtraso(process.env.E2E_ATRASO_MS);
+      if (maximo > 0) {
+        let atual = { teste: '', sortear: sorteadorDoTeste('', '', 0) };
+        atrasarNavegador(browser, () => {
+          const info = base.info();
+          // Os testes com passkey usam o servidor de verdade.
+          if (info.project.name.startsWith('chromium-passkey')) return null;
+          const teste = [info.project.name, ...info.titlePath, info.repeatEachIndex, info.retry].join(' > ');
+          if (atual.teste !== teste)
+            atual = { teste, sortear: sorteadorDoTeste(process.env.E2E_ATRASO_SEMENTE ?? '', teste, maximo) };
+          return atual.sortear;
+        });
+      }
+      await use(browser);
+    },
+    { scope: 'worker' },
+  ],
 });
 export { expect };
 

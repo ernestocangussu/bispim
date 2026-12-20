@@ -393,6 +393,7 @@ export class MundoF03 extends Mundo {
 export async function simularF03(page: Page, preparo?: (m: MundoF03) => void): Promise<MundoF03> {
   const m = new MundoF03();
   preparo?.(m);
+  m.ouvir(page);
   await page.route('**/api/**', (r) => m.tratar(r));
   // Guarda o que a página entrega ao XMLHttpRequest (o corpo do envio), para conferir os bytes sem depender da rede.
   await page.addInitScript(() => {

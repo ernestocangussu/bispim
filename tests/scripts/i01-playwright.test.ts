@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RAIZ } from './oficina.ts';
 
-// I01: C10 (BASE_URL só local), C11 (falha intermitente deixa o CI vermelho) e C18 (rastro da falha), com o Playwright num processo filho.
+// I01: C10 (BASE_URL só local), C23 (atraso inválido), C11 (falha intermitente deixa o CI vermelho) e C18 (rastro da falha), com o Playwright num processo filho.
 
 const CLI = path.join(RAIZ, 'node_modules/@playwright/test/cli.js');
 const temp = mkdtempSync(path.join(tmpdir(), 'bispim-playwright-'));
@@ -82,6 +82,28 @@ describe('C10: BASE_URL externo', { timeout: 60_000 }, () => {
     } finally {
       servidor.close();
     }
+  });
+});
+
+describe('C23: E2E_ATRASO_MS', { timeout: 60_000 }, () => {
+  it('C23: valor inválido para antes de listar qualquer teste; válido, vazio ou ausente lista todos', async () => {
+    const invalidos = ['-1', '1001', '80ms', '1.5'];
+    const validos = [{ E2E_ATRASO_MS: '80' }, { E2E_ATRASO_MS: '' }, {}] as Record<string, string>[];
+    const rs = await Promise.all(
+      [...invalidos.map((E2E_ATRASO_MS) => ({ E2E_ATRASO_MS })), ...validos].map((env) =>
+        playwright(['--list'], RAIZ, env),
+      ),
+    );
+    rs.forEach((r, i) => {
+      if (i < invalidos.length) {
+        expect(r.codigo, invalidos[i]).toBe(1);
+        expect(r.saida, invalidos[i]).toMatch(/E2E_ATRASO_MS só aceita um inteiro de 0 a 1000/);
+        expect(r.saida, invalidos[i]).not.toMatch(/\.spec\.ts/);
+      } else {
+        expect(r.codigo, r.saida.slice(0, 500)).toBe(0);
+        expect(r.saida).toMatch(/\.spec\.ts/);
+      }
+    });
   });
 });
 

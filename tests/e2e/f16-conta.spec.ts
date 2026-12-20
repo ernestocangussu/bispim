@@ -4,7 +4,7 @@ import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { Mundo, SEM_REDE, simularF14, type Pessoa, type Resp } from './f14-tela-apoio';
 import { CODIGO, descoberto, gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect, test } from './helpers';
-import { abrirConta, abrirEdicao, fecharCamada, irParaGrupo } from './f16-navegar';
+import { abrirConta, abrirEdicao, abrirLista, fecharCamada, irParaGrupo } from './f16-navegar';
 
 // F16: a conta no avatar (C5), Sair (C6, C39), copiar e compartilhar tardios (C7) e o código na tela (C35).
 // API simulada. Com o servidor e o passkey de verdade: f16-conta.passkey.spec.ts.
@@ -602,6 +602,118 @@ test.describe('C35: código de recuperação na tela', () => {
     // Interface: enquanto uma ação está em curso, o diálogo não fecha. O código aparece.
     await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
   });
+
+  // I01 (P175): "Gerar código" falhou, e a sessão ainda está sendo relida.
+  const FALHAS = {
+    '500': { status: 500, json: { erro: 'interno' } },
+    '409': { status: 409, json: { erro: 'outra_conta' } },
+    'sem rede': SEM_REDE,
+  } satisfies Record<string, Resp>;
+  /** Gera o código com falha e para na mensagem, com GET /api/me preso; `soltar` deixa a releitura terminar. */
+  const falharAoGerar = async (page: Page, falha: keyof typeof FALHAS, onde: 'viagem' | 'lista' = 'viagem') => {
+    const { m, r, bia } = await montar(page);
+    if (onde === 'lista') await abrirLista(page, m);
+    else {
+      await page.goto('/viagens/praia');
+      await pronta(page);
+    }
+    await abrirConta(page);
+    const releituras = m.contar(/^GET \/api\/me$/);
+    const soltar = m.segurar(/^GET \/api\/me$/);
+    r.falhas = [FALHAS[falha]];
+    await page.getByTestId('gerar-codigo').click();
+    await descoberto(page.getByTestId('erro'), 'erro ao gerar');
+    // Prova que a releitura está mesmo presa. Sem rede, o app não relê (esclarecimento 1).
+    if (falha !== 'sem rede') await expect.poll(() => m.contar(/^GET \/api\/me$/)).toBe(releituras + 1);
+    return { m, bia, soltar };
+  };
+
+  for (const [falha, indice] of [
+    ['500', 0],
+    ['500', 1],
+    ['500', 2],
+    ['500', 3],
+    ['409', 0],
+    ['sem rede', 0],
+  ] as const) {
+    const [como, sair] = SAIDAS[indice]!;
+    test(`I01 C22: gerar falha (${falha}) e a sessão ainda está sendo relida: ${como} fecha a folha, sem confirmação`, async ({
+      page,
+    }) => {
+      const { soltar } = await falharAoGerar(page, falha);
+      const endereco = page.url();
+      await sair(page);
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+      expect(page.url()).toBe(endereco);
+      soltar();
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+      await pronta(page);
+    });
+  }
+
+  for (const quem of ['outra conta', 'nenhuma conta'] as const)
+    test(`I01, esclarecimento 3: a folha já foi fechada e a releitura traz ${quem} → a mensagem da falha reaparece`, async ({
+      page,
+    }) => {
+      // Na lista: numa viagem da Ana, a mensagem de viagem indisponível para a Bia entra logo depois, no lugar desta.
+      const { m, bia, soltar } = await falharAoGerar(page, '500', 'lista');
+      const mensagem = await page.getByTestId('erro').innerText();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
+      m.entrarComo(quem === 'outra conta' ? bia : null);
+      soltar();
+      await expect(page.getByTestId('status')).toHaveText(quem === 'outra conta' ? 'Conectado como Bia' : 'Sem sessão');
+      await expect(page.getByTestId('erro')).toHaveText(mensagem);
+      await descoberto(page.getByTestId('erro'), 'mensagem da falha');
+      await expect(page.locator('body')).not.toContainText('Praia Secreta');
+    });
+
+  test('I01 C24: a releitura da sessão nunca responde → em até 10 s os botões voltam, com a mensagem na tela', async ({
+    page,
+  }) => {
+    await falharAoGerar(page, '500');
+    const mensagem = await page.getByTestId('erro').innerText();
+    const botoes = ['sair', 'gerar-codigo'];
+    for (const id of botoes) await expect(page.getByTestId(id), `${id}: travado durante a releitura`).toBeDisabled();
+    // Os 10 s contam do início da releitura; a folga é do esclarecimento 4.
+    await expect(page.getByTestId('sair')).toBeEnabled({ timeout: 12_000 });
+    for (const id of botoes) await expect(page.getByTestId(id), id).toBeEnabled();
+    await expect(page.getByTestId('erro')).toHaveText(mensagem);
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+    await pronta(page);
+    // E funcionam: gerar de novo dá certo.
+    await page.getByTestId('gerar-codigo').click();
+    await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
+  });
+
+  test('I01: durante o próprio pedido de gerar, Esc, voltar, tocar fora e X não fecham a folha', async ({ page }) => {
+    const { r } = await montar(page);
+    r.falhas = [FALHAS['500']];
+    let pedidos = 0;
+    let soltar!: () => void;
+    const solto = new Promise<void>((ok) => (soltar = ok));
+    await page.route('**/api/recuperacao/codigo', async (rota) => {
+      pedidos++;
+      await solto;
+      return rota.fallback();
+    });
+    await page.goto('/viagens/praia');
+    await pronta(page);
+    await abrirConta(page);
+    await page.getByTestId('gerar-codigo').click();
+    await expect.poll(() => pedidos).toBe(1);
+    for (const [como, sair] of SAIDAS) {
+      // O X pode estar desligado: o toque da pessoa chega nele do mesmo jeito.
+      if (como === 'X') await page.getByTestId('fechar-folha').click({ force: true });
+      else await sair(page);
+      await expect(page.getByTestId('folha'), como).toBeVisible();
+    }
+    // Se algum deles tivesse fechado a folha com atraso, a mensagem não apareceria dentro dela.
+    soltar();
+    await expect(page.getByTestId('folha').getByTestId('erro')).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/viagens/praia');
+    expect(pedidos).toBe(1);
+  });
 });
 
 test.describe('C39: Sair em /viagens/X e entrar com outra conta', () => {
@@ -634,7 +746,7 @@ test.describe('C39: Sair em /viagens/X e entrar com outra conta', () => {
       const { mensagens, caminhos } = await vistos(page);
       expect(mensagens).toEqual([]);
       expect(caminhos.join()).not.toContain('praia');
-      const lidas = m.contar(/^GET \/api\/viagens\/praia/);
+      const lidas = m.contarEnviados(/^GET \/api\/viagens\/praia/);
       // Voltar, dentro do mesmo documento, não leva a Bia ao endereço da Ana.
       for (let i = 0; i < 2; i++) {
         await page.evaluate(() => history.back());
@@ -644,7 +756,7 @@ test.describe('C39: Sair em /viagens/X e entrar com outra conta', () => {
         await expect.soft(page.getByTestId('erro'), `voltar ${i + 1}: mensagem`).toHaveCount(0);
         await expect(page.locator('body')).not.toContainText('Praia Secreta');
       }
-      expect.soft(m.contar(/^GET \/api\/viagens\/praia/), 'pediu a viagem da Ana').toBe(lidas);
+      expect.soft(m.contarEnviados(/^GET \/api\/viagens\/praia/), 'pediu a viagem da Ana').toBe(lidas);
     });
 
   test('C39: sair mantém o ?convite= (esclarecimento 7), e a outra conta vê o convite, sem mensagem da viagem anterior', async ({
