@@ -60,7 +60,7 @@ export function motivosParaRecusar(estado: EstadoPublicacao): string[] {
  */
 export const CHECKS_EXIGIDOS = ['checagem', 'api', 'tela'];
 
-/** Nome do check de uma parte da suíte de tela: `tela 1/4`. */
+/** Nome do check de uma parte da suíte de tela: `tela 1/8`. */
 const PARTE_DE_TELA = /^tela \d+\/\d+$/;
 
 /**

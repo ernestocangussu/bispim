@@ -281,23 +281,32 @@ function guardaResultados(yml: string): boolean {
 const yml = readFileSync(path.join(RAIZ, '.github/workflows/testes.yml'), 'utf8');
 
 describe('C17: testes.yml', () => {
-  const SHARD = '--shard=${{ matrix.parte }}/4';
+  const SHARD = '--shard=${{ matrix.parte }}/8';
+  const MATRIZ = '[1, 2, 3, 4, 5, 6, 7, 8]';
   const API = '        run: npm run test:unit\n';
 
   it('C17: matriz de 1 a N com o mesmo N no nome e no --shard, e nenhum job esconde falha', () => {
     expect(problemasDoWorkflow(yml)).toEqual([]);
   });
 
+  it('C25: são exatamente 8 partes', () => {
+    // O C17 aceita qualquer N coerente; aqui o N é fixo.
+    const partes = jobsDe(yml).find((j) => j.id === 'tela-partes')!;
+    expect(/^ {8}parte: (.*)$/m.exec(partes.bloco)?.[1]).toBe(MATRIZ);
+    expect(partes.nome).toBe('tela ${{ matrix.parte }}/8');
+    expect(partes.bloco.split(SHARD)).toHaveLength(2);
+  });
+
   it.each([
-    ['falta a última parte', '[1, 2, 3, 4]', '[1, 2, 3]'],
-    ['falta uma parte do meio', '[1, 2, 3, 4]', '[1, 2, 4]'],
-    ['parte repetida', '[1, 2, 3, 4]', '[1, 2, 3, 3]'],
-    ['começa no zero', '[1, 2, 3, 4]', '[0, 1, 2, 3]'],
-    ['parte a mais', '[1, 2, 3, 4]', '[1, 2, 3, 4, 5]'],
-    ['exclude na matriz', '[1, 2, 3, 4]\n', '[1, 2, 3, 4]\n        exclude:\n          - parte: 4\n'],
-    ['outro N no nome', 'name: tela ${{ matrix.parte }}/4', 'name: tela ${{ matrix.parte }}/5'],
-    ['outro N no --shard', SHARD, '--shard=${{ matrix.parte }}/5'],
-    ['parte fixa no --shard', SHARD, '--shard=1/4'],
+    ['falta a última parte', MATRIZ, '[1, 2, 3, 4, 5, 6, 7]'],
+    ['falta uma parte do meio', MATRIZ, '[1, 2, 3, 5, 6, 7, 8]'],
+    ['parte repetida', MATRIZ, '[1, 2, 3, 4, 5, 6, 7, 7]'],
+    ['começa no zero', MATRIZ, '[0, 1, 2, 3, 4, 5, 6, 7]'],
+    ['parte a mais', MATRIZ, '[1, 2, 3, 4, 5, 6, 7, 8, 9]'],
+    ['exclude na matriz', `${MATRIZ}\n`, `${MATRIZ}\n        exclude:\n          - parte: 8\n`],
+    ['outro N no nome', 'name: tela ${{ matrix.parte }}/8', 'name: tela ${{ matrix.parte }}/4'],
+    ['outro N no --shard', SHARD, '--shard=${{ matrix.parte }}/4'],
+    ['parte fixa no --shard', SHARD, '--shard=1/8'],
     ['sem --shard', ` -- ${SHARD}`, ''],
   ])('C17, controle: %s → acusa as partes', (_caso, de, para) => {
     expect(yml.split(de), 'o trecho aparece uma vez').toHaveLength(2);
