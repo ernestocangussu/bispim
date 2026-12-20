@@ -374,7 +374,7 @@ test.describe('Topo: "Suas viagens"', () => {
   }) => {
     const m = await montar(page);
     await page.goto('/viagens/praia/reservas');
-    await page.getByTestId('aba-grupo').click();
+    await irParaGrupo(page);
     await naAba(page, 'grupo');
     const lidas = m.contar(viagemGet('praia'));
     await abrirSuas(page);

@@ -1,4 +1,5 @@
 import { codificacaoDoFormato, convitePorToken, gerarConvitePeloComando, prepararBanco, TEM_BANCO } from './helpers';
+import { avisoDoAtraso } from './i01-atraso';
 
 /**
  * Roda uma vez por execução, depois de o servidor de testes subir e antes de qualquer teste:
@@ -8,6 +9,8 @@ import { codificacaoDoFormato, convitePorToken, gerarConvitePeloComando, prepara
  *    não escreverem no banco enquanto o servidor atende outros testes (ver helpers.prepararBanco).
  */
 export default async function globalSetup() {
+  const aviso = avisoDoAtraso(process.env);
+  if (aviso) console.log(aviso);
   if (!TEM_BANCO) return;
   const c = await gerarConvitePeloComando();
   const linha = await convitePorToken(c.token);

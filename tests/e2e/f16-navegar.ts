@@ -24,6 +24,15 @@ export async function esperarAcaoAcabar(page: Page): Promise<void> {
   await expect(page.locator('button[aria-disabled="true"]')).toHaveCount(0);
 }
 
+/**
+ * Espera a leitura do que está à vista terminar: até lá a tela diz "Carregando…" (no Grupo, até chegarem os convites e a
+ * viagem relida com eles) ou "Carregando reservas…". Antes disso, mudar os dados do servidor ou contar pedidos pega a
+ * leitura que ainda está a caminho (I01).
+ */
+export async function esperarLeitura(page: Page): Promise<void> {
+  await expect(page.getByText(/^Carregando.*…$/).filter({ visible: true })).toHaveCount(0);
+}
+
 /** Abre "Sua conta" pelo avatar (trocar nome, código de recuperação, Sair), se ainda não estiver aberta. */
 export async function abrirConta(page: Page): Promise<void> {
   if (await page.getByTestId('folha').getByTestId('sair').isVisible()) return;
@@ -102,16 +111,18 @@ export async function abrirMembro(page: Page, id: string): Promise<void> {
   await expect(page.getByTestId('menu')).toBeVisible();
 }
 
-/** Vai à seção (computador) ou à aba (iPhone) Grupo da viagem aberta: membros, convites e, no iPhone, sair dela. */
+/**
+ * Vai à seção (computador) ou à aba (iPhone) Grupo da viagem aberta: membros, convites e, no iPhone, sair dela. Só
+ * termina com os convites lidos: ao entrar no Grupo, o iPhone relê a viagem junto com eles.
+ */
 export async function irParaGrupo(page: Page): Promise<void> {
-  if (new URL(page.url()).pathname.endsWith('/grupo')) {
-    await expect(page.getByTestId('lista-membros')).toBeVisible();
-    return;
+  if (!new URL(page.url()).pathname.endsWith('/grupo')) {
+    if (new URL(page.url()).pathname.startsWith('/admin')) await abrirBarra(page);
+    await page.getByTestId('aba-grupo').click();
+    await expect(page).toHaveURL(/\/grupo$/);
   }
-  if (new URL(page.url()).pathname.startsWith('/admin')) await abrirBarra(page);
-  await page.getByTestId('aba-grupo').click();
-  await expect(page).toHaveURL(/\/grupo$/);
   await expect(page.getByTestId('lista-membros')).toBeVisible();
+  await esperarLeitura(page);
 }
 
 /** Do endereço de uma viagem no iPhone para a lista, por "Suas viagens" no topo (navegação dentro do app). */

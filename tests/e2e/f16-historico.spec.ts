@@ -51,9 +51,9 @@ async function limpo(page: Page, m: Mundo, id: string, lidas: number, raiz: '/' 
     (await vistos(page)).mensagens.filter((t) => t.startsWith('erro')),
     `${onde}: mensagens`,
   ).toEqual([]);
-  expect(m.contar(new RegExp(`^GET /api/viagens/${id}`)), `${onde}: pedidos da viagem`).toBe(lidas);
+  expect(m.contarEnviados(new RegExp(`^GET /api/viagens/${id}`)), `${onde}: pedidos da viagem`).toBe(lidas);
 }
-const lidasDe = (m: Mundo, id: string) => m.contar(new RegExp(`^GET /api/viagens/${id}`));
+const lidasDe = (m: Mundo, id: string) => m.contarEnviados(new RegExp(`^GET /api/viagens/${id}`));
 
 /** Bia é membro da Praia, que é a próxima; `outra`: também criou a Serra, mais adiante. */
 function comoMembro(m: Mundo, outra = true) {

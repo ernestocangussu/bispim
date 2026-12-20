@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { prepararAtraso } from './tests/e2e/i01-atraso.ts';
 
 // Atenção: o projeto chromium-passkey-banco tem grep próprio (@escreve-banco); um -g na linha de comando não reduz os testes dele.
 
@@ -32,6 +33,9 @@ function baseUrlLocal(valor: string): string {
 }
 
 const baseURL = process.env.BASE_URL ? baseUrlLocal(process.env.BASE_URL) : 'http://localhost:8787';
+
+// E2E_ATRASO_MS inválida para aqui, antes de qualquer teste (I01, C23).
+prepararAtraso(process.env);
 
 const servidor = (comando: string, porta: number) => ({
   command: comando,

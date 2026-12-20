@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { type Ambiente, comConta, gravarPedidos, PERCURSOS } from './f14-conta-esperada-apoio';
 import { caminhoDo, Convites } from './f14-convite-simulado';
-import { Mundo, type Pessoa } from './f14-tela-apoio';
+import { Mundo } from './f14-tela-apoio';
 import { expect, test } from './helpers';
 import { abrirConta } from './f16-navegar';
 
@@ -61,13 +61,11 @@ async function montar(page: Page): Promise<{ a: Ambiente; m: Mundo }> {
   for (const padrao of ['**/api/convites/**', '**/api/auth/**', '**/api/recuperacao'])
     await ctx.route(padrao, (r) => cs.tratar(r));
   // A regra P64, registrada por último: o Playwright tenta primeiro a última rota.
-  await ctx.route('**/api/**', async (rota) => {
+  await ctx.route('**/api/**', (rota) => {
     const req = rota.request();
     if (!comConta({ metodo: req.method(), caminho: new URL(req.url()).pathname }) || !m.eu) return rota.fallback();
-    const conta = await req.headerValue('x-conta');
-    // A sessão pode ter acabado durante a leitura: aí quem responde é o Mundo, com 401.
-    const eu = m.eu as Pessoa | null;
-    if (eu && conta !== eu.id) return rota.fulfill({ status: 409, json: { erro: 'conta_mudou' } });
+    // Síncrona (I01): uma espera aqui falharia se a página fechasse no fim do teste.
+    if (req.headers()['x-conta'] !== m.eu.id) return rota.fulfill({ status: 409, json: { erro: 'conta_mudou' } });
     return rota.fallback();
   });
 

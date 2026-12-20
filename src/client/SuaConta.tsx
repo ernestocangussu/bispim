@@ -11,6 +11,8 @@ interface Props {
   usuario: Usuario;
   codigo: CodigoDaConta;
   ocupado: boolean;
+  /** A ação falhou, e a sessão está sendo relida: a folha já pode ser fechada; os botões esperam. */
+  relendo: boolean;
   /** Executa a ação, mostra o erro dela e relê a sessão. */
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   noComputador: boolean;
@@ -40,7 +42,7 @@ export function SuaConta(props: Props) {
       titulo={gerado === null ? textos.conta.titulo : textos.codigo.titulo}
       testid="folha"
       alca={!props.noComputador}
-      travada={ocupado}
+      travada={ocupado && !props.relendo}
       aoFechar={() => (gerado === null ? aoFechar() : setPerguntando(true))}
     >
       {gerado !== null ? (

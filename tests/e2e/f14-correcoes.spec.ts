@@ -794,9 +794,9 @@ test.describe('B5a: a releitura da lista falha na mesma página', () => {
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
     // A lista pedida já como Bia (X-Conta da Bia) falha; a pedida como Ana recebe 409 do Mundo.
     let derrubadas = 0;
-    await page.route('**/api/viagens', async (r) => {
+    await page.route('**/api/viagens', (r) => {
       const req = r.request();
-      if (req.method() === 'GET' && (await req.headerValue('x-conta')) === bia.id) {
+      if (req.method() === 'GET' && req.headers()['x-conta'] === bia.id) {
         derrubadas++;
         return r.abort('internetdisconnected');
       }

@@ -3,7 +3,7 @@ import { LISTA, simularF03, TIPOS_RESERVA, type MundoF03, type Ponta } from './f
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
-import { abrirConta, esperarParada, irParaGrupo } from './f16-navegar';
+import { abrirConta, esperarLeitura, esperarParada, irParaGrupo } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F16, PR 2a: aba Reservas do iPhone (C14, C19, C20, C22, B4) e a lista de anexos (abrir: f16-anexos.spec.ts). API simulada, nos três perfis.
@@ -50,6 +50,7 @@ async function abrir(page: Page, preparo: (m: MundoF03) => void = (m) => void ce
   await recuperacaoSimulada(page, true);
   await page.goto(caminho);
   await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+  await esperarLeitura(page);
   return m;
 }
 const detalhe = (page: Page) => page.getByTestId('detalhe-reserva');

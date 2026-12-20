@@ -168,7 +168,7 @@ export class Convites {
     }
     this.chamadas.push({ caminho: u.pathname, corpo: req.method() === 'GET' ? u.search : corpo });
     // aceitar (P64) e consultar com sessão (P69) conferem a conta esperada, como no Mundo.
-    const recusa = await this.m.contaMudou(req);
+    const recusa = this.m.contaMudou(req);
     if (recusa) return rota.fulfill({ status: recusa.status, json: recusa.json });
     const i = this.regras.findIndex((r) => r.vezes > 0 && r.caminho === u.pathname);
     const regra = i >= 0 ? this.regras[i]! : undefined;
