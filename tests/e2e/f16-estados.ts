@@ -8,19 +8,21 @@ import { gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
 import { abrirConta, abrirEdicao, abrirMembro, abrirOpcoes, irParaGrupo } from './f16-navegar';
 
-// F16: todas as telas dos PRs 1, 2a e 2b, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
+// F16: todas as telas dos PRs 1 e 2, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
 
 async function cena(page: Page, caminho: string, opcoes: { membro?: boolean; temCodigo?: boolean } = {}) {
   const m = await simularF03(page, (m: MundoF03) => {
     const ana = m.pessoa('Ana Clara', 'ana');
     const bia = m.pessoa('Bia', 'bia');
-    const v = m.viagem({ id: 'v1', nome: 'Férias na praia', criador: ana, outros: [bia] });
+    // Longe de hoje: com a viagem em andamento, o Roteiro guarda os dias que passaram, e a reserva sairia da tela.
+    const datas = { dataInicio: '2031-01-10', dataFim: '2031-01-20' };
+    const v = m.viagem({ id: 'v1', nome: 'Férias na praia', criador: ana, outros: [bia], ...datas });
     m.viagem({ id: 'v2', nome: 'Serra', criador: bia, outros: [ana], dataInicio: '2025-01-01', dataFim: '2025-01-05' });
     const r = m.reserva(v, ana, {
       id: 'r1',
       titulo: 'Museu de arte',
       tipo: 'evento',
-      inicio: { local: '2027-01-12T10:00', fuso: 'America/Sao_Paulo' },
+      inicio: { local: '2031-01-12T10:00', fuso: 'America/Sao_Paulo' },
       localizador: 'ABC123',
       detalhes: 'Levar documento',
     });
@@ -146,16 +148,27 @@ export const NOVOS: Estado[] = [
     },
   },
   {
+    nome: 'iPhone, Roteiro durante a viagem, com nomes longos e os dias anteriores',
+    async abrir(page) {
+      // 13/01/2027, o 4º dia: "A seguir", hotel no topo do dia 15, dias vazios no fim e os anteriores abertos.
+      await page.clock.setFixedTime(new Date('2027-01-13T12:00:00-03:00'));
+      await cenaIphone(page, '/viagens/v1');
+      await expect(page.getByTestId('a-seguir')).toBeVisible();
+      await page.getByTestId('dias-anteriores').click();
+      await expect(page.getByTestId('reserva-r1')).toBeAttached();
+    },
+  },
+  {
     nome: 'iPhone, Reservas com nomes longos e todos os tipos',
     async abrir(page) {
-      await cenaIphone(page, '/viagens/v1');
+      await cenaIphone(page, '/viagens/v1/reservas');
       await expect(page.getByTestId('reserva-r1')).toBeVisible();
     },
   },
   {
     nome: 'iPhone, filtro sem resultado',
     async abrir(page) {
-      await cena(page, '/viagens/v1', { temCodigo: true });
+      await cena(page, '/viagens/v1/reservas', { temCodigo: true });
       await page.getByTestId('filtro-hospedagem').click();
       await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
     },
@@ -163,7 +176,7 @@ export const NOVOS: Estado[] = [
   {
     nome: 'iPhone, viagem sem reservas',
     async abrir(page) {
-      await cenaIphone(page, '/viagens/v1', false);
+      await cenaIphone(page, '/viagens/v1/reservas', false);
       await expect(page.getByTestId('reservas')).toContainText(/computador/);
     },
   },

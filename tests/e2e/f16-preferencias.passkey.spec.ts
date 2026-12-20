@@ -26,7 +26,7 @@ async function montar(page: Page, preferencias: { name: string; value: string }[
     m.entrarComo(ana);
   });
   await recuperacaoSimulada(page, true);
-  await page.goto('/viagens/v1');
+  await page.goto('/viagens/v1/reservas');
   await expect(page.getByTestId('reserva-r1')).toBeVisible();
 }
 
@@ -63,6 +63,11 @@ const opacidadeDoFundo = (page: Page, id: string) =>
 async function percorrer(page: Page, medir: (onde: string) => Promise<void>) {
   await esperarParada(page);
   await medir('Reservas');
+  // 2c: a contagem sobre a capa e a faixa de dias.
+  await page.getByTestId('aba-roteiro').click();
+  await expect(page.getByTestId('contagem')).toBeVisible();
+  await esperarParada(page);
+  await medir('Roteiro');
   await page.getByTestId('trocar-viagem').click();
   await expect(page.getByTestId('folha')).toBeVisible();
   await esperarParada(page);
@@ -82,6 +87,7 @@ test('P126: "Reduzir transparência": nenhum vidro no topo, na barra, nas folhas
     expect(await comVidro(page), onde).toEqual([]);
     for (const id of ['trocar-viagem', 'abrir-conta', 'aba-grupo'])
       expect(await opacidadeDoFundo(page, id), `${onde}: fundo de ${id}`).toBe(1);
+    if (onde === 'Roteiro') expect(await opacidadeDoFundo(page, 'contagem'), 'fundo da contagem').toBe(1);
   });
   expect(await opacidadeDoFundo(page, 'transferir-bia'), 'fundo do menu').toBe(1);
 

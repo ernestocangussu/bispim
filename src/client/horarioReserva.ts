@@ -23,7 +23,8 @@ export function tituloDoDia(dia: string): string {
   return textos.reservas.dia(textos.reservas.diasDaSemana[semana.getUTCDay()]!, formatarData(dia));
 }
 
-const horaComSigla = (p: PontaReserva) => `${p.local.slice(11, 16)} ${siglaDoFuso(p.fuso, p.utc)}`;
+/** "11:00 BRT". Só para ponta com hora. */
+export const horaComSigla = (p: PontaReserva) => `${p.local.slice(11, 16)} ${siglaDoFuso(p.fuso, p.utc)}`;
 
 /**
  * Horário local de cada ponta com a sigla do fuso, ex.: "22:00 BRT → 11:00 WET +1". O "+n" aparece quando o fim cai

@@ -2,13 +2,21 @@ import type { Page } from '@playwright/test';
 import { LISTA, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { irNoApp } from './f14-conta-esperada-apoio';
 import { respostaDe, liberarEEsperar, vigiarTela, vistos } from './f14-correcoes-apoio';
-import { SEM_REDE, VIAGENS, viagemGet } from './f14-tela-apoio';
+import { Mundo, SEM_REDE, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { alcancavel, descoberto, recuperacaoSimulada, rolagem } from './f16-apoio';
-import { abrirConta, abrirMembro, esperarParada, fecharCamada, irParaGrupo, voltarALista } from './f16-navegar';
+import {
+  abrirConta,
+  abrirMembro,
+  esperarLeitura,
+  esperarParada,
+  fecharCamada,
+  irParaGrupo,
+  voltarALista,
+} from './f16-navegar';
 import { expect, test } from './helpers';
 
-// F16, PR 2a: abas Reservas e Grupo (C41), endereços e histórico do `?reserva=`, B5, "Suas viagens" no topo, menu de cada
-// pessoa e B6. API simulada, nos três perfis. O conteúdo da aba Reservas: f16-reservas.spec.ts.
+// F16, PRs 2a e 2c: abas Roteiro, Reservas e Grupo (C41), endereços e histórico do `?reserva=`, B5, "Suas viagens" no topo, menu de cada
+// pessoa e B6. API simulada, nos três perfis. O conteúdo das abas: f16-roteiro.spec.ts e f16-reservas.spec.ts.
 
 test.use({ serviceWorkers: 'block' });
 
@@ -46,12 +54,20 @@ const endereco = (page: Page) => {
   return u.pathname + u.search;
 };
 const aoEndereco = (page: Page, c: string) => expect.poll(() => endereco(page)).toBe(c);
-/** A aba à vista: a outra fica escondida, e não ausente (esclarecimento 3). */
-async function naAba(page: Page, qual: 'reservas' | 'grupo') {
-  const outra = qual === 'reservas' ? 'grupo' : 'reservas';
-  await expect(page.getByTestId(`aba-${qual}`)).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId(`aba-${outra}`)).not.toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('reservas')).toBeVisible({ visible: qual === 'reservas' });
+type Aba = 'roteiro' | 'reservas' | 'grupo';
+/**
+ * A aba à vista. Entre Roteiro e Reservas, que mostram as mesmas reservas, só a lista da aba à vista existe na página; o
+ * Grupo fica escondido, e não ausente (2c, item 2).
+ */
+async function naAba(page: Page, qual: Aba) {
+  for (const a of ['roteiro', 'reservas', 'grupo'] as const) {
+    const aba = expect(page.getByTestId(`aba-${a}`), `aba-${a}`);
+    if (a === qual) await aba.toHaveAttribute('aria-current', 'page');
+    else await aba.not.toHaveAttribute('aria-current', 'page');
+  }
+  for (const a of ['roteiro', 'reservas'] as const)
+    await expect(page.getByTestId(a), a).toHaveCount(a === qual ? 1 : 0);
+  if (qual !== 'grupo') await expect(page.getByTestId(qual)).toBeVisible();
   await expect(page.getByTestId('lista-membros')).toBeVisible({ visible: qual === 'grupo' });
 }
 const marcar = (page: Page) => page.evaluate(() => void ((window as unknown as { __mesma: boolean }).__mesma = true));
@@ -61,17 +77,16 @@ const historico = (page: Page) => page.evaluate(() => history.length);
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C41: abas', () => {
   for (const [caminho, aba] of [
-    ['/viagens/praia', 'reservas'],
+    ['/viagens/praia', 'roteiro'],
     ['/viagens/praia/reservas', 'reservas'],
     ['/viagens/praia/grupo', 'grupo'],
   ] as const)
-    test(`C41: ${caminho}: link direto e recarregar mostram ${aba}; a aba Roteiro não aparece`, async ({ page }) => {
+    test(`C41: ${caminho}: link direto e recarregar mostram ${aba}`, async ({ page }) => {
       await montar(page);
       await page.goto(caminho);
       for (let i = 0; i < 2; i++) {
         await titulo(page, 'Praia');
         await naAba(page, aba);
-        await expect(page.getByTestId('aba-roteiro')).toHaveCount(0);
         expect(endereco(page)).toBe(caminho);
         if (i === 0) await page.reload();
       }
@@ -102,21 +117,30 @@ test.describe('C41: abas', () => {
     await page.goForward();
     await naAba(page, 'grupo');
     expect(await mesmaPagina(page)).toBe(true);
-    expect(m.contar(LISTA), 'trocar de aba não relê as reservas').toBe(1);
+    await page.waitForTimeout(300);
+    expect(m.contarEnviados(LISTA), 'trocar de aba não relê as reservas').toBe(1);
   });
 
-  test('Esclarecimento 4: em /viagens/:id, tocar em aba-reservas substitui a entrada; tocar de novo não cria outra', async ({
+  test('2c, item 1: em /viagens/:id está o Roteiro; tocar em aba-reservas cria uma entrada, e tocar de novo não cria outra; aba-roteiro leva a /viagens/:id', async ({
     page,
   }) => {
     await montar(page);
     await page.goto('/viagens/praia');
-    await naAba(page, 'reservas');
+    await naAba(page, 'roteiro');
     const n = await historico(page);
+    await page.getByTestId('aba-roteiro').click();
+    await naAba(page, 'roteiro');
+    expect(await historico(page), 'tocar na aba já aberta').toBe(n);
     await page.getByTestId('aba-reservas').click();
     await aoEndereco(page, '/viagens/praia/reservas');
     await page.getByTestId('aba-reservas').click();
     await naAba(page, 'reservas');
-    expect(await historico(page)).toBe(n);
+    expect(await historico(page)).toBe(n + 1);
+    await page.getByTestId('aba-roteiro').click();
+    await aoEndereco(page, '/viagens/praia');
+    await naAba(page, 'roteiro');
+    await page.goBack();
+    await naAba(page, 'reservas');
   });
 
   test('C41: cada aba mantém a sua rolagem, pela barra e pelo voltar', async ({ page }) => {
@@ -147,21 +171,23 @@ test.describe('C41: abas', () => {
     await expect.poll(y, 'Reservas, pelo voltar').toBe(nasReservas);
   });
 
-  for (const aba of ['reservas', 'grupo'] as const)
+  for (const aba of ['roteiro', 'reservas', 'grupo'] as const)
     test(`C41: ${aba}: a barra está sempre à vista e, com a página no fim, não cobre o último item`, async ({
       page,
     }) => {
       await montar(page);
-      await page.goto(`/viagens/praia/${aba}`);
+      await page.goto(aba === 'roteiro' ? '/viagens/praia' : `/viagens/praia/${aba}`);
       await titulo(page, 'Praia');
-      const ultimo =
-        aba === 'reservas'
-          ? page.getByTestId('abrir-reserva-r20')
-          : page.getByTestId('lista-membros').locator('li').last();
+      const ultimo = {
+        roteiro: page.locator('[data-testid^="dia-2"]').last(),
+        reservas: page.getByTestId('abrir-reserva-r20'),
+        grupo: page.getByTestId('lista-membros').locator('li').last(),
+      }[aba];
       await expect(ultimo).toBeAttached();
       for (const f of [0, 0.5, 1]) {
         await rolagem(page, f === 1 ? Infinity : f * 800);
-        for (const a of ['aba-reservas', 'aba-grupo']) await alcancavel(page.getByTestId(a), `${a}, rolagem ${f}`);
+        for (const a of ['aba-roteiro', 'aba-reservas', 'aba-grupo'])
+          await alcancavel(page.getByTestId(a), `${a}, rolagem ${f}`);
       }
       await alcancavel(page.getByTestId('atualizar'), 'atualizar');
       await descoberto(page.getByText(/Atualizado às/), 'hora da leitura');
@@ -237,7 +263,7 @@ test.describe('Endereço e histórico do detalhe (?reserva=)', () => {
     await naAba(page, 'grupo');
   });
 
-  for (const aba of ['', '/reservas', '/grupo'])
+  for (const aba of ['', '/reservas', '/grupo'] as const)
     for (const como of ['X', 'Esc'])
       test(`Link direto em /viagens/:id${aba}?reserva=: abre o detalhe; ${como} só limpa o endereço, sem sair do app`, async ({
         page,
@@ -246,16 +272,14 @@ test.describe('Endereço e histórico do detalhe (?reserva=)', () => {
         await page.goto(`/viagens/praia${aba}?reserva=r1`);
         await expect(detalhe(page)).toContainText('Passeio 1');
         await titulo(page, 'Praia');
-        await expect(page.getByTestId(aba === '/grupo' ? 'aba-grupo' : 'aba-reservas')).toHaveAttribute(
-          'aria-current',
-          'page',
-        );
+        const qual = ({ '': 'roteiro', '/reservas': 'reservas', '/grupo': 'grupo' } as const)[aba]!;
+        await expect(page.getByTestId(`aba-${qual}`)).toHaveAttribute('aria-current', 'page');
         const n = await historico(page);
         if (como === 'X') await page.getByTestId('fechar-detalhe').click();
         else await page.keyboard.press('Escape');
         await expect(detalhe(page)).toHaveCount(0);
         await aoEndereco(page, `/viagens/praia${aba}`);
-        await naAba(page, aba === '/grupo' ? 'grupo' : 'reservas');
+        await naAba(page, qual);
         expect(await historico(page)).toBe(n);
         await page.waitForTimeout(300);
         await expect(detalhe(page)).toHaveCount(0);
@@ -294,7 +318,7 @@ test.describe('Endereço e histórico do detalhe (?reserva=)', () => {
       test(`B5: ${aba}?reserva= ${rotulo} → a tela sem detalhe, ${id ? 'com a mensagem de não encontrada, ' : ''}e o endereço limpo`, async ({
         page,
       }) => {
-        await montar(page);
+        const m = await montar(page);
         await page.goto(`/viagens/praia${aba}?reserva=${id}`);
         await titulo(page, 'Praia');
         await aoEndereco(page, `/viagens/praia${aba}`);
@@ -308,7 +332,10 @@ test.describe('Endereço e histórico do detalhe (?reserva=)', () => {
         // Recarregar não repete a mensagem: o endereço já está limpo.
         await page.reload();
         await titulo(page, 'Praia');
-        await expect(page.getByTestId('reserva-r1')).toBeAttached();
+        // Com as reservas relidas. No Grupo a lista delas não existe na página (2c, item 2).
+        await expect.poll(() => m.contar(LISTA)).toBe(2);
+        await esperarLeitura(page);
+        if (aba === '/reservas') await expect(page.getByTestId('reserva-r1')).toBeAttached();
         await expect(page.getByTestId('erro')).toHaveCount(0);
       });
 
@@ -360,7 +387,7 @@ test.describe('Topo: "Suas viagens"', () => {
     await expect(page.locator('dialog[open]')).toHaveCount(0);
     await aoEndereco(page, '/viagens/serra');
     await expect(page.getByTestId('trocar-viagem')).toContainText('Serra');
-    await naAba(page, 'reservas');
+    await naAba(page, 'roteiro');
     await expect(page.getByTestId('reserva-daserra')).toBeVisible();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
     await page.goBack();
@@ -376,13 +403,15 @@ test.describe('Topo: "Suas viagens"', () => {
     await page.goto('/viagens/praia/reservas');
     await irParaGrupo(page);
     await naAba(page, 'grupo');
-    const lidas = m.contar(viagemGet('praia'));
+    const lidas = m.contarEnviados(viagemGet('praia'));
+    expect(lidas).toBeGreaterThan(0);
     await abrirSuas(page);
     await folha(page).getByTestId('viagem-praia').click();
     await expect(page.locator('dialog[open]')).toHaveCount(0);
     await aoEndereco(page, '/viagens/praia/grupo');
     await naAba(page, 'grupo');
-    expect(m.contar(viagemGet('praia'))).toBe(lidas);
+    await page.waitForTimeout(300);
+    expect(m.contarEnviados(viagemGet('praia'))).toBe(lidas);
     // O voltar seguinte é o da aba: a folha não deixou entrada.
     await page.goBack();
     await aoEndereco(page, '/viagens/praia/reservas');
@@ -420,10 +449,10 @@ test.describe('Topo: "Suas viagens"', () => {
       await expect(page.getByTestId('trocar-viagem')).toBeFocused();
     });
 
-  test('A conta continua no avatar, nas duas abas', async ({ page }) => {
+  test('A conta continua no avatar, nas três abas', async ({ page }) => {
     await montar(page);
-    for (const aba of ['reservas', 'grupo']) {
-      await page.goto(`/viagens/praia/${aba}`);
+    for (const aba of ['', '/reservas', '/grupo']) {
+      await page.goto(`/viagens/praia${aba}`);
       await titulo(page, 'Praia');
       await abrirConta(page);
       for (const id of ['editar-meu-nome', 'sair']) await expect(page.getByTestId(id), `${aba}: ${id}`).toBeVisible();
@@ -628,7 +657,7 @@ test.describe('B6: nomes longos', () => {
 test('C41: o Grupo sem rede nos convites avisa, sem tirar os membros; as Reservas seguem', async ({ page }) => {
   const m = await montar(page);
   m.regra(/^GET .*\/convites$/, SEM_REDE, 'resposta', 9);
-  await page.goto('/viagens/praia');
+  await page.goto('/viagens/praia/reservas');
   await expect(page.getByTestId('reserva-r1')).toBeVisible();
   await irParaGrupo(page);
   await expect(
@@ -640,4 +669,8 @@ test('C41: o Grupo sem rede nos convites avisa, sem tirar os membros; as Reserva
   await expect(page.getByTestId('membro-bia')).toBeVisible();
   await page.getByTestId('aba-reservas').click();
   await expect(page.getByTestId('reserva-r1')).toBeVisible();
+});
+
+test('P182: controle: contarEnviados sem ouvir(page) lança erro, em vez de dizer 0', () => {
+  expect(() => new Mundo().contarEnviados(/./)).toThrow(/ouvir/);
 });

@@ -7,6 +7,7 @@ import { diaCurto } from './datas';
 import { horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { abrirReserva, fecharReserva, useLocal } from './rota';
+import { RoteiroNoIphone, type MemoriaDoRoteiro } from './RoteiroNoIphone';
 import { Botao, seletorDe, useFoco, useTrava } from './ui';
 import { useReservas, type LeituraReservas } from './useReservas';
 
@@ -57,20 +58,25 @@ function Linha({ reserva: r }: { reserva: Reserva }) {
 }
 
 interface Props extends LeituraReservas {
-  /** A aba Reservas está à vista. Fora dela, a lista e o filtro continuam guardados. */
-  visivel: boolean;
+  /** A aba à vista. No Grupo, nada da lista aparece, mas ela e o que a pessoa escolheu nas outras continuam guardados. */
+  aba: 'roteiro' | 'reservas' | 'grupo';
+  viagem: { dataInicio: string; dataFim: string };
+  /** A viagem está sendo lida: a aba à vista também a mostra. */
+  lendoViagem: boolean;
 }
 
 /**
- * Aba Reservas do iPhone: a lista por tipo, com filtros, e o detalhe pelo `?reserva=` do endereço. Só para ler: criar,
- * editar, anexar e excluir são do computador.
+ * As reservas no iPhone, lidas uma vez para as duas abas: o Roteiro, dia a dia, e Reservas, por tipo e com filtros. O
+ * detalhe abre pelo `?reserva=` do endereço. Só para ler: criar, editar, anexar e excluir são do computador.
  */
-export function ReservasNoIphone({ visivel, ...leitura }: Props) {
+export function ReservasNoIphone({ aba, viagem, lendoViagem, ...leitura }: Props) {
   const raiz = useRef<HTMLElement>(null);
   const pedirFoco = useFoco(raiz);
   const { ocupado, rodar } = useTrava();
-  const { lista, falhou, desatualizada, reler } = useReservas(leitura);
+  const { lista, falhou, desatualizada, lendo, reler } = useReservas(leitura);
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
+  const [anterioresAbertos, setAnterioresAbertos] = useState(false);
+  const tocado = useRef<MemoriaDoRoteiro['tocado']['current']>(null);
   const [tentativas] = useState(() => new Map<string, number>());
   const aberta = useLocal().reserva;
   const reserva = lista?.find((r) => r.id === aberta);
@@ -117,7 +123,7 @@ export function ReservasNoIphone({ visivel, ...leitura }: Props) {
         <p className="leve">{tr.carregando}</p>
       );
     }
-    const grupos = reservasPorTipo(lista, filtro);
+    const grupos = aba === 'reservas' ? reservasPorTipo(lista, filtro) : [];
     return (
       <>
         {desatualizada && (
@@ -132,6 +138,13 @@ export function ReservasNoIphone({ visivel, ...leitura }: Props) {
             <p className="nada-titulo">{tr.nenhuma}</p>
             <p>{tr.criadasNoComputador}</p>
           </div>
+        ) : aba === 'roteiro' ? (
+          <RoteiroNoIphone
+            viagem={viagem}
+            usuarioId={leitura.conta}
+            reservas={lista}
+            memoria={{ anterioresAbertos, abrirAnteriores: () => setAnterioresAbertos(true), tocado }}
+          />
         ) : (
           <>
             <div role="group" aria-label={tr.filtrar} className="filtros">
@@ -174,15 +187,19 @@ export function ReservasNoIphone({ visivel, ...leitura }: Props) {
 
   return (
     <>
-      <section
-        ref={raiz}
-        hidden={!visivel}
-        data-testid="reservas"
-        aria-label={tr.titulo}
-        className="pilha lista-reservas"
-      >
-        {conteudo()}
-      </section>
+      {/* Só a aba à vista existe na página: as duas mostram as mesmas reservas. */}
+      {aba !== 'grupo' && (
+        <section
+          key={aba}
+          ref={raiz}
+          data-testid={aba}
+          aria-label={textos.viagem.secoes[aba]}
+          aria-busy={lendoViagem || lendo || undefined}
+          className={aba === 'roteiro' ? 'roteiro' : 'pilha lista-reservas'}
+        >
+          {conteudo()}
+        </section>
+      )}
       {/* Fora da seção: vale também com a aba Grupo à vista (`/grupo?reserva=`). */}
       {reserva && (
         <DetalheReserva

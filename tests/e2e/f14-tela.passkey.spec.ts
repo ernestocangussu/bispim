@@ -586,7 +586,7 @@ test.describe('P135: a partir da viagem aberta sozinha', () => {
     // Voltar: da aba para a viagem; avançar, de volta ao Grupo.
     await ana.page.goBack();
     await expect(ana.page.getByTestId('titulo-viagem')).toHaveText(nome);
-    await expect(ana.page.getByTestId('reservas')).toBeVisible();
+    await expect(ana.page.getByTestId('roteiro')).toBeVisible();
     await ana.page.goForward();
     await expect(ana.page.getByTestId('lista-membros')).toBeVisible();
     expect(((await api(ana.page, 'GET', '/api/viagens')).json as unknown as unknown[]).length).toBe(1);

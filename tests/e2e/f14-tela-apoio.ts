@@ -129,16 +129,19 @@ export class Mundo {
   contar(casa: RegExp): number {
     return this.chamadas.filter((c) => casa.test(`${c.metodo} ${c.caminho}`)).length;
   }
-  private enviados: string[] = [];
+  /** null até `ouvir`. */
+  private enviados: string[] | null = null;
   /** Anota o que a página envia. Já chamada por simularF14 e simularF03. */
   ouvir(page: Page): void {
-    page.on('request', (r) => void this.enviados.push(`${r.method()} ${new URL(r.url()).pathname}`));
+    const enviados = (this.enviados ??= []);
+    page.on('request', (r) => void enviados.push(`${r.method()} ${new URL(r.url()).pathname}`));
   }
   /**
    * Quantos pedidos a página enviou, tenham chegado ou não. Para conferir que ela não pede mais nada: um pedido de antes,
-   * ainda a caminho, chega depois e pareceria novo em `contar` (I01).
+   * ainda a caminho, chega depois e pareceria novo em `contar` (I01). Sem `ouvir`, lança erro: daria sempre 0 (P182).
    */
   contarEnviados(casa: RegExp): number {
+    if (!this.enviados) throw new Error('contarEnviados sem ouvir(page): nada foi anotado');
     return this.enviados.filter((c) => casa.test(c)).length;
   }
   corpos(casa: RegExp): unknown[] {
@@ -432,7 +435,10 @@ export async function alturasDosControles(page: Page) {
   );
 }
 
-/** Nada passa da largura da tela e nenhum controle fica fora dela. */
+/**
+ * Nada passa da largura da tela e nenhum controle fica fora dela. Única exceção: os dias da faixa do Roteiro, que rola de
+ * lado de propósito (F16, 2c, item 11); no lugar deles, conta a própria faixa, que tem de caber na tela e rolar.
+ */
 export async function conferirDentroDaTela(page: Page, onde: string): Promise<void> {
   await esperarParada(page);
   const { width } = page.viewportSize()!;
@@ -446,7 +452,14 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
       const w = window.innerWidth;
       return [...document.querySelectorAll<HTMLElement>(seletor)]
         .filter(aparece)
-        .map((e) => [e.dataset.testid ?? e.tagName, e.getBoundingClientRect()] as const)
+        .map((e) => {
+          const id = e.dataset.testid ?? e.tagName;
+          if (!/^faixa-\d/.test(id)) return [id, e.getBoundingClientRect()] as const;
+          let area = e.parentElement;
+          while (area && !(/auto|scroll/.test(getComputedStyle(area).overflowX) && area.scrollWidth > area.clientWidth))
+            area = area.parentElement;
+          return [id, (area ?? e).getBoundingClientRect()] as const;
+        })
         .filter(([, r]) => r.left < -0.5 || r.right > w + 0.5)
         .map(([id]) => id);
     },

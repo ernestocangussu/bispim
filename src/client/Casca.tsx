@@ -8,7 +8,7 @@ import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
-import { antesDeMudar, caminhoDaSecao, useLocal, type Rota } from './rota';
+import { antesDeMudar, caminhoDaSecao, caminhoDaViagem, useLocal, type Rota } from './rota';
 import { SuaConta } from './SuaConta';
 import { SuasViagens } from './SuasViagens';
 import { Avatar, BotaoRedondo, Link, useMensagens } from './ui';
@@ -34,23 +34,24 @@ interface Props {
 
 const noop = () => {};
 
-type Aba = 'reservas' | 'grupo';
+const ICONE_DA_ABA = { roteiro: 'route', reservas: 'tickets', grupo: 'users' } as const;
+type Aba = keyof typeof ICONE_DA_ABA;
 
-/** Barra inferior do iPhone. A aba Roteiro entra quando tiver conteúdo; até lá, o endereço sem aba mostra Reservas. */
+/** Barra inferior do iPhone. O Roteiro é o endereço da viagem, sem aba. */
 function Abas({ viagem, atual }: { viagem: string; atual: Aba }) {
   return (
     <nav aria-label={textos.viagem.abas} className="abas">
       <div className="vidro">
-        {(['reservas', 'grupo'] as const).map((a) => (
+        {(['roteiro', 'reservas', 'grupo'] as const).map((a) => (
           <Link
             key={a}
-            para={caminhoDaSecao(viagem, a, false)}
+            para={a === 'roteiro' ? caminhoDaViagem(viagem, false) : caminhoDaSecao(viagem, a, false)}
             atual={a === atual ? 'page' : undefined}
             // Tocar na aba já aberta não é trocar de aba: voltar cairia na mesma tela.
             substituir={a === atual}
             data-testid={`aba-${a}`}
           >
-            <Icone nome={a === 'grupo' ? 'users' : 'tickets'} />
+            <Icone nome={ICONE_DA_ABA[a]} />
             {textos.viagem.secoes[a]}
           </Link>
         ))}
@@ -72,7 +73,7 @@ export function Casca(props: Props) {
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
 
   const viagem = rota.tipo === 'viagem' && !convite ? rota.id : null;
-  const aba: Aba = rota.tipo === 'viagem' && rota.secao === 'grupo' ? 'grupo' : 'reservas';
+  const aba: Aba = rota.tipo !== 'viagem' || rota.secao === 'geral' ? 'roteiro' : rota.secao;
   // O nome no topo: o da viagem lida ou, enquanto ela carrega, o da lista.
   const [lida, setLida] = useState<{ id: string; nome: string } | null>(null);
   const nomeDaViagem =
@@ -150,6 +151,13 @@ export function Casca(props: Props) {
     );
   }
 
+  const avisos = (
+    <>
+      <Mensagens />
+      {!convite && <AvisoDoCodigo codigo={codigo} comData={!contaAberta} aoAbrirConta={abrirConta} />}
+    </>
+  );
+
   return (
     <>
       <Page className={viagem === null ? '' : 'com-abas'}>
@@ -175,21 +183,21 @@ export function Casca(props: Props) {
           </BotaoRedondo>
         </header>
         <main ref={principal} tabIndex={-1} className="coluna">
-          <Mensagens />
-          {convite || (
+          {rota.tipo === 'viagem' && !convite ? (
+            <DetalheViagem
+              key={rota.id}
+              id={rota.id}
+              admin={false}
+              secao={aba}
+              avisos={avisos}
+              usuario={usuario}
+              aoMudar={noop}
+              aoLer={setLida}
+            />
+          ) : (
             <>
-              <AvisoDoCodigo codigo={codigo} comData={!contaAberta} aoAbrirConta={abrirConta} />
-              {rota.tipo === 'viagem' ? (
-                <DetalheViagem
-                  key={rota.id}
-                  id={rota.id}
-                  admin={false}
-                  secao={aba}
-                  usuario={usuario}
-                  aoMudar={noop}
-                  aoLer={setLida}
-                />
-              ) : (
+              {avisos}
+              {convite || (
                 <Inicio usuario={usuario} podeAbrir={props.podeAbrir} aoDecidirAbertura={props.aoDecidirAbertura} />
               )}
             </>

@@ -118,7 +118,7 @@ test('Aparência: no computador, o nome da viagem continua à vista, e os anexos
 test('Aparência 2: um bloco por tipo, com as linhas juntas; na linha, ícone, título, dia, horário, trajeto, clipe e seta', async ({
   page,
 }) => {
-  await abrir(page, '/viagens/praia');
+  await abrir(page, '/viagens/praia/reservas');
   // As duas do mesmo tipo: mesma lista, encostadas (um fio entre elas). Outro tipo: outro bloco.
   const lista = page.locator('ul').filter({ has: linha(page, 'ida') });
   await expect(lista.locator('li')).toHaveCount(2);
@@ -161,7 +161,7 @@ test('Aparência 2: no iphone-pro, a 4ª reserva aparece na primeira tela com t�
   page,
 }, info) => {
   test.skip(info.project.name !== 'iphone-pro', 'a meta da spec é deste aparelho');
-  await abrir(page, '/viagens/praia', (m) => {
+  await abrir(page, '/viagens/praia/reservas', (m) => {
     const { ana, praia } = cena(m);
     m.reservas = [];
     // A composição das imagens aceitas: 2 voos, 1 traslado e 1 hospedagem, todos com trajeto.
@@ -246,7 +246,7 @@ test('Aparência 3: o detalhe tem a alça, o título com serifa, início, seta e
 });
 
 test('Aparência 3: sem fim ou em hospedagem, o detalhe não mostra duração', async ({ page }) => {
-  await abrir(page, '/viagens/praia');
+  await abrir(page, '/viagens/praia/reservas');
   for (const [id, texto] of [
     ['museu', 'Museu'],
     ['hotel', 'Pousada'],
@@ -449,7 +449,7 @@ test('Aparência 6: viagem sem reservas e filtro sem resultado têm ícone, sem 
     expect(r.tracejadas, `${onde}: borda tracejada`).toBe(0);
     expect(r.icones, `${onde}: ícone`).toBe(1);
   };
-  const m = await abrir(page, '/viagens/praia', (m) => {
+  const m = await abrir(page, '/viagens/praia/reservas', (m) => {
     cena(m);
     m.reservas = m.reservas.filter((r) => r.tipo === 'voo');
   });
