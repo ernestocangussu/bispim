@@ -45,7 +45,11 @@ function cena(m: MundoF03) {
   m.entrarComo(ana);
   return { ana, bia, cris, praia };
 }
-async function abrir(page: Page, preparo: (m: MundoF03) => void = (m) => void cena(m), caminho = '/viagens/praia') {
+async function abrir(
+  page: Page,
+  preparo: (m: MundoF03) => void = (m) => void cena(m),
+  caminho = '/viagens/praia/reservas',
+) {
   const m = await simularF03(page, preparo);
   await recuperacaoSimulada(page, true);
   await page.goto(caminho);
@@ -521,13 +525,13 @@ test.describe('C22 e a lista de anexos', () => {
     expect(m.chamadas.length, 'nenhum pedido').toBe(pedidos);
     await expect(page.getByTestId('visor-anexo')).toHaveCount(0);
     await expect(detalhe(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/viagens\/praia\?reserva=voo$/);
+    await expect(page).toHaveURL(/\/viagens\/praia\/reservas\?reserva=voo$/);
   });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C38, C37: releitura com as telas novas', () => {
-  const comRelogio = async (page: Page, caminho = '/viagens/praia') => {
+  const comRelogio = async (page: Page, caminho = '/viagens/praia/reservas') => {
     await page.clock.install({ time: new Date('2027-01-11T12:00:00-03:00') });
     return abrir(page, undefined, caminho);
   };
@@ -554,7 +558,7 @@ test.describe('C38, C37: releitura com as telas novas', () => {
     await fora(page, 61, () => void (m.reservas = m.reservas.filter((r) => r.id !== 'voo')));
     await expect(detalhe(page)).toHaveCount(0);
     await descoberto(page.getByTestId('erro'), 'mensagem');
-    await expect(page).toHaveURL(/\/viagens\/praia$/);
+    await expect(page).toHaveURL(/\/viagens\/praia\/reservas$/);
     await expect(cartao(page, 'museu')).toBeVisible();
     await expect(cartao(page, 'voo')).toHaveCount(0);
     await expect(page.locator('dialog[open]')).toHaveCount(0);

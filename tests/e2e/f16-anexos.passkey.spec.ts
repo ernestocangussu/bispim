@@ -61,7 +61,7 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
     );
 
   const violacoes = await vigiarCsp(page);
-  await page.goto(`/viagens/${viagem}`);
+  await page.goto(`/viagens/${viagem}/reservas`);
   await controlada(page);
   await page.reload();
   await page.getByTestId(`abrir-reserva-${reserva}`).click();

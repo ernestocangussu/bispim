@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// F16, aparência do 2a (funções de src/client/datas.ts): dia curto, período por extenso e duração. O resultado não pode
-// depender do fuso do aparelho: tudo roda em cinco fusos. O Node relê process.env.TZ a cada troca.
+// F16, aparência do 2a (funções de src/client/datas.ts): dia curto, período por extenso e duração; e, do 2c, quanto falta
+// (C18). O resultado não pode depender do fuso do aparelho: tudo roda em sete fusos. O Node relê process.env.TZ a cada troca.
 
 interface Ponta {
   local: string;
@@ -15,10 +15,11 @@ interface Reserva {
 }
 // Caminho numa variável: o tsconfig dos testes de scripts não aceita o código da tela, e o TypeScript não o segue assim.
 const CAMINHO = new URL('../../src/client/datas.ts', import.meta.url).href;
-const { diaCurto, periodoPorExtenso, duracaoDaReserva } = (await import(CAMINHO)) as {
+const { diaCurto, periodoPorExtenso, duracaoDaReserva, tempoAte } = (await import(CAMINHO)) as {
   diaCurto(dia: string): string;
   periodoPorExtenso(inicio: string, fim: string): string;
   duracaoDaReserva(r: Reserva): string | null;
+  tempoAte(ms: number): string;
 };
 
 const original = process.env.TZ;
@@ -133,8 +134,37 @@ const DURACOES: [string, Reserva, string | null][] = [
   ],
 ];
 
+const [MIN, HORA, DIA] = [6e4, 36e5, 864e5];
+const FALTA: [string, number, string][] = [
+  ['nada', 0, '1 min'],
+  ['já passou', -5 * MIN, '1 min'],
+  ['1 ms', 1, '1 min'],
+  ['1 min certo', MIN, '1 min'],
+  ['1 min e 1 ms: arredonda para cima', MIN + 1, '2 min'],
+  ['45 min', 45 * MIN, '45 min'],
+  ['59 min', 59 * MIN, '59 min'],
+  ['59 min e 1 s vira hora', 59 * MIN + 1000, '1 h'],
+  ['1 h certa', HORA, '1 h'],
+  ['1 h e 1 ms', HORA + 1, '1 h 1 min'],
+  ['2 h 15 min', 2 * HORA + 15 * MIN, '2 h 15 min'],
+  ['2 h 14 min e 30 s', 2 * HORA + 14.5 * MIN, '2 h 15 min'],
+  ['23 h 59 min', DIA - MIN, '23 h 59 min'],
+  ['23 h 59 min e 1 ms: vira dia', DIA - MIN + 1, '1 dia'],
+  ['24 h certas', DIA, '1 dia'],
+  ['24 h 59 min: horas para baixo, sem a parte zero', DIA + 59 * MIN, '1 dia'],
+  ['25 h', DIA + HORA, '1 dia e 1 h'],
+  ['47 h', 47 * HORA, '1 dia e 23 h'],
+  ['47 h 59 min', 48 * HORA - MIN, '1 dia e 23 h'],
+  ['47 h 59 min e 1 s: vira 2 dias', 48 * HORA - MIN + 1000, '2 dias'],
+  ['48 h', 2 * DIA, '2 dias'],
+  ['2 dias e 5 h 30 min', 2 * DIA + 5.5 * HORA, '2 dias e 5 h'],
+  ['40 dias', 40 * DIA, '40 dias'],
+];
+
 for (const [tz, deslocamento] of [
   ['America/Sao_Paulo', 180],
+  ['Europe/London', 0],
+  ['Pacific/Auckland', -780],
   ['Europe/Lisbon', 0],
   ['Asia/Tokyo', -540],
   ['Pacific/Kiritimati', -840],
@@ -166,6 +196,9 @@ for (const [tz, deslocamento] of [
 
     for (const [nome, reserva, texto] of DURACOES)
       it(`duracaoDaReserva: ${nome} → ${texto ?? 'null'}`, () => expect(duracaoDaReserva(reserva)).toBe(texto));
+
+    for (const [nome, ms, texto] of FALTA)
+      it(`C18: tempoAte: ${nome} → "${texto}"`, () => expect(tempoAte(ms)).toBe(texto));
   });
 
 describe('F16, aparência: duracaoDaReserva por tipo', () => {

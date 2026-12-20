@@ -143,6 +143,15 @@ export const textos = {
   datas: {
     // Do domingo ao sábado, na ordem de getUTCDay.
     dias: ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'],
+    diasPorExtenso: [
+      'domingo',
+      'segunda-feira',
+      'terça-feira',
+      'quarta-feira',
+      'quinta-feira',
+      'sexta-feira',
+      'sábado',
+    ],
     meses: [
       'janeiro',
       'fevereiro',
@@ -157,12 +166,15 @@ export const textos = {
       'novembro',
       'dezembro',
     ],
-    diaCurto: (semana: string, dia: number, mes: string) => `${semana}, ${dia} de ${mes}`,
+    // "qui, 6 de mai" ou "quinta-feira, 6 de maio".
+    diaDaSemana: (semana: string, dia: number, mes: string) => `${semana}, ${dia} de ${mes}`,
     diaEMes: (dia: number, mes: string) => `${dia} de ${mes}`,
     comAno: (data: string, ano: number) => `${data} de ${ano}`,
     periodo: (inicio: string, fim: string) => `${inicio} a ${fim}`,
     horas: (h: number) => `${h} h`,
     minutos: (min: number) => `${min} min`,
+    quantosDias: (n: number) => (n === 1 ? '1 dia' : `${n} dias`),
+    diasEHoras: (dias: string, horas: string) => `${dias} e ${horas}`,
   },
   viagens: {
     titulo: 'Viagens',
@@ -238,8 +250,27 @@ export const textos = {
     opcoes: 'Opções da viagem',
     opcoesDe: (nome: string) => `Opções de ${nome}`,
     editar: 'Editar nome e datas',
-    secoes: { reservas: 'Reservas', grupo: 'Grupo' },
+    secoes: { roteiro: 'Roteiro', reservas: 'Reservas', grupo: 'Grupo' },
     abas: 'Seções da viagem',
+  },
+  roteiro: {
+    // Em partes, para a tela destacar o número.
+    faltam: (dias: number) => (dias === 1 ? (['Falta ', 1, ' dia'] as const) : (['Faltam ', dias, ' dias'] as const)),
+    diaDeTotal: (n: number, total: number) => ['Dia ', n, ` de ${total}`] as const,
+    encerrada: 'Viagem encerrada',
+    grupo: (quantasPessoas: string) => `Grupo: ${quantasPessoas}`,
+    mais: (n: number) => `+${n}`,
+    aSeguir: (tempo: string) => `A seguir, em ${tempo}`,
+    faixa: 'Dias da viagem',
+    comReservas: (dia: string) => `${dia}, com reservas`,
+    semReservas: (dia: string) => `${dia}, sem reservas`,
+    anteriores: (n: number) => (n === 1 ? 'Ver 1 dia anterior' : `Ver ${n} dias anteriores`),
+    hoje: (dia: string) => `${dia}, hoje`,
+    nadaNoDia: 'Nada marcado neste dia.',
+    semSaida: 'sem data de saída',
+    hospedagem: (titulo: string) => `Hospedagem: ${titulo}`,
+    saidaAs: (titulo: string, hora: string) => `${titulo}: saída às ${hora}`,
+    saidaNoDia: (titulo: string) => `${titulo}: saída neste dia`,
   },
   participar: {
     titulo: 'Convite para uma viagem',

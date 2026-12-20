@@ -31,6 +31,8 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
   const [falhou, setFalhou] = useState(false);
   // Uma escrita valeu (ou pode ter valido), mas a releitura não chegou.
   const [desatualizada, setDesatualizada] = useState(false);
+  // Leituras a caminho, com qualquer fim.
+  const [lendo, setLendo] = useState(0);
   const ultima = useRef(0);
   const aoPerder = useRef(aoPerderViagem);
   useEffect(() => {
@@ -40,14 +42,19 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
   /** Lê a lista. Uma leitura mais velha nunca sobrescreve uma mais nova. */
   const carregar = useCallback(async (): Promise<Reserva[]> => {
     const numero = ++ultima.current;
-    const lida = await listarReservas(conta, viagemId);
-    if (vivo.current && numero === ultima.current) {
-      setLista(lida);
-      setFalhou(false);
-      setDesatualizada(false);
-      aoLer(Date.now());
+    setLendo((n) => n + 1);
+    try {
+      const lida = await listarReservas(conta, viagemId);
+      if (vivo.current && numero === ultima.current) {
+        setLista(lida);
+        setFalhou(false);
+        setDesatualizada(false);
+        aoLer(Date.now());
+      }
+      return lida;
+    } finally {
+      setLendo((n) => n - 1);
     }
-    return lida;
   }, [conta, viagemId, vivo, aoLer]);
 
   // Relê quando os membros ou os papéis mudam: "saiu da viagem" e quem pode editar dependem deles (P112).
@@ -77,5 +84,8 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
 
   useImperativeHandle(ref, () => ({ reler }));
 
-  return { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder };
+  // A primeira leitura só sai depois do primeiro desenho.
+  const lendoAgora = lendo > 0 || (lista === null && !falhou);
+
+  return { lista, falhou, desatualizada, lendo: lendoAgora, setDesatualizada, carregar, reler, aoPerder };
 }

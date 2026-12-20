@@ -89,12 +89,14 @@ export async function comAnexos(page: Page, arquivos: Record<string, Buffer>) {
   const m = await simularF03(page, (m: MundoF03) => {
     const ana = m.pessoa('Ana', 'ana');
     const bia = m.pessoa('Bia', 'bia');
-    const v = m.viagem({ id: 'praia', nome: 'Praia', criador: ana, outros: [bia] });
+    // Longe de hoje: com a viagem em andamento, o Roteiro guarda os dias que passaram, e o voo sairia da tela.
+    const datas = { dataInicio: '2031-01-10', dataFim: '2031-01-20' };
+    const v = m.viagem({ id: 'praia', nome: 'Praia', criador: ana, outros: [bia], ...datas });
     const r = m.reserva(v, ana, {
       id: 'voo',
       tipo: 'voo',
       titulo: 'Ida do grupo',
-      inicio: { local: '2027-01-14T22:00', fuso: 'America/Sao_Paulo' },
+      inicio: { local: '2031-01-14T22:00', fuso: 'America/Sao_Paulo' },
     });
     for (const [nome, bytes] of Object.entries(arquivos)) ids[nome] = m.anexo(r, ana, nome, bytes).id;
     m.entrarComo(ana);

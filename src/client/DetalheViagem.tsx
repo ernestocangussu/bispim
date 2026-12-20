@@ -19,6 +19,7 @@ import {
   type Viagem,
 } from './api';
 import { Camada, Confirmacao } from './camadas';
+import { Capa } from './Capa';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
@@ -46,8 +47,10 @@ interface Props {
   id: string;
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
-  /** A seção (no iPhone, a aba) à vista. No iPhone, a outra aba continua montada: trocar não corta uma ação. */
-  secao: 'reservas' | 'grupo';
+  /** A seção (no iPhone, a aba) à vista. No iPhone, o Grupo continua montado: trocar de aba não corta uma ação. */
+  secao: 'roteiro' | 'reservas' | 'grupo';
+  /** No iPhone: mensagens e lembretes, no alto da tela ou, no Roteiro, logo abaixo da capa. */
+  avisos?: ReactNode;
   usuario: Usuario;
   /** A viagem mudou de um jeito que aparece na lista (nome, datas, membros, papel). */
   aoMudar: () => void;
@@ -138,7 +141,7 @@ function LinkDoConvite({
 }
 
 /** Uma viagem aberta: dados, membros, convites e as ações de cada papel. Use `key` com a conta e o id. */
-export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Props) {
+export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLer }: Props) {
   const { erro, aviso } = useMensagens();
   // A conta que esta tela mostra (P64): vai em todo pedido. Com `key` pela conta, não muda durante a vida da tela.
   const conta = usuario.id;
@@ -155,6 +158,9 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
   const [lidaEm, setLidaEm] = useState<number | null>(null);
   const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
+  // Leituras a caminho: da viagem (com ou sem os convites) e de tudo, em sequência.
+  const [lendo, setLendo] = useState(0);
+  const [relendoTudo, setRelendoTudo] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   // O menu aberto: o da viagem, ou o de um membro (o id).
   const [menu, setMenu] = useState<{ tipo: 'viagem' } | { tipo: 'membro'; id: string } | null>(null);
@@ -186,21 +192,26 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
   const carregar = useCallback(
     async (lerConvites = false): Promise<Atual> => {
       const numero = ++ultima.current;
-      const [viagem, convites] = await Promise.all([
-        abrirViagem(conta, id),
-        lerConvites || comConvitesAtual.current ? listarConvites(conta, id) : null,
-      ]);
-      const lido = { viagem, convites, convitesEmDia: convites !== null };
-      if (vivo.current && numero === ultima.current) {
-        setAtual((antes) => (convites ? lido : { ...lido, convites: antes?.convites ?? null }));
-        aoLerAtual.current?.(viagem);
-        setFalhou(false);
-        setDesatualizada(false);
-        setLidaEm(Date.now());
-        // Um link cancelado (um, todos, por remover, transferir ou desligar a opção) ou já usado não fica na tela.
-        if (convites) setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
+      setLendo((n) => n + 1);
+      try {
+        const [viagem, convites] = await Promise.all([
+          abrirViagem(conta, id),
+          lerConvites || comConvitesAtual.current ? listarConvites(conta, id) : null,
+        ]);
+        const lido = { viagem, convites, convitesEmDia: convites !== null };
+        if (vivo.current && numero === ultima.current) {
+          setAtual((antes) => (convites ? lido : { ...lido, convites: antes?.convites ?? null }));
+          aoLerAtual.current?.(viagem);
+          setFalhou(false);
+          setDesatualizada(false);
+          setLidaEm(Date.now());
+          // Um link cancelado (um, todos, por remover, transferir ou desligar a opção) ou já usado não fica na tela.
+          if (convites) setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
+        }
+        return lido;
+      } finally {
+        setLendo((n) => n - 1);
       }
-      return lido;
     },
     [conta, id, vivo],
   );
@@ -245,7 +256,8 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
 
   // Abriu a aba Grupo, e os convites não vieram na última leitura da viagem.
   const faltamConvites = atual !== null && comConvites && !atual.convitesEmDia;
-  useEffect(() => {
+  // useLayoutEffect: a aba já aparece com o sinal de que está lendo.
+  useLayoutEffect(() => {
     if (faltamConvites) void reler();
   }, [faltamConvites]);
 
@@ -370,7 +382,12 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
    * de tela desatualizada basta, e quem foi removido já está a caminho da lista.
    */
   async function relerTudo(): Promise<void> {
-    if ((await reler()) === 'ok' && vivo.current) await reservas.current?.reler();
+    setRelendoTudo(true);
+    try {
+      if ((await reler()) === 'ok' && vivo.current) await reservas.current?.reler();
+    } finally {
+      setRelendoTudo(false);
+    }
   }
 
   function atualizar() {
@@ -385,7 +402,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
   useReleitura(leitura, relerTudo);
 
   if (!atual) {
-    return falhou ? (
+    const semViagem = falhou ? (
       <Botao
         tipo="suave"
         onClick={() => {
@@ -397,6 +414,14 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
       </Botao>
     ) : (
       <p className="leve">{textos.viagens.carregando}</p>
+    );
+    if (admin) return semViagem;
+    return (
+      <>
+        {null}
+        {avisos}
+        <section aria-busy={lendo > 0 || !falhou || undefined}>{semViagem}</section>
+      </>
     );
   }
 
@@ -588,6 +613,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
   }
 
   const unico = v.membros.length === 1;
+  const noRoteiro = !admin && secao === 'roteiro';
   const doMembro = menu?.tipo === 'membro' ? v.membros.find((m) => m.id === menu.id) : undefined;
 
   const papelEConvites = (
@@ -774,9 +800,9 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
     </>
   );
 
-  return (
+  const corpo = (
     <div ref={raiz} className="pilha">
-      {cabecalho}
+      {noRoteiro ? null : cabecalho}
 
       {desatualizada && (
         <div data-testid="tela-desatualizada" role="status" className="cartao pilha-curta">
@@ -804,7 +830,9 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
       ) : (
         <ReservasNoIphone
           ref={reservas}
-          visivel={secao === 'reservas'}
+          aba={secao}
+          viagem={v}
+          lendoViagem={lendo > 0 || relendoTudo}
           viagemId={id}
           conta={conta}
           membros={v.membros}
@@ -818,7 +846,7 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
       {admin ? (
         secao === 'grupo' && grupo
       ) : (
-        <div hidden={secao !== 'grupo'} className="pilha">
+        <div hidden={secao !== 'grupo'} aria-busy={(secao === 'grupo' && lendo > 0) || undefined} className="pilha">
           {grupo}
         </div>
       )}
@@ -944,5 +972,13 @@ export function DetalheViagem({ id, admin, secao, usuario, aoMudar, aoLer }: Pro
 
       {pedido && confirmacaoDe(pedido)}
     </div>
+  );
+  if (admin) return corpo;
+  return (
+    <>
+      {noRoteiro ? <Capa viagem={v} titulo={titulo} /> : null}
+      {avisos}
+      {corpo}
+    </>
   );
 }

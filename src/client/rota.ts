@@ -2,7 +2,10 @@
 import { useSyncExternalStore } from 'react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 
-/** Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção. */
+/**
+ * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no iPhone, é o
+ * Roteiro, que não tem outro endereço.
+ */
 export type Secao = 'geral' | 'roteiro' | 'reservas' | 'grupo';
 
 export type Rota =

@@ -1,0 +1,163 @@
+import type { Page } from '@playwright/test';
+import { esperarParada } from './f16-navegar';
+
+// F16: medida de contraste pelos pixels, usada em f16-visual.spec.ts (C9) e em f16-roteiro.spec.ts (C34).
+
+export interface Medida {
+  o: string;
+  /** `data-testid` mais próximo, para saber de qual dos textos iguais é a medida. */
+  dono: string;
+  ratio: number;
+  minimo: number;
+  cor: string;
+  fundo: string;
+}
+
+/**
+ * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
+ * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
+ * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
+ * mais, 3:1; ícones 3:1.
+ */
+export async function contrastes(page: Page): Promise<Medida[]> {
+  await esperarParada(page);
+  const itens = await page.evaluate(() => {
+    const opacidade = (e: Element | null): number =>
+      e ? parseFloat(getComputedStyle(e).opacity) * opacidade(e.parentElement) : 1;
+    const desligado = (e: Element) => !!e.closest(':disabled, [aria-disabled="true"], [aria-hidden="true"]');
+    const noTopo = (e: Element, x: number, y: number) => {
+      const t = document.elementFromPoint(x, y);
+      return (
+        !!t && (t === e || e.contains(t) || (t.contains(e) && !(t instanceof HTMLDialogElement && !t.contains(e))))
+      );
+    };
+    type Item = {
+      o: string;
+      dono: string;
+      cor: string;
+      op: number;
+      minimo: number;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    };
+    const itens: Item[] = [];
+    const por = (e: Element, r: DOMRect, cor: string, minimo: number, o: string) => {
+      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+      if (r.width < 2 || r.height < 2 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
+        return;
+      if (!noTopo(e, x, y)) return;
+      const dono = e.closest<HTMLElement>('[data-testid]')?.dataset.testid ?? '';
+      itens.push({ o, dono, cor, op: opacidade(e), minimo, x: r.left, y: r.top, w: r.width, h: r.height });
+    };
+    const minimoDoTexto = (c: CSSStyleDeclaration) =>
+      Number(c.fontWeight) >= 600 || parseFloat(c.fontSize) >= 24 ? 3 : 4.5;
+    const textos = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (textos.nextNode()) {
+      const n = textos.currentNode;
+      const e = n.parentElement!;
+      if (!n.textContent?.trim() || desligado(e) || getComputedStyle(e).visibility === 'hidden') continue;
+      const faixa = document.createRange();
+      faixa.selectNodeContents(n);
+      for (const r of faixa.getClientRects())
+        por(e, r, getComputedStyle(e).color, minimoDoTexto(getComputedStyle(e)), n.textContent.trim().slice(0, 40));
+    }
+    for (const e of document.querySelectorAll<HTMLInputElement>('input, select, textarea')) {
+      if (desligado(e) || ['checkbox', 'radio', 'file'].includes(e.type)) continue;
+      const r = e.getBoundingClientRect();
+      const c = getComputedStyle(e);
+      const dentro = new DOMRect(r.left + 12, r.top + r.height / 2 - 8, Math.min(60, r.width - 24), 16);
+      por(
+        e,
+        dentro,
+        e.value ? c.color : getComputedStyle(e, '::placeholder').color,
+        minimoDoTexto(c),
+        `campo ${e.dataset.testid}`,
+      );
+    }
+    for (const e of document.querySelectorAll('svg')) {
+      const dono = e.closest('button, a');
+      // Ícone de enfeite, ao lado de texto que diz o mesmo, também conta: a spec pede 3:1 para os ícones.
+      if (dono && desligado(dono)) continue;
+      const c = getComputedStyle(e.querySelector('path, circle, rect, line, polyline') ?? e);
+      const cor = c.stroke !== 'none' ? c.stroke : c.fill;
+      if (cor === 'none') continue;
+      por(
+        e,
+        e.getBoundingClientRect(),
+        cor,
+        3,
+        `ícone em ${dono?.getAttribute('aria-label') ?? dono?.textContent?.trim() ?? 'texto'}`,
+      );
+    }
+    return itens;
+  });
+  const estilo = await page.evaluateHandle(() => {
+    // Folha construída: a CSP do app recusa <style> no documento.
+    const f = new CSSStyleSheet();
+    f.replaceSync(
+      '*, *::placeholder, *::-webkit-datetime-edit { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; transition: none !important; } svg { visibility: hidden !important; }',
+    );
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, f];
+    return f;
+  });
+  const foto = (await page.screenshot({ scale: 'css' })).toString('base64');
+  await estilo.evaluate((f) => {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== f);
+  });
+  const limpa = await page.context().newPage();
+  try {
+    return await limpa.evaluate(
+      async ({ foto, itens }) => {
+        const bytes = Uint8Array.from(atob(foto), (c) => c.charCodeAt(0));
+        const img = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const tela = new OffscreenCanvas(img.width, img.height);
+        const g = tela.getContext('2d', { willReadFrequently: true })!;
+        const ler = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!;
+        g.drawImage(img, 0, 0);
+        const lum = (c: number[]) => {
+          const [r, v, b] = c.map((x) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r! + 0.7152 * v! + 0.0722 * b!;
+        };
+        const rgba = (cor: string) => {
+          ler.clearRect(0, 0, 1, 1);
+          ler.fillStyle = cor;
+          ler.fillRect(0, 0, 1, 1);
+          const d = ler.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255] as const;
+        };
+        return itens.map((i) => {
+          const d = g.getImageData(
+            Math.floor(i.x),
+            Math.floor(i.y),
+            Math.max(1, Math.floor(i.w)),
+            Math.max(1, Math.floor(i.h)),
+          ).data;
+          const [r, v, b, a] = rgba(i.cor);
+          const alfa = a * i.op;
+          const medidas: { ratio: number; fundo: string }[] = [];
+          for (let p = 0; p < d.length; p += 4 * 7) {
+            const f = [d[p]!, d[p + 1]!, d[p + 2]!];
+            const t = [r, v, b].map((x, k) => x * alfa + f[k]! * (1 - alfa));
+            const [l1, l2] = [lum(t), lum(f)];
+            medidas.push({ ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), fundo: `rgb(${f.join()})` });
+          }
+          medidas.sort((x, y) => x.ratio - y.ratio);
+          const pior = medidas[Math.floor(medidas.length * 0.1)]!;
+          return {
+            o: i.o,
+            dono: i.dono,
+            minimo: i.minimo,
+            cor: i.cor,
+            ratio: Math.round(pior.ratio * 100) / 100,
+            fundo: pior.fundo,
+          };
+        });
+      },
+      { foto, itens },
+    );
+  } finally {
+    await limpa.close();
+  }
+}

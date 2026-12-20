@@ -2,152 +2,14 @@ import type { Locator, Page } from '@playwright/test';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { ESTADOS_F16 } from './f16-estados';
 import { rolagem } from './f16-apoio';
+import { contrastes } from './f16-contraste';
 import { expect, test } from './helpers';
 import { esperarParada } from './f16-navegar';
 
-// F16: contraste nos dois temas (C9), toque e largura no iPhone (C10) e letra 200% maior (C11), em todas as telas do PR 1.
+// F16: contraste nos dois temas (C9), toque e largura no iPhone (C10) e letra grande (C11: 125% no iPhone, 200% no computador), em todas as telas do PR 1.
 // Área segura emulada (só no Chromium): f14-area-segura.passkey.spec.ts e f15-recuperacao.passkey.spec.ts.
 
 test.use({ serviceWorkers: 'block' });
-
-interface Medida {
-  o: string;
-  ratio: number;
-  minimo: number;
-  cor: string;
-  fundo: string;
-}
-
-/**
- * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
- * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
- * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
- * mais, 3:1; ícones 3:1.
- */
-async function contrastes(page: Page): Promise<Medida[]> {
-  await esperarParada(page);
-  const itens = await page.evaluate(() => {
-    const opacidade = (e: Element | null): number =>
-      e ? parseFloat(getComputedStyle(e).opacity) * opacidade(e.parentElement) : 1;
-    const desligado = (e: Element) => !!e.closest(':disabled, [aria-disabled="true"], [aria-hidden="true"]');
-    const noTopo = (e: Element, x: number, y: number) => {
-      const t = document.elementFromPoint(x, y);
-      return (
-        !!t && (t === e || e.contains(t) || (t.contains(e) && !(t instanceof HTMLDialogElement && !t.contains(e))))
-      );
-    };
-    type Item = { o: string; cor: string; op: number; minimo: number; x: number; y: number; w: number; h: number };
-    const itens: Item[] = [];
-    const por = (e: Element, r: DOMRect, cor: string, minimo: number, o: string) => {
-      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-      if (r.width < 2 || r.height < 2 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
-        return;
-      if (!noTopo(e, x, y)) return;
-      itens.push({ o, cor, op: opacidade(e), minimo, x: r.left, y: r.top, w: r.width, h: r.height });
-    };
-    const minimoDoTexto = (c: CSSStyleDeclaration) =>
-      Number(c.fontWeight) >= 600 || parseFloat(c.fontSize) >= 24 ? 3 : 4.5;
-    const textos = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (textos.nextNode()) {
-      const n = textos.currentNode;
-      const e = n.parentElement!;
-      if (!n.textContent?.trim() || desligado(e) || getComputedStyle(e).visibility === 'hidden') continue;
-      const faixa = document.createRange();
-      faixa.selectNodeContents(n);
-      for (const r of faixa.getClientRects())
-        por(e, r, getComputedStyle(e).color, minimoDoTexto(getComputedStyle(e)), n.textContent.trim().slice(0, 40));
-    }
-    for (const e of document.querySelectorAll<HTMLInputElement>('input, select, textarea')) {
-      if (desligado(e) || ['checkbox', 'radio', 'file'].includes(e.type)) continue;
-      const r = e.getBoundingClientRect();
-      const c = getComputedStyle(e);
-      const dentro = new DOMRect(r.left + 12, r.top + r.height / 2 - 8, Math.min(60, r.width - 24), 16);
-      por(
-        e,
-        dentro,
-        e.value ? c.color : getComputedStyle(e, '::placeholder').color,
-        minimoDoTexto(c),
-        `campo ${e.dataset.testid}`,
-      );
-    }
-    for (const e of document.querySelectorAll('svg')) {
-      const dono = e.closest('button, a');
-      // Ícone de enfeite, ao lado de texto que diz o mesmo, também conta: a spec pede 3:1 para os ícones.
-      if (dono && desligado(dono)) continue;
-      const c = getComputedStyle(e.querySelector('path, circle, rect, line, polyline') ?? e);
-      const cor = c.stroke !== 'none' ? c.stroke : c.fill;
-      if (cor === 'none') continue;
-      por(
-        e,
-        e.getBoundingClientRect(),
-        cor,
-        3,
-        `ícone em ${dono?.getAttribute('aria-label') ?? dono?.textContent?.trim() ?? 'texto'}`,
-      );
-    }
-    return itens;
-  });
-  const estilo = await page.evaluateHandle(() => {
-    // Folha construída: a CSP do app recusa <style> no documento.
-    const f = new CSSStyleSheet();
-    f.replaceSync(
-      '*, *::placeholder, *::-webkit-datetime-edit { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; transition: none !important; } svg { visibility: hidden !important; }',
-    );
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, f];
-    return f;
-  });
-  const foto = (await page.screenshot({ scale: 'css' })).toString('base64');
-  await estilo.evaluate((f) => {
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== f);
-  });
-  const limpa = await page.context().newPage();
-  try {
-    return await limpa.evaluate(
-      async ({ foto, itens }) => {
-        const bytes = Uint8Array.from(atob(foto), (c) => c.charCodeAt(0));
-        const img = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-        const tela = new OffscreenCanvas(img.width, img.height);
-        const g = tela.getContext('2d', { willReadFrequently: true })!;
-        const ler = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!;
-        g.drawImage(img, 0, 0);
-        const lum = (c: number[]) => {
-          const [r, v, b] = c.map((x) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4));
-          return 0.2126 * r! + 0.7152 * v! + 0.0722 * b!;
-        };
-        const rgba = (cor: string) => {
-          ler.clearRect(0, 0, 1, 1);
-          ler.fillStyle = cor;
-          ler.fillRect(0, 0, 1, 1);
-          const d = ler.getImageData(0, 0, 1, 1).data;
-          return [d[0]!, d[1]!, d[2]!, d[3]! / 255] as const;
-        };
-        return itens.map((i) => {
-          const d = g.getImageData(
-            Math.floor(i.x),
-            Math.floor(i.y),
-            Math.max(1, Math.floor(i.w)),
-            Math.max(1, Math.floor(i.h)),
-          ).data;
-          const [r, v, b, a] = rgba(i.cor);
-          const alfa = a * i.op;
-          const medidas: { ratio: number; fundo: string }[] = [];
-          for (let p = 0; p < d.length; p += 4 * 7) {
-            const f = [d[p]!, d[p + 1]!, d[p + 2]!];
-            const t = [r, v, b].map((x, k) => x * alfa + f[k]! * (1 - alfa));
-            const [l1, l2] = [lum(t), lum(f)];
-            medidas.push({ ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), fundo: `rgb(${f.join()})` });
-          }
-          medidas.sort((x, y) => x.ratio - y.ratio);
-          const pior = medidas[Math.floor(medidas.length * 0.1)]!;
-          return { o: i.o, minimo: i.minimo, cor: i.cor, ratio: Math.round(pior.ratio * 100) / 100, fundo: pior.fundo };
-        });
-      },
-      { foto, itens },
-    );
-  } finally {
-    await limpa.close();
-  }
-}
 
 test.describe('C9: contraste', () => {
   for (const tema of ['light', 'dark'] as const)
@@ -169,24 +31,29 @@ test.describe('C9: contraste', () => {
       });
 
   for (const tema of ['light', 'dark'] as const)
-    test(`C9: tema ${tema === 'light' ? 'claro' : 'escuro'}: no tamanho do aparelho, a barra e o topo do iPhone sobre o que rola: texto 4,5:1 (3:1 em negrito ou grande) e ícones 3:1`, async ({
-      page,
-    }) => {
-      await page.emulateMedia({ colorScheme: tema });
-      await ESTADOS_F16.find((e) => e.nome === 'iPhone, Reservas com nomes longos e todos os tipos')!.abrir(page);
-      const doVidro = /^(Reservas|Grupo|W+|A|M|ícone em (Reservas|Grupo|Trocar de viagem.*|Sua conta.*))$/;
-      const ruins = new Map<string, number>();
-      let medidos = 0;
-      for (let y = 0; y <= 1500; y += 100) {
-        await rolagem(page, y);
-        for (const m of (await contrastes(page)).filter((m) => doVidro.test(m.o))) {
-          medidos++;
-          if (m.ratio < m.minimo) ruins.set(m.o, Math.min(m.ratio, ruins.get(m.o) ?? 99));
+    for (const aba of ['Reservas', 'Roteiro'] as const)
+      test(`C9: tema ${tema === 'light' ? 'claro' : 'escuro'}: no tamanho do aparelho, a barra e o topo do iPhone sobre o que rola ${aba === 'Reservas' ? 'nas Reservas' : 'no Roteiro, com a foto'}: texto 4,5:1 (3:1 em negrito ou grande) e ícones 3:1`, async ({
+        page,
+      }) => {
+        await page.emulateMedia({ colorScheme: tema });
+        await ESTADOS_F16.find((e) => e.nome.startsWith(`iPhone, ${aba} `))!.abrir(page);
+        const doVidro =
+          /^(Roteiro|Reservas|Grupo|W+|A|M|ícone em (Roteiro|Reservas|Grupo|Trocar de viagem.*|Sua conta.*))$/;
+        const ruins = new Map<string, number>();
+        let medidos = 0;
+        for (let y = 0; y <= 1500; y += 100) {
+          await rolagem(page, y);
+          for (const m of (await contrastes(page)).filter(
+            // O nome na capa passa por baixo do vidro ao rolar: medido parado, no C34 (f16-roteiro.spec.ts).
+            (m) => doVidro.test(m.o) && m.dono !== 'titulo-viagem',
+          )) {
+            medidos++;
+            if (m.ratio < m.minimo) ruins.set(m.o, Math.min(m.ratio, ruins.get(m.o) ?? 99));
+          }
         }
-      }
-      expect(medidos).toBeGreaterThan(32);
-      expect(Object.fromEntries(ruins), 'pior contraste de cada um').toEqual({});
-    });
+        expect(medidos).toBeGreaterThan(32);
+        expect(Object.fromEntries(ruins), 'pior contraste de cada um').toEqual({});
+      });
 
   test('C9: controle: a medida acusa um texto e um ícone apagados', async ({ page }) => {
     await ESTADOS_F16.find((e) => e.nome.startsWith('/admin, Reservas'))!.abrir(page);
@@ -344,6 +211,14 @@ const cortadosESobrepostos = (page: Page) =>
             problemas.add(`cortado na altura: ${rotulo(e)}`);
           if (['auto', 'scroll'].includes(cp.overflowY)) break;
         }
+        // Os dias da faixa do Roteiro rolam de lado de propósito (2c, item 11): a faixa tem de caber e rolar.
+        const rola = (p: Element | null): boolean =>
+          !!p &&
+          ((/auto|scroll/.test(getComputedStyle(p).overflowX) &&
+            p.scrollWidth > p.clientWidth &&
+            p.getBoundingClientRect().right <= innerWidth + 1) ||
+            rola(p.parentElement));
+        if (e.closest('[data-testid^="faixa-"]') && rola(e)) continue;
         if (r.right > innerWidth + 1 || r.left < -1) problemas.add(`fora da tela: ${rotulo(e)}`);
       }
     }
@@ -378,7 +253,10 @@ const recebeToqueRolando = (alvo: Locator) =>
     return false;
   });
 
-test.describe('C11: letra 200% maior', () => {
+/** Nenhum usuário usa o iPhone com a letra acima de 125% (decisão de 20/12/2026); o computador segue em 200%. */
+const fatorDaLetra = () => (test.info().project.name === 'desktop' ? 2 : 1.25);
+
+test.describe('C11: letra em 125% no iPhone e 200% no computador', () => {
   for (const estado of ESTADOS_F16)
     test(`C11: ${estado.nome}: nada cortado nem sobreposto, sem rolagem lateral`, async ({ page }) => {
       await estado.abrir(page);
@@ -391,20 +269,16 @@ test.describe('C11: letra 200% maior', () => {
           .filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()))
           .map((e) => [e, e.textContent!.trim().slice(0, 30), parseFloat(getComputedStyle(e).fontSize)]);
       });
-      await page.evaluate(
-        (px) => document.documentElement.style.setProperty('font-size', `${px * 2}px`, 'important'),
-        antes,
-      );
-      await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+      const fator = fatorDaLetra();
+      // Prova que a letra cresceu: a da raiz aqui dentro, e a de cada texto logo abaixo.
+      await letraDaRaiz(page, antes * fator);
       await esperarParada(page);
-      // Prova que a letra cresceu.
-      expect(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))).toBe(
-        antes * 2,
-      );
-      const paradas = await page.evaluate(() =>
-        (window as unknown as { __letras: [Element, string, number][] }).__letras
-          .filter(([e, , px]) => e.isConnected && parseFloat(getComputedStyle(e).fontSize) < px * 1.95)
-          .map(([e, t, px]) => `"${t}": ${px} → ${getComputedStyle(e).fontSize}`),
+      const paradas = await page.evaluate(
+        (minimo) =>
+          (window as unknown as { __letras: [Element, string, number][] }).__letras
+            .filter(([e, , px]) => e.isConnected && parseFloat(getComputedStyle(e).fontSize) < px * minimo)
+            .map(([e, t, px]) => `"${t}": ${px} → ${getComputedStyle(e).fontSize}`),
+        fator * 0.975,
       );
       expect(paradas, 'textos que não cresceram').toEqual([]);
       const { width } = page.viewportSize()!;
@@ -448,7 +322,7 @@ test.describe('C11: letra 200% maior', () => {
     expect((await cortadosESobrepostos(page)).join()).toContain('cortado na altura');
     await page.reload();
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
-    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '32px', 'important'));
+    await letraDaRaiz(page, 16 * fatorDaLetra());
     expect(await cortadosESobrepostos(page)).toEqual([]);
     // O título também encurtado: acusa.
     await page.getByTestId('titulo-viagem').evaluate((e) => (e.textContent = 'Outro nome'));

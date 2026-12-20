@@ -99,8 +99,11 @@ describe('C8: manifest (seção Instalação)', () => {
       name?: string;
       display?: string;
       start_url?: string;
+      orientation?: string;
       icons?: { src: string; sizes?: string; type?: string }[];
     };
+    // F16, 2c (20/12): iPhone só na vertical.
+    expect(m.orientation).toBe('portrait');
     expect(m.name).toBe('Bispim');
     expect(m.display).toBe('standalone');
     expect(m.start_url).toBe('/');

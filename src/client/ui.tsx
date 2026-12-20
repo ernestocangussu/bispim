@@ -59,8 +59,8 @@ function levarFoco(destinos: DestinoDeFoco[], raiz: HTMLElement | null) {
         ? (raiz?.querySelector<HTMLElement>(d) ?? document.querySelector<HTMLElement>(d))
         : d.current;
     if (!alvo?.isConnected) continue;
-    // Um título que só o leitor de tela vê recebe o foco sem levar a tela até ele.
-    alvo.focus({ preventScroll: alvo.classList.contains('so-leitor') });
+    // Sem levar a tela até ele: um título só para o leitor de tela e, com o Roteiro à vista, a capa, a lista e a página.
+    alvo.focus({ preventScroll: alvo.matches('.so-leitor, .capa *, .roteiro *, main:has(.capa)') });
     if (document.activeElement === alvo) return;
   }
 }

@@ -25,12 +25,18 @@ export async function esperarAcaoAcabar(page: Page): Promise<void> {
 }
 
 /**
- * Espera a leitura do que está à vista terminar: até lá a tela diz "Carregando…" (no Grupo, até chegarem os convites e a
- * viagem relida com eles) ou "Carregando reservas…". Antes disso, mudar os dados do servidor ou contar pedidos pega a
- * leitura que ainda está a caminho (I01).
+ * Espera a leitura do que está à vista terminar. Antes disso, mudar os dados do servidor ou contar pedidos pega a leitura
+ * que ainda está a caminho (I01). No iPhone, a seção à vista (Roteiro, Reservas ou Grupo) tem `aria-busy="true"` enquanto
+ * lê, inclusive ao reler (F16, 2c, P181): espera a tela da viagem aparecer, para não terminar antes de ela existir, e o
+ * sinal sair. O computador não tem o sinal: lá, espera o "Carregando…" sair.
  */
 export async function esperarLeitura(page: Page): Promise<void> {
-  await expect(page.getByText(/^Carregando.*…$/).filter({ visible: true })).toHaveCount(0);
+  if (new URL(page.url()).pathname.startsWith('/admin')) {
+    await expect(page.getByText(/^Carregando.*…$/).filter({ visible: true })).toHaveCount(0);
+    return;
+  }
+  await expect(page.getByTestId('titulo-viagem')).toBeAttached();
+  await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
 }
 
 /** Abre "Sua conta" pelo avatar (trocar nome, código de recuperação, Sair), se ainda não estiver aberta. */
