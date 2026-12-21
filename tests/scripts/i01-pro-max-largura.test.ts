@@ -113,7 +113,7 @@ export default { ...real, testDir, globalSetup: undefined, webServer: undefined,
   projects: real.projects.map((p) => ({ ...p, testDir })) };\n`,
     );
     lista = await listar(path.join(raiz, 'playwright.config.ts'), raiz);
-  });
+  }, 90_000); // o timeout do describe não vale para ganchos (padrão de 10 s)
 
   it('C32: arquivo novo *-largura.spec.ts (e os outros três sufixos) entra no iphone-pro-max sem mudar a configuração', () => {
     expect(arquivos(lista.get('iphone-pro-max'))).toEqual([...ENTRAM].sort());
@@ -178,7 +178,7 @@ describe('C33 e C34: projetos da configuração', { timeout: 120_000 }, () => {
     const [atual, daMain] = await Promise.all(listas);
     agora = atual!;
     main = daMain;
-  });
+  }, 120_000); // o timeout do describe não vale para ganchos (padrão de 10 s)
 
   it('C33: iphone-pro e desktop têm todos os arquivos de tela sem passkey, os mesmos testes, e nenhum de passkey', () => {
     const naPasta = arquivosNaPasta(eTela);
