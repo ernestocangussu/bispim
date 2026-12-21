@@ -7,6 +7,7 @@ import {
   abrirMembro,
   abrirOpcoes,
   abrirSairDaViagem,
+  contarPedidosApi,
   fecharCamada,
   irParaGrupo,
 } from './f16-navegar';
@@ -469,8 +470,11 @@ test.describe('Uso real, com o servidor de verdade', () => {
 
   test('Sessão que acaba: sem o cookie, a próxima ação não funciona e a viagem some da tela', async ({ browser }) => {
     const ana = await pessoaNova(browser, 'Ana');
+    // P213 (I03): espera nenhuma leitura /api/ pendente (reservas, barra lateral) antes de limpar os cookies.
+    const pedidos = contarPedidosApi(ana.page);
     await criarViagemPelaTela(ana.page, 'Praia');
     await irParaGrupo(ana.page);
+    await pedidos.esperarSemPedidos();
     await ana.ctx.clearCookies();
     await ana.page.getByTestId('convidar').click();
     await expect(ana.page.getByTestId('link-convite')).toHaveCount(0);

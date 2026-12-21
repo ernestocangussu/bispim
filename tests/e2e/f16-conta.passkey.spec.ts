@@ -1,5 +1,5 @@
 import { api, criarViagem, pessoaNova } from './f14-convite-apoio';
-import { abrirConta, guardarCodigo } from './f16-navegar';
+import { abrirConta, contarPedidosApi, guardarCodigo } from './f16-navegar';
 import { autenticadorVirtual, criarConta, credenciais, expect, me, nomeUnico, sair, test } from './helpers';
 
 // F16, com o servidor e o passkey de verdade (Chromium com autenticador virtual): abertura depois de entrar (C1), conta
@@ -98,8 +98,13 @@ for (const [casca, raiz] of [
         const bia = await pessoaNova(browser, 'Bia');
         const id = await criarViagem(ana.page, 'Segredo da Ana');
         const caminho = `${casca}/${id}/grupo`;
+        // P213: a lista de membros (e o "Atualizado às") aparece antes de as leituras da tela terminarem (reservas e, no
+        // /admin, a barra lateral); limpar os cookies com uma delas em curso faz o app sair da viagem por conta própria.
+        // Espera nenhum pedido /api/ pendente.
+        const pedidos = contarPedidosApi(ana.page);
         await ana.page.goto(caminho);
         await expect(ana.page.getByTestId('lista-membros')).toBeVisible();
+        await pedidos.esperarSemPedidos();
         await ana.ctx.clearCookies();
         if (recarregar) await ana.page.reload();
         else await ana.page.getByTestId('atualizar').click();
