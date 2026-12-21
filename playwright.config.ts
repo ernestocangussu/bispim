@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { prepararAtraso } from './tests/e2e/i01-atraso.ts';
+import { prepararData } from './tests/e2e/i01-data.ts';
 
 // Atenção: o projeto chromium-passkey-banco tem grep próprio (@escreve-banco); um -g na linha de comando não reduz os testes dele.
 
@@ -36,6 +37,8 @@ const baseURL = process.env.BASE_URL ? baseUrlLocal(process.env.BASE_URL) : 'htt
 
 // E2E_ATRASO_MS inválida para aqui, antes de qualquer teste (I01, C23).
 prepararAtraso(process.env);
+// E2E_HOJE_DO_MAC ou E2E_SEM_DATA_FIXA inválida também para aqui (I01, C28). O CI não usa nenhuma das duas.
+prepararData(process.env);
 
 const servidor = (comando: string, porta: number) => ({
   command: comando,

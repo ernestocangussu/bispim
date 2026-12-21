@@ -186,6 +186,7 @@ test.describe('C21: abrir', () => {
         ['mapa.png', 'um.pdf'],
       ] as const) {
         const antes = m.contar(BAIXAR);
+        const enviados = m.contarEnviados(BAIXAR);
         const liberar = m.segurar(BAIXAR);
         const parado = await botao(nome).innerText();
         await botao(nome).click();
@@ -200,7 +201,7 @@ test.describe('C21: abrir', () => {
         await botao(nome).click({ force: true });
         await botao(outro).click({ force: true });
         await page.waitForTimeout(300);
-        expect(m.contar(BAIXAR), 'nenhum outro pedido').toBe(antes + 1);
+        expect(m.contarEnviados(BAIXAR), 'nenhum outro pedido').toBe(enviados + 1);
         await expect(visor(page)).toHaveCount(0);
         liberar();
         await expect(visor(page)).toBeVisible();
@@ -620,5 +621,5 @@ test('Esclarecimento 3: no computador (/admin) não há Abrir nem visor; o anexo
   const [d] = await Promise.all([page.waitForEvent('download'), baixar.click()]);
   expect(d.suggestedFilename()).toBe('um.pdf');
   await expect(visor(page)).toHaveCount(0);
-  expect(m.contar(BAIXAR)).toBe(1);
+  expect(await m.contarEnviadosDepois(BAIXAR)).toBe(1);
 });

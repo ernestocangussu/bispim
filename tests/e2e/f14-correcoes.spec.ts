@@ -868,7 +868,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida', () => {
     await expect(page.locator('body')).not.toContainText(NAO_CONFIRMOU);
     await expect(page.locator('body')).not.toContainText(SEM_CONEXAO);
     expect((await vistos(page)).mensagens.join(' | ')).not.toMatch(NAO_CONFIRMOU);
-    expect(m.contar(PATCH_ME)).toBe(1);
+    expect(m.contarEnviados(PATCH_ME)).toBe(1);
   });
 
   for (const caso of [
@@ -983,7 +983,7 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida, com a viagem 
     await page.waitForTimeout(600);
     expect((await vistos(page)).mensagens.join(' | ')).not.toMatch(NAO_CONFIRMOU);
     await expect(page.getByTestId('erro')).toHaveCount(0);
-    expect(m.contar(PATCH_ME)).toBe(1);
+    expect(m.contarEnviados(PATCH_ME)).toBe(1);
     await fecharCamada(page);
     await expect(page.getByTestId(`membro-${ana.id}`)).toContainText('Aninha');
   });
@@ -1022,10 +1022,8 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida, com a viagem 
       m.entrarComo(ana);
     });
     await naViagem(page);
-    let enviados = 0;
     await page.route('**/api/me', (r) => {
       if (r.request().method() !== 'PATCH') return r.fallback();
-      enviados++;
       m.entrarComo(bia);
       return r.abort('internetdisconnected');
     });
@@ -1036,6 +1034,6 @@ test.describe('B5b: trocar o próprio nome com a resposta perdida, com a viagem 
     await expect(page.locator('body')).not.toContainText('Praia');
     await expect(page.getByTestId('lista-membros').filter({ hasText: 'Ana' })).toHaveCount(0);
     expect(await viuSob(page), 'a lista da Ana apareceu sob a Bia').toBe(false);
-    expect([ana.nome, bia.nome, enviados]).toEqual(['Ana', 'Bia', 1]);
+    expect([ana.nome, bia.nome, m.contarEnviados(PATCH_ME)]).toEqual(['Ana', 'Bia', 1]);
   });
 });

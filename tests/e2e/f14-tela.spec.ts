@@ -270,6 +270,7 @@ test.describe('Telas: lista de viagens', () => {
         expect(m.corpos(/^POST \/api\/viagens$/)).toEqual([
           { nome: 'Um dia', dataInicio: '2027-03-01', dataFim: '2027-03-01' },
         ]);
+        expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/), 'nenhum pedido a mais').toBe(1);
         await expect(page.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
         await expect(page.getByTestId('campo-fim')).toHaveValue('2027-03-01');
         await page.reload();
@@ -420,7 +421,7 @@ test.describe('Matriz de permissões vista pela tela', () => {
     if ((await excluir.count()) > 0 && (await excluir.isVisible())) {
       await expect(excluir).toBeDisabled();
     }
-    expect(m.contar(/^DELETE \/api\/viagens\/[^/]+$/)).toBe(0);
+    expect(await m.contarEnviadosDepois(/^DELETE \/api\/viagens\/[^/]+$/)).toBe(0);
   });
 
   for (const tela of ['/viagens', '/admin/viagens'])
@@ -736,7 +737,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await expect(painel(page)).toContainText('Bia');
     await expect(painel(page)).toContainText(/\b2\b/);
     await expect(page.getByTestId('cancelar-convites')).toBeVisible();
-    expect(m.contar(ESCRITA), 'nada foi enviado antes de confirmar').toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA), 'nada foi enviado antes de confirmar').toBe(0);
     expect(v.ativos).toContain(bia.id);
   });
 
@@ -756,7 +757,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
     await expect(page.locator('[data-testid^="convite-"]')).toHaveCount(1);
     await naBarra(page, () => expect(page.getByTestId(`viagem-${v.id}`)).toContainText('2 pessoas'));
-    expect(m.contar(/^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/)).toBe(1);
   });
 
   test('Remover: cancelar-convites junto com a remoção cancela todos os pendentes da viagem', async ({ page }) => {
@@ -787,7 +788,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await page.getByTestId('cancelar').click();
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
     await expect(page.getByTestId(`membro-${bia.id}`)).toBeVisible();
-    expect(m.contar(ESCRITA)).toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA)).toBe(0);
   });
 
   test('Remover: a confirmação é da pessoa certa mesmo depois de cancelar e abrir outra', async ({ page }) => {
@@ -819,7 +820,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
       .catch(() => undefined);
     liberar();
     await expect(page.getByTestId(`membro-${bia.id}`)).toHaveCount(0);
-    expect(m.contar(/^DELETE \/api\/viagens\/[^/]+\/membros\//)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^DELETE \/api\/viagens\/[^/]+\/membros\//)).toBe(1);
   });
 
   test('Remover: remover duas pessoas, uma depois da outra, na mesma tela', async ({ page }) => {
@@ -851,14 +852,14 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await expect(painel(page)).toBeVisible();
-    expect(m.contar(ESCRITA)).toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA)).toBe(0);
     await page.getByTestId('cancelar').click();
-    expect(m.contar(ESCRITA)).toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA)).toBe(0);
     await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.ativos.includes(bia.id)).toBe(false);
-    expect(m.corpos(/^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/)).toHaveLength(1);
+    expect(await m.contarEnviadosDepois(/^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/)).toBe(1);
     expect(m.chamadas.find((c) => c.metodo === 'DELETE')!.caminho).toBe(`/api/viagens/${v.id}/membros/${bia.id}`);
     await expect(page.getByTestId('lista-membros')).toHaveCount(0);
     await page.goto('/');
@@ -888,7 +889,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await abrirViagem(page, v, 'grupo');
     await page.getByTestId(`transferir-${bia!.id}`).click();
     await expect(painel(page)).toContainText('Bia');
-    expect(m.contar(ESCRITA)).toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA)).toBe(0);
     await page.getByTestId('confirmar').click();
     await expect.poll(() => v.criadorId).toBe(bia!.id);
     await expect(page.getByTestId(`membro-${bia!.id}`)).toContainText('criador');
@@ -899,6 +900,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await expect(page.locator('[data-testid^="remover-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="transferir-"]')).toHaveCount(0);
     expect(m.corpos(/^POST .*\/transferir$/)).toEqual([{ userId: bia!.id }]);
+    expect(await m.contarEnviadosDepois(/^POST .*\/transferir$/), 'nenhum pedido a mais').toBe(1);
     // Agora pode sair.
     await abrirSairDaViagem(page);
     await page.getByTestId('sair-viagem').click();
@@ -938,7 +940,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
     await abrirOpcoes(page);
     await page.getByTestId('excluir-viagem').click();
     await expect(painel(page)).toBeVisible();
-    expect(m.contar(ESCRITA)).toBe(0);
+    expect(await m.contarEnviadosDepois(ESCRITA)).toBe(0);
     await page.getByTestId('cancelar').click();
     await expect(page.getByTestId('confirmar')).toHaveCount(0);
     expect(m.viagens).toHaveLength(1);
@@ -980,7 +982,7 @@ test.describe('Resposta perdida', () => {
     await expect.poll(() => m.contar(VIAGENS)).toBeGreaterThan(antes);
     await expect(page.getByTestId('salvar-viagem')).toBeEnabled();
     expect(m.viagens).toHaveLength(1);
-    expect(m.contar(/^POST \/api\/viagens$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/)).toBe(1);
     await abrirBarra(page);
     await expect(page.getByTestId(`viagem-${m.viagens[0]!.id}`)).toBeVisible();
     await expect(page.getByTestId('lista-viagens').locator('[data-testid^="viagem-"]')).toHaveCount(1);
@@ -1279,6 +1281,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     await page.getByTestId('salvar-meu-nome').click();
     await expect(page.getByTestId('status')).toHaveText('Conectado como Aninha 🌸');
     expect(m.corpos(/^PATCH \/api\/me$/).map((c) => (c as { nome: string }).nome.trim())).toEqual(['Aninha 🌸']);
+    expect(await m.contarEnviadosDepois(/^PATCH \/api\/me$/), 'nenhum pedido a mais').toBe(1);
     await expect(page.getByTestId('campo-meu-nome')).toHaveCount(0);
     await fecharCamada(page);
     await page.getByTestId(`viagem-${m.viagens[0]!.id}`).click();
@@ -1364,6 +1367,7 @@ test.describe('Nome das pessoas: C20 a C23 na tela', () => {
     await page.getByTestId(`salvar-nome-${bia.id}`).click();
     await expect(page.getByTestId(`pessoa-${bia.id}`)).toContainText('Beatriz');
     expect(m.corpos(new RegExp(`^PATCH /api/pessoas/${bia.id}$`))).toEqual([{ nome: 'Beatriz' }]);
+    expect(await m.contarEnviadosDepois(new RegExp(`^PATCH /api/pessoas/${bia.id}$`)), 'nenhum pedido a mais').toBe(1);
     expect(bia.nome).toBe('Beatriz');
     await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
   });
@@ -1484,7 +1488,7 @@ test.describe('Uso real', () => {
     await page.goBack();
     await page.goForward();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Lisboa');
-    expect(m.contar(/^POST \/api\/viagens$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/)).toBe(1);
     expect(m.viagens).toHaveLength(1);
   });
 
@@ -1661,7 +1665,7 @@ test.describe('Uso real', () => {
       .catch(() => undefined);
     liberar();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Lisboa');
-    expect(m.contar(/^POST \/api\/viagens$/)).toBe(1);
+    expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/)).toBe(1);
     expect(m.viagens).toHaveLength(1);
   });
 

@@ -253,8 +253,16 @@ const recebeToqueRolando = (alvo: Locator) =>
     return false;
   });
 
-/** Nenhum usuário usa o iPhone com a letra acima de 125% (decisão de 20/12/2026); o computador segue em 200%. */
-const fatorDaLetra = () => (test.info().project.name === 'desktop' ? 2 : 1.25);
+/**
+ * Nenhum usuário usa o iPhone com a letra acima de 125% (decisão de 20/12/2026); o computador segue em 200%. O fator sai
+ * da tela aberta (I01, P194): 2 só numa tela de /admin no perfil desktop; 1,25 em todo o resto, inclusive as telas do
+ * iPhone medidas no desktop.
+ */
+const fatorDaLetra = (page: Page) => {
+  const { pathname } = new URL(page.url());
+  const admin = pathname === '/admin' || pathname.startsWith('/admin/');
+  return test.info().project.name === 'desktop' && admin ? 2 : 1.25;
+};
 
 test.describe('C11: letra em 125% no iPhone e 200% no computador', () => {
   for (const estado of ESTADOS_F16)
@@ -269,7 +277,10 @@ test.describe('C11: letra em 125% no iPhone e 200% no computador', () => {
           .filter((e) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()))
           .map((e) => [e, e.textContent!.trim().slice(0, 30), parseFloat(getComputedStyle(e).fontSize)]);
       });
-      const fator = fatorDaLetra();
+      const fator = fatorDaLetra(page);
+      // P196: confere o fator por uma fonte que não é a URL: o nome do estado diz se a tela é do /admin.
+      const doAdmin = /(^|: )\/admin\b/.test(estado.nome);
+      expect(fator, 'fator da letra').toBe(test.info().project.name === 'desktop' && doAdmin ? 2 : 1.25);
       // Prova que a letra cresceu: a da raiz aqui dentro, e a de cada texto logo abaixo.
       await letraDaRaiz(page, antes * fator);
       await esperarParada(page);
@@ -322,7 +333,7 @@ test.describe('C11: letra em 125% no iPhone e 200% no computador', () => {
     expect((await cortadosESobrepostos(page)).join()).toContain('cortado na altura');
     await page.reload();
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
-    await letraDaRaiz(page, 16 * fatorDaLetra());
+    await letraDaRaiz(page, 16 * fatorDaLetra(page));
     expect(await cortadosESobrepostos(page)).toEqual([]);
     // O título também encurtado: acusa.
     await page.getByTestId('titulo-viagem').evaluate((e) => (e.textContent = 'Outro nome'));

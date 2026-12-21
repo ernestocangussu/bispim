@@ -28,25 +28,25 @@ test('P120: /: antes de 60 s, voltar não pede; depois, a viagem criada em outro
 }) => {
   const m = await montar(page, ['passada', 'proxima']);
   await abrirLista(page, true);
-  const lidas = m.contar(VIAGENS);
-  const abertas = m.contar(/^GET \/api\/viagens\/[^/]+$/);
+  const lidas = m.contarEnviados(VIAGENS);
+  const abertas = m.contarEnviados(/^GET \/api\/viagens\/[^/]+$/);
   // Enche a espera: a lista foi lida ao abrir, e o relógio está parado desde então.
   await fora(page, 40, () => novaViagem(m));
   await page.waitForTimeout(500);
-  expect(m.contar(VIAGENS), 'antes de 60 s').toBe(lidas);
+  expect(m.contarEnviados(VIAGENS), 'antes de 60 s').toBe(lidas);
   await expect(page.getByTestId('viagem-nova')).toHaveCount(0);
   await fora(page, 30);
   await expect(page.getByTestId('viagem-nova')).toBeVisible();
-  expect(m.contar(VIAGENS)).toBe(lidas + 1);
+  expect(await m.contarEnviadosDepois(VIAGENS)).toBe(lidas + 1);
   // A nova está em andamento: ao carregar a página ela abriria; ao reler, não.
   await page.waitForTimeout(700);
   expect(caminho(page)).toBe('/');
   await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
-  expect(m.contar(/^GET \/api\/viagens\/[^/]+$/)).toBe(abertas);
+  expect(m.contarEnviados(/^GET \/api\/viagens\/[^/]+$/)).toBe(abertas);
   // A releitura conta como leitura.
   await fora(page, 20);
   await page.waitForTimeout(500);
-  expect(m.contar(VIAGENS)).toBe(lidas + 1);
+  expect(m.contarEnviados(VIAGENS)).toBe(lidas + 1);
 });
 
 for (const quais of [[], ['passada']] as const)
@@ -61,7 +61,7 @@ for (const quais of [[], ['passada']] as const)
     await expect(page.getByTestId('sem-viagens')).toHaveCount(0);
     await page.waitForTimeout(700);
     expect(caminho(page)).toBe('/');
-    expect(m.contar(viagemGet('nova'))).toBe(0);
+    expect(m.contarEnviados(viagemGet('nova'))).toBe(0);
   });
 
 // P146: a lista conta como lida assim que aparece. A volta ao app acontece aqui no mesmo instante, antes de o navegador
@@ -99,7 +99,7 @@ for (const [segundos, leituras] of [
     await expect.poll(() => m.contar(VIAGENS)).toBe(leituras);
     // Nem uma leitura a mais depois.
     await page.waitForTimeout(600);
-    expect(m.contar(VIAGENS)).toBe(leituras);
+    expect(m.contarEnviados(VIAGENS)).toBe(leituras);
   });
 
 test('P120: durante a releitura a lista não some; a que saiu some ao chegar a resposta', async ({ page }) => {
@@ -134,10 +134,10 @@ test('P120: /admin: a lista da barra lateral também é relida, sem abrir a viag
   const m = await montar(page, ['proxima']);
   await page.goto('/admin');
   await naBarra(page, () => expect(page.getByTestId('viagem-proxima')).toBeVisible());
-  const lidas = m.contar(VIAGENS);
+  const lidas = m.contarEnviados(VIAGENS);
   await fora(page, 40, () => novaViagem(m));
   await page.waitForTimeout(500);
-  expect(m.contar(VIAGENS)).toBe(lidas);
+  expect(m.contarEnviados(VIAGENS)).toBe(lidas);
   await fora(page, 30);
   await naBarra(page, () => expect(page.getByTestId('viagem-nova')).toBeVisible());
   expect(caminho(page)).toBe('/admin');

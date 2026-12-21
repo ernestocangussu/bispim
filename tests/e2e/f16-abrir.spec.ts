@@ -62,7 +62,7 @@ test.describe('C1: o app abre na viagem', () => {
     await abriu(page, 'proxima');
     await page.goBack();
     await ficouNaLista(page);
-    expect(m.contar(viagemGet('proxima'))).toBe(1);
+    expect(await m.contarEnviadosDepois(viagemGet('proxima'))).toBe(1);
   });
 
   test('C1: recarregar em / abre a viagem de novo (esclarecimento 1); recarregar na viagem fica nela', async ({
@@ -124,7 +124,7 @@ test.describe('C2: quando não abre sozinha', () => {
     await ficouNaLista(page);
     await expect(page.getByTestId('aviso')).toBeVisible();
     await expect(page.getByTestId('viagem-dabia')).toHaveCount(0);
-    expect(m.contar(viagemGet('andamento'))).toBe(0);
+    expect(await m.contarEnviadosDepois(viagemGet('andamento'))).toBe(0);
   });
 
   test('C2: link direto que responde 404 → lista com a mensagem; voltar não reabre', async ({ page }) => {
@@ -132,7 +132,7 @@ test.describe('C2: quando não abre sozinha', () => {
     await page.goto('/viagens/nao-existe');
     await ficouNaLista(page);
     await expect(page.getByTestId('erro')).toBeVisible();
-    expect(m.contar(viagemGet('andamento'))).toBe(0);
+    expect(await m.contarEnviadosDepois(viagemGet('andamento'))).toBe(0);
   });
 
   test('C2: a própria abertura responde 404 → lista com a mensagem, sem laço', async ({ page }) => {
@@ -142,8 +142,8 @@ test.describe('C2: quando não abre sozinha', () => {
     await expect(page.getByTestId('erro')).toBeVisible();
     await ficouNaLista(page);
     await expect(page.getByTestId('erro')).toBeVisible();
-    expect(m.contar(viagemGet('andamento'))).toBe(1);
-    expect(m.contar(viagemGet('proxima'))).toBe(0);
+    expect(await m.contarEnviadosDepois(viagemGet('andamento'))).toBe(1);
+    expect(m.contarEnviados(viagemGet('proxima'))).toBe(0);
   });
 
   for (const [nome, resp] of [
@@ -156,7 +156,7 @@ test.describe('C2: quando não abre sozinha', () => {
       await page.goto('/');
       await expect(page.getByTestId('erro')).toBeVisible();
       await page.waitForTimeout(1000);
-      expect(m.contar(viagemGet('andamento'))).toBeLessThanOrEqual(2);
+      expect(m.contarEnviados(viagemGet('andamento'))).toBeLessThanOrEqual(2);
     });
 
   test('C2: a lista falha ao carregar / e volta depois → nada abre sem a pessoa pedir duas vezes, e não há laço', async ({
@@ -167,8 +167,8 @@ test.describe('C2: quando não abre sozinha', () => {
     await page.goto('/');
     await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
     await page.waitForTimeout(700);
-    expect(m.contar(viagemGet('andamento'))).toBe(0);
-    expect(m.contar(VIAGENS)).toBeLessThanOrEqual(2);
+    expect(m.contarEnviados(viagemGet('andamento'))).toBe(0);
+    expect(m.contarEnviados(VIAGENS)).toBeLessThanOrEqual(2);
   });
 });
 
@@ -181,7 +181,7 @@ test.describe('C3: convite no endereço, com sessão', () => {
     await expect(page.getByTestId('convite-viagem')).toContainText(s.v.nome);
     await page.waitForTimeout(700);
     await expect(page.getByTestId('convite-viagem')).toBeVisible();
-    expect(s.m.contar(viagemGet(minha.id))).toBe(0);
+    expect(s.m.contarEnviados(viagemGet(minha.id))).toBe(0);
     await page.getByTestId('participar').click();
     await expect(page).toHaveURL(new RegExp(`/viagens/${s.v.id}$`));
     await expect(page.getByTestId('titulo-viagem')).toHaveText(s.v.nome);
@@ -207,7 +207,7 @@ test.describe('C3: convite no endereço, com sessão', () => {
       await page.waitForTimeout(700);
       await expect(page.getByTestId('lista-viagens')).toBeVisible();
       await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
-      expect(s.m.contar(viagemGet(minha.id))).toBe(0);
+      expect(s.m.contarEnviados(viagemGet(minha.id))).toBe(0);
     });
 
   test('C3: código de recuperação no endereço, com sessão → a mensagem, e não a viagem', async ({ page }) => {
@@ -215,7 +215,7 @@ test.describe('C3: convite no endereço, com sessão', () => {
     await page.goto(`/#recuperar=${CODIGO}`);
     await expect(page.getByTestId('erro')).toHaveText('Saia para recuperar outra conta.');
     await ficouNaLista(page);
-    expect(m.contar(viagemGet('andamento'))).toBe(0);
+    expect(await m.contarEnviadosDepois(viagemGet('andamento'))).toBe(0);
   });
 });
 

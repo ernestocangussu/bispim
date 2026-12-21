@@ -32,6 +32,8 @@ async function montar(page: Page) {
   await passkeySimulado(page, m, () => g.bia);
   return { m, r, ...g };
 }
+/** O pedido de "Gerar código" (I01, P193: contado pelo que a página enviou). */
+const GERAR = /^POST \/api\/recuperacao\/codigo$/;
 const pronta = (page: Page) => expect(page.getByTestId('titulo-viagem')).toHaveText('Praia Secreta');
 const semMensagem = async (page: Page, onde: string) => {
   await expect(page.getByTestId('erro'), onde).toHaveCount(0);
@@ -45,7 +47,7 @@ const naEntrada = async (page: Page) => {
 test.describe('C5: a conta no avatar', () => {
   for (const casca of [...CASCAS, '/', '/admin'])
     test(`C5: ${casca}: trocar nome, código de recuperação e Sair`, async ({ page }) => {
-      const { m, ana, r } = await montar(page);
+      const { m, ana } = await montar(page);
       await page.goto(casca);
       await page.getByTestId('abrir-conta').click();
       await expect(page.getByTestId('folha')).toBeVisible();
@@ -56,7 +58,7 @@ test.describe('C5: a conta no avatar', () => {
       expect(ana.nome).toBe('Aninha');
       await page.getByTestId('gerar-codigo').click();
       await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
-      expect(r.geracoes).toBe(1);
+      expect(await m.contarEnviadosDepois(GERAR)).toBe(1);
       await page.getByTestId('codigo-guardado').click();
       await abrirConta(page);
       await page.getByTestId('sair').click();
@@ -86,7 +88,7 @@ test.describe('C5/C8/C35: "Planejar no computador" com o código sendo gerado', 
 
   /** Abre a conta na viagem e deixa a geração do código presa no caminho. */
   const gerando = async (page: Page) => {
-    const { r } = await montar(page);
+    const { m, r } = await montar(page);
     let soltar!: () => void;
     const solto = new Promise<void>((ok) => (soltar = ok));
     let pedidos = 0;
@@ -101,7 +103,7 @@ test.describe('C5/C8/C35: "Planejar no computador" com o código sendo gerado', 
     await expect(page.getByTestId('planejar-no-computador')).toBeVisible();
     await page.getByTestId('gerar-codigo').click();
     await expect.poll(() => pedidos).toBe(1);
-    return { r, soltar };
+    return { m, r, soltar };
   };
   /** A pessoa continua na viagem, com a folha da conta na tela. */
   const ficou = async (page: Page, tempo = 5000) => {
@@ -136,7 +138,7 @@ test.describe('C5/C8/C35: "Planejar no computador" com o código sendo gerado', 
       test(`C5/C8/C35: com ${como}, não navega nem fecha a folha; ${final === 'código' ? 'o código que chega aparece e pode ser guardado' : 'se a geração falha, a mensagem aparece, e depois o link funciona'}`, async ({
         page,
       }) => {
-        const { r, soltar } = await gerando(page);
+        const { m, r, soltar } = await gerando(page);
         if (final === 'falha') r.falhas = [{ status: 500, json: { erro: 'interno' } }];
         for (let i = 0; i < 2; i++) {
           await acionar(page, como);
@@ -156,7 +158,7 @@ test.describe('C5/C8/C35: "Planejar no computador" com o código sendo gerado', 
         await page.waitForTimeout(500);
         await ficou(page);
         await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
-        expect(r.geracoes).toBe(1);
+        expect(m.contarEnviados(GERAR)).toBe(1);
         await page.getByTestId('codigo-guardado').click();
         await expect(page.locator('dialog[open]')).toHaveCount(0);
         await pronta(page);
@@ -580,7 +582,7 @@ test.describe('C35: código de recuperação na tela', () => {
   test('C35: gerar demora e a pessoa tenta fechar ou toca duas vezes → um pedido só, e o código que chega não se perde calado', async ({
     page,
   }) => {
-    const { r } = await montar(page);
+    const { m, r } = await montar(page);
     let soltar!: () => void;
     const solto = new Promise<void>((ok) => (soltar = ok));
     await page.route('**/api/recuperacao/codigo', async (rota) => {
@@ -598,7 +600,7 @@ test.describe('C35: código de recuperação na tela', () => {
     soltar();
     await expect.poll(() => r.geracoes).toBe(1);
     await page.waitForTimeout(400);
-    expect(r.geracoes).toBe(1);
+    expect(m.contarEnviados(GERAR)).toBe(1);
     // Interface: enquanto uma ação está em curso, o diálogo não fecha. O código aparece.
     await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
   });
@@ -687,7 +689,7 @@ test.describe('C35: código de recuperação na tela', () => {
   });
 
   test('I01: durante o próprio pedido de gerar, Esc, voltar, tocar fora e X não fecham a folha', async ({ page }) => {
-    const { r } = await montar(page);
+    const { m, r } = await montar(page);
     r.falhas = [FALHAS['500']];
     let pedidos = 0;
     let soltar!: () => void;
@@ -712,7 +714,7 @@ test.describe('C35: código de recuperação na tela', () => {
     soltar();
     await expect(page.getByTestId('folha').getByTestId('erro')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/viagens/praia');
-    expect(pedidos).toBe(1);
+    expect(await m.contarEnviadosDepois(GERAR)).toBe(1);
   });
 });
 

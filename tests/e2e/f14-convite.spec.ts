@@ -83,7 +83,7 @@ test.describe('Sem sessão', () => {
     await page.getByTestId('campo-nome').fill('Nova Pessoa');
     await page.getByTestId('criar-conta').click();
     await expect(page.getByTestId('fora-da-viagem')).toBeVisible();
-    expect(s.cs.contar(ACEITAR), 'a tela tentou entrar sozinha').toBe(1);
+    expect(await s.cs.contarEnviadosDepois(ACEITAR), 'a tela tentou entrar sozinha').toBe(1);
     expect(s.cs.corpos(ACEITAR)[0]).toEqual({ token: s.c.token });
     await expect(page.getByTestId('participar')).toBeVisible();
     await page.getByTestId('participar').click();
@@ -103,7 +103,7 @@ test.describe('Sem sessão', () => {
     await expect(page.getByTestId('ja-tem-conta')).toBeVisible();
     await expect(page.getByTestId('entrar')).toBeVisible();
     await expect(page.getByTestId('status')).toHaveText('Sem sessão');
-    expect(s.cs.contar(VERIFICAR)).toBe(0);
+    expect(await s.cs.contarEnviadosDepois(VERIFICAR)).toBe(0);
   });
 
   test('C6/B1: sem sessão, entrar com o passkey → vê a viagem e quem convidou; só entra ao tocar Participar', async ({
@@ -115,10 +115,11 @@ test.describe('Sem sessão', () => {
     await page.getByTestId('entrar').click();
     await verConvite(page, s);
     await page.waitForTimeout(500);
-    expect(s.cs.contar(ACEITAR), 'aceito sem tocar').toBe(0);
+    expect(s.cs.contarEnviados(ACEITAR), 'aceito sem tocar').toBe(0);
     await page.getByTestId('participar').click();
     await naViagem(page, s);
     expect(s.cs.corpos(ACEITAR)).toEqual([{ token: s.c.token }]);
+    expect(await s.cs.contarEnviadosDepois(ACEITAR), 'o token sai uma vez').toBe(1);
   });
 
   test('ordem: troca de conta com a consulta da conta anterior atrasada → a tela fica com a conta nova', async ({
@@ -152,10 +153,11 @@ test.describe('Com sessão', () => {
     await page.goto(caminhoDo(s.c));
     await verConvite(page, s);
     await page.waitForTimeout(500);
-    expect(s.cs.contar(ACEITAR)).toBe(0);
+    expect(s.cs.contarEnviados(ACEITAR)).toBe(0);
     await page.getByTestId('participar').click();
     await naViagem(page, s);
     expect(s.cs.corpos(ACEITAR)).toEqual([{ token: s.c.token }]);
+    expect(await s.cs.contarEnviadosDepois(ACEITAR), 'o token sai uma vez').toBe(1);
   });
 
   test('B2: já participa (consulta) → "Você já participa desta viagem.", sem Participar; nada é enviado', async ({
@@ -167,7 +169,7 @@ test.describe('Com sessão', () => {
     await expect(page.getByTestId('ja-participa')).toHaveText(JA_PARTICIPA);
     await expect(page.getByTestId('participar')).toHaveCount(0);
     await page.waitForTimeout(300);
-    expect(s.cs.contar(ACEITAR)).toBe(0);
+    expect(s.cs.contarEnviados(ACEITAR)).toBe(0);
   });
 
   test('B2: passou a participar entre a consulta e o toque (409 ja_participa) → "Você já participa desta viagem."', async ({
@@ -221,7 +223,7 @@ test.describe('Com sessão', () => {
     await page.waitForTimeout(500);
     for (const id of ['convite-viagem', 'participar', 'ja-participa', 'erro', 'campo-nome'])
       await expect(page.getByTestId(id), id).toHaveCount(0);
-    expect(s.cs.contar(ACEITAR)).toBe(0);
+    expect(s.cs.contarEnviados(ACEITAR)).toBe(0);
   });
 
   test('fechar-convite → sai da tela do convite sem aceitar', async ({ page }) => {
@@ -230,7 +232,7 @@ test.describe('Com sessão', () => {
     await verConvite(page, s);
     await page.getByTestId('fechar-convite').click();
     await expect(page.getByTestId('convite-viagem')).toHaveCount(0);
-    expect(s.cs.contar(ACEITAR)).toBe(0);
+    expect(await s.cs.contarEnviadosDepois(ACEITAR)).toBe(0);
   });
 });
 
@@ -385,6 +387,7 @@ test.describe('Link com o app já no ar', () => {
     await page.getByTestId('participar').click();
     await expect(page).toHaveURL(new RegExp(`/viagens/${outra.id}$`));
     expect(s.cs.corpos(ACEITAR)).toEqual([{ token: novo.token }]);
+    expect(await s.cs.contarEnviadosDepois(ACEITAR), 'o token antigo não sai').toBe(1);
   });
 });
 

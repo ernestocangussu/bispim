@@ -67,6 +67,21 @@ export class Convites {
   contar(caminho: string): number {
     return this.chamadas.filter((c) => c.caminho === caminho).length;
   }
+  /**
+   * Quantos pedidos a `caminho` a página enviou, tenham chegado ou não (I01, P193). Usa o que o Mundo anotou com `ouvir`
+   * (cenaConvite já chama); sem ele, lança erro.
+   */
+  contarEnviados(caminho: string): number {
+    return this.m.contarEnviados(Convites.casaCaminho(caminho));
+  }
+  /** Espera ESPERA_ENVIADOS_MS e conta o que a página enviou a `caminho`: para conferir que nada, ou nada a mais, saiu. */
+  contarEnviadosDepois(caminho: string): Promise<number> {
+    return this.m.contarEnviadosDepois(Convites.casaCaminho(caminho));
+  }
+  /** "MÉTODO /caminho" exatamente, como `contar` compara o caminho. */
+  private static casaCaminho(caminho: string): RegExp {
+    return new RegExp(`^[A-Z]+ ${caminho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+  }
   corpos(caminho: string): unknown[] {
     return this.chamadas.filter((c) => c.caminho === caminho).map((c) => c.corpo);
   }

@@ -319,7 +319,7 @@ test('P130: sem sessão desde o começo, ninguém vê a viagem do endereço ante
     for (const id of ['aba-reservas', 'aba-grupo', 'trocar-viagem', 'titulo-viagem', 'reservas', 'lista-membros'])
       await expect(page.getByTestId(id), `${c}: ${id}`).toHaveCount(0);
   }
-  expect(m.contar(/^GET \/api\/viagens/)).toBe(0);
+  expect(await m.contarEnviadosDepois(/^GET \/api\/viagens/)).toBe(0);
 });
 
 // Esclarecimento 10 (19/12, depois do dev do 2a): depois que entra outra conta, voltar às entradas da anterior leva à raiz.

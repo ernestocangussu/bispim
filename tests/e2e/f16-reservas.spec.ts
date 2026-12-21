@@ -12,6 +12,8 @@ import { expect, test } from './helpers';
 test.use({ serviceWorkers: 'block' });
 
 const SP = 'America/Sao_Paulo';
+/** Todo pedido à API, contado pelo que a página enviou (I01, P193). */
+const API = /^\w+ \/api\//;
 const VOO = {
   inicio: { local: '2027-01-14T22:00', fuso: SP },
   fim: { local: '2027-01-15T11:00', fuso: 'Europe/Lisbon' },
@@ -227,7 +229,7 @@ test.describe('C19: filtros na tela', () => {
         });
     });
     await marcado(page, 'todas');
-    const pedidos = m.chamadas.length;
+    const pedidos = m.contarEnviados(API);
     expect(await naTela(page)).toEqual([...TIPOS_RESERVA]);
     const somados: string[] = [];
     for (const [f, tipos] of [
@@ -243,7 +245,7 @@ test.describe('C19: filtros na tela', () => {
     expect(somados.sort()).toEqual([...TIPOS_RESERVA].sort());
     await page.getByTestId('filtro-todas').click();
     await expect.poll(() => naTela(page)).toEqual([...TIPOS_RESERVA]);
-    expect(m.chamadas.length, 'filtrar não pede nada ao servidor').toBe(pedidos);
+    expect(await m.contarEnviadosDepois(API), 'filtrar não pede nada ao servidor').toBe(pedidos);
   });
 
   test('C19: o filtro escolhido continua depois de abrir e fechar o detalhe, trocar de aba e reler', async ({
@@ -299,7 +301,7 @@ test.describe('C19: filtros na tela', () => {
     await page.getByTestId('atualizar').click();
     await expect(cartao(page, 'voo')).toBeVisible();
     await expect(page.getByTestId('reservas')).not.toContainText(falha);
-    expect(m.contar(LISTA)).toBe(2);
+    expect(await m.contarEnviadosDepois(LISTA)).toBe(2);
   });
 });
 
@@ -419,7 +421,7 @@ test.describe('C20: o detalhe', () => {
       await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
       const antes = await rolagem(page);
       expect(antes, 'a página rolou').toBeGreaterThan(200);
-      const pedidos = m.chamadas.length;
+      const pedidos = m.contarEnviados(API);
       await alvo.click();
       await expect(detalhe(page)).toContainText('Passeio 18');
       await expect(page).toHaveURL(/\/viagens\/praia\/reservas\?reserva=p18$/);
@@ -430,7 +432,7 @@ test.describe('C20: o detalhe', () => {
       await expect.poll(() => rolagem(page)).toBe(antes);
       await expect(alvo).toBeInViewport();
       await expect(alvo).toBeFocused();
-      expect(m.chamadas.length, 'abrir e fechar não pede nada').toBe(pedidos);
+      expect(await m.contarEnviadosDepois(API), 'abrir e fechar não pede nada').toBe(pedidos);
     });
 
   test('Diálogos: com o detalhe aberto o foco fica preso nele, e o que está atrás não recebe toque', async ({
@@ -497,7 +499,7 @@ test.describe('C22 e a lista de anexos', () => {
       await page.getByTestId('fechar-detalhe').click();
       await irParaGrupo(page);
       await nadaDeEscrita(page, 'Grupo');
-      expect(m.contar(/^(POST|PATCH|DELETE) /)).toBe(0);
+      expect(await m.contarEnviadosDepois(/^(POST|PATCH|DELETE) /)).toBe(0);
     });
 
   test('Anexos: nome, tamanho e Abrir, sem o aviso do computador; tocar na linha, fora do botão, não abre, não baixa e não pede nada', async ({
@@ -512,7 +514,7 @@ test.describe('C22 e a lista de anexos', () => {
     let baixou = 0;
     page.on('download', () => baixou++);
     page.context().on('page', () => baixou++);
-    const pedidos = m.chamadas.length;
+    const pedidos = m.contarEnviados(API);
     for (const a of anexos) {
       const linha = page.getByTestId(`anexo-${a.id}`);
       // O único controle da linha é o Abrir (o que ele faz: f16-anexos.spec.ts).
@@ -522,7 +524,7 @@ test.describe('C22 e a lista de anexos', () => {
     }
     await page.waitForTimeout(400);
     expect(baixou).toBe(0);
-    expect(m.chamadas.length, 'nenhum pedido').toBe(pedidos);
+    expect(m.contarEnviados(API), 'nenhum pedido').toBe(pedidos);
     await expect(page.getByTestId('visor-anexo')).toHaveCount(0);
     await expect(detalhe(page)).toBeVisible();
     await expect(page).toHaveURL(/\/viagens\/praia\/reservas\?reserva=voo$/);
@@ -617,7 +619,10 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem e rese
   );
   await irParaGrupo(page);
   await expect.poll(() => m.contar(/^GET .*\/convites$/)).toBe(1);
-  expect([m.contar(VIAGENS), m.contar(LISTA)], 'trocar de aba não relê a lista nem as reservas').toEqual([1, 1]);
+  expect(
+    [await m.contarEnviadosDepois(VIAGENS), m.contarEnviados(LISTA)],
+    'trocar de aba não relê a lista nem as reservas',
+  ).toEqual([1, 1]);
 });
 
 test('Esclarecimento 4: no computador, a seção Reservas não muda: por dia, com editar e excluir, sem filtros nem detalhe', async ({

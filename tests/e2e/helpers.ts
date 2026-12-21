@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { test as base, expect, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { abrirConta, guardarCodigo } from './f16-navegar';
 import { atrasarNavegador, lerAtraso, sorteadorDoTeste } from './i01-atraso';
+import { deslocamento, fixarDataDoNavegador, lerHojeDoMac, lerSemDataFixa } from './i01-data';
 
 const exec = promisify(execFile);
 
@@ -37,8 +38,13 @@ export const test = base.extend({
     await use({ 'CF-Connecting-IP': ipAleatorio() });
   },
   // I01 (E2E_ATRASO_MS): sem a variável, o navegador fica como veio.
+  // I01 (P189): todo contexto nasce com o `Date` na data fixa (i01-data.ts), também os criados pelo próprio teste.
   browser: [
     async ({ browser }, use) => {
+      const hojeDoMac = lerHojeDoMac(process.env.E2E_HOJE_DO_MAC);
+      const semDataFixa = lerSemDataFixa(process.env.E2E_SEM_DATA_FIXA);
+      const inicioReal = Date.now();
+      fixarDataDoNavegador(browser, () => deslocamento({ agoraReal: Date.now(), hojeDoMac, inicioReal, semDataFixa }));
       const maximo = lerAtraso(process.env.E2E_ATRASO_MS);
       if (maximo > 0) {
         let atual = { teste: '', sortear: sorteadorDoTeste('', '', 0) };

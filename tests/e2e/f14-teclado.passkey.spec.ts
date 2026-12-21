@@ -189,7 +189,7 @@ test.describe('C17: /admin só pelo teclado', () => {
     expect
       .soft(await focoEm(page), 'cancelar devolve o foco ao botão que abriu a confirmação')
       .toBe(`remover-${bia!.id}`);
-    expect(m.contar(/^DELETE /)).toBe(0);
+    expect(await m.contarEnviadosDepois(/^DELETE /)).toBe(0);
 
     // De novo, e agora confirma.
     await tabAte(page, `remover-${bia!.id}`);

@@ -114,7 +114,7 @@ test.describe('Computador: o campo do link', () => {
       expect(await erroNoCampo(page), tipo).not.toBe('');
       await page.getByTestId('campo-titulo').focus();
     }
-    expect(m.contar(CRIAR)).toBe(0);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(0);
     await expect(page.getByTestId('form-reserva')).toBeVisible();
   });
 
@@ -136,7 +136,7 @@ test.describe('Computador: o campo do link', () => {
     }
     await salvar(page);
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.contar(CRIAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(1);
     expect(m.reservas.find((r) => r.titulo === 'Nova')).toMatchObject({ tipo: 'traslado', mapsLink: null });
   });
 
@@ -177,7 +177,7 @@ test.describe('Computador: o campo do link', () => {
       await expect(page.getByTestId('lugar-lido'), link).toHaveCount(0);
       await page.getByTestId('campo-titulo').focus();
     }
-    expect(m.contar(CRIAR)).toBe(0);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(0);
   });
 
   test('C6: editar só o título de uma reserva antiga sem link → o link é exigido no campo; com ele, salva', async ({
@@ -204,7 +204,7 @@ test.describe('Computador: o campo do link', () => {
     await page.getByTestId('campo-tipo').selectOption('voo');
     await salvar(page);
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.contar(EDITAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(EDITAR)).toBe(1);
     expect(m.porId('hotel')).toMatchObject({ tipo: 'voo', mapsLink: null, ponto: null });
     await conferirRota(
       page.getByTestId('reserva-hotel').getByTestId('como-chegar'),
@@ -232,6 +232,7 @@ test.describe('Computador: o campo do link', () => {
     await expect(campo(page)).toBeVisible();
     await expect(page.getByTestId('erro-maps-link')).toHaveCount(0);
     expect(m.contar(CRIAR), 'os dois pedidos chegaram ao servidor').toBe(2);
+    expect(await m.contarEnviadosDepois(CRIAR), 'nenhum pedido a mais').toBe(2);
   });
 
   test('C1/C7: com o formulário aberto, outra pessoa tira o link; trocar só o tipo salva de primeira, com o link no pedido', async ({
@@ -244,7 +245,7 @@ test.describe('Computador: o campo do link', () => {
     await page.getByTestId('campo-tipo').selectOption('evento');
     await salvar(page);
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.contar(EDITAR)).toBe(1);
+    expect(await m.contarEnviadosDepois(EDITAR)).toBe(1);
     expect(m.corpos(EDITAR)[0]).toMatchObject({ tipo: 'evento', mapsLink: LINK });
     expect(m.porId('hotel')).toMatchObject({ tipo: 'evento', mapsLink: LINK });
   });
