@@ -136,7 +136,7 @@ test.describe('C17: a segunda a salvar vê o aviso e não perde o texto', () => 
 });
 
 test.describe('C19: resposta perdida', () => {
-  test('C19: salvar com a resposta perdida e reenviar → a tela relê e mostra os dados salvos, sem o aviso de outra pessoa nem outro erro', async ({
+  test('C19 (a): salvar com a resposta perdida e a releitura funcionando → o formulário fecha com os dados salvos, sem erro nem aviso de outra pessoa', async ({
     page,
   }) => {
     const m = await abrirFormulario(page);
@@ -144,27 +144,54 @@ test.describe('C19: resposta perdida', () => {
     m.perder(EDITAR);
     await campo(page, 'titulo').fill('Voo TAP 88');
     await salvar(page);
-    // Gravou, mas a resposta não chegou. Se o formulário continua aberto, a pessoa tenta de novo (reenvio).
-    await expect
-      .poll(async () => (await m.contarEnviadosDepois(EDITAR)) >= 1 && m.porId('r1')!.titulo === 'Voo TAP 88')
-      .toBe(true);
-    await expect(page.getByTestId('salvar-reserva').or(page.getByTestId('reserva-r1'))).toBeVisible();
-    if (await page.getByTestId('form-reserva').isVisible()) {
-      await expect(page.getByTestId('salvar-reserva')).toBeEnabled();
-      await salvar(page);
-    }
-    // Dados salvos à vista: no formulário relido ou no cartão (com o formulário fechado).
-    await expect
-      .poll(async () =>
-        (await page.getByTestId('form-reserva').isVisible())
-          ? await campo(page, 'titulo').inputValue()
-          : await page.getByTestId('reserva-r1').innerText(),
-      )
-      .toContain('Voo TAP 88');
+
+    await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+    await expect(page.getByTestId('reserva-r1')).toContainText('Voo TAP 88');
     expect(m.contar(LISTA), 'releu').toBeGreaterThan(leituras);
     await expect(page.getByText(MUDOU)).toHaveCount(0);
     await expect(page.getByTestId('erro')).toHaveCount(0);
-    expect(await m.contarEnviadosDepois(EDITAR)).toBeLessThanOrEqual(2);
+    expect(await m.contarEnviadosDepois(EDITAR), 'não reenviou sozinho').toBe(1);
     expect(m.porId('r1')).toMatchObject({ titulo: 'Voo TAP 88', localizador: 'ORIG01' });
+  });
+
+  test('C19 (b): resposta e releitura perdidas → aviso e formulário aberto; reenviar → 1 PATCH com 409, relê, "Reserva salva.", sem aviso de outra pessoa, gravado uma vez só', async ({
+    page,
+  }) => {
+    const m = await abrirFormulario(page);
+    const versaoAberta = m.porId('r1')!.versao;
+    const leituras = m.contar(LISTA);
+    m.perder(EDITAR);
+    m.perder(LISTA);
+    await campo(page, 'titulo').fill('Voo TAP 88');
+    await salvar(page);
+
+    // O servidor gravou; a resposta e a releitura se perderam: a tela avisa e deixa o formulário aberto com o texto.
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await expect(page.getByTestId('form-reserva')).toBeVisible();
+    await expect(campo(page, 'titulo')).toHaveValue('Voo TAP 88');
+    await expect(page.getByText(MUDOU)).toHaveCount(0);
+    expect(m.contar(LISTA), 'tentou reler').toBeGreaterThan(leituras);
+    expect(m.porId('r1')!.titulo).toBe('Voo TAP 88');
+    const versaoGravada = m.porId('r1')!.versao;
+    expect(versaoGravada).not.toBe(versaoAberta);
+    expect(await m.contarEnviadosDepois(EDITAR), 'não reenviou sozinho').toBe(1);
+
+    // A pessoa reenvia: o PATCH leva a versão aberta, recebe 409, a tela relê e reconhece que já estava salvo.
+    const leiturasAntes = m.contar(LISTA);
+    await expect(page.getByTestId('salvar-reserva')).toBeEnabled();
+    const resposta = page.waitForResponse((r) => EDITAR.test(`${r.request().method()} ${new URL(r.url()).pathname}`));
+    await salvar(page);
+    expect((await resposta).status()).toBe(409);
+    expect((m.corpos(EDITAR)[1] as Record<string, unknown>).versao).toBe(versaoAberta);
+
+    await expect(page.getByText('Reserva salva.')).toBeVisible();
+    await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+    await expect(page.getByTestId('reserva-r1')).toContainText('Voo TAP 88');
+    await expect(page.getByText(MUDOU)).toHaveCount(0);
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+    expect(m.contar(LISTA), 'releu depois do 409').toBeGreaterThan(leiturasAntes);
+    expect(await m.contarEnviadosDepois(EDITAR), '1 reenvio, nenhum a mais').toBe(2);
+    // Gravado uma vez só: o reenvio não mudou a versão nem os dados.
+    expect(m.porId('r1')).toMatchObject({ titulo: 'Voo TAP 88', localizador: 'ORIG01', versao: versaoGravada });
   });
 });
