@@ -310,6 +310,8 @@ export interface Reserva {
   empresa?: string | null;
   numero?: string | null;
   telefone?: string | null;
+  /** Momento da última gravação (F17, PR 3): vai no PATCH, que só grava se ela não mudou. */
+  versao: number;
   pessoas: PessoaReserva[];
   criadoPor: PessoaReserva;
   podeEditar: boolean;
@@ -346,8 +348,9 @@ const rotaAnexo = (id: string, reservaId: string, anexoId: string) =>
 export const listarReservas = (conta: string, id: string) => pedir<Reserva[]>(conta, 'GET', rotaReservas(id));
 export const criarReserva = (conta: string, id: string, dados: DadosReserva) =>
   pedir<{ id: string }>(conta, 'POST', rotaReservas(id), dados);
-export const editarReserva = (conta: string, id: string, reservaId: string, dados: DadosReserva) =>
-  pedir<{ ok: true }>(conta, 'PATCH', rotaReserva(id, reservaId), dados);
+/** `versao`: a da reserva lida pela tela. Se outra gravação veio antes, a API responde 409 `reserva_mudou`. */
+export const editarReserva = (conta: string, id: string, reservaId: string, versao: number, dados: DadosReserva) =>
+  pedir<{ ok: true }>(conta, 'PATCH', rotaReserva(id, reservaId), { ...dados, versao });
 export const excluirReserva = (conta: string, id: string, reservaId: string) =>
   pedir<void>(conta, 'DELETE', rotaReserva(id, reservaId));
 export const apagarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
