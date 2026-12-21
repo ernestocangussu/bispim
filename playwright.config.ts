@@ -10,9 +10,10 @@ import { prepararData } from './tests/e2e/i01-data.ts';
 // O WebKit do Playwright não simula passkey. Os fluxos com passkey (F00: C1–C5, C7, bordas)
 // rodam no projeto `chromium-passkey`, com autenticador virtual via CDP (WebAuthn).
 //
-// Servidores: sem BASE_URL, o Playwright sobe dois, cada um com build e banco D1 local próprios, recriados a cada vez:
+// Servidores: sem BASE_URL, o Playwright sobe três: dois do app, cada um com build e banco D1 local próprios, recriados a cada vez, e um falso:
 // - `npm run e2e:server`, na 8787: build de produção (dist/client, .wrangler/e2e-state). É o baseURL dos testes;
 // - `npm run e2e:server:teste`, na 8788: build do ambiente de teste (dist/client-teste, .wrangler/e2e-state-teste).
+// - `node tests/e2e/aerodatabox-falso.ts`, na 8790: AeroDataBox falsa da busca de voo (F17), com respostas por número.
 // Com BASE_URL definido, usa o servidor indicado (e os testes que leem o banco são pulados).
 
 /**
@@ -68,7 +69,12 @@ export default defineConfig({
   },
   webServer: process.env.BASE_URL
     ? undefined
-    : [servidor('npm run e2e:server', 8787), servidor('npm run e2e:server:teste', 8788)],
+    : [
+        servidor('npm run e2e:server', 8787),
+        servidor('npm run e2e:server:teste', 8788),
+        // F17: AeroDataBox falsa, para onde os dois servidores do app apontam (AERODATABOX_URL); nunca a API real.
+        servidor('node tests/e2e/aerodatabox-falso.ts', 8790),
+      ],
   projects: [
     // Ordem: preparo → (iPhone, desktop, chromium-passkey em paralelo) → chromium-passkey-banco (serial).
     // O wrangler dev não espera por travas do SQLite: uma escrita de fora no banco, durante outra
