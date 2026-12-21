@@ -113,8 +113,9 @@ export function criarRotasVoos(obterAuth: () => Auth) {
 
     const resultado = await pedirAApi(c.env, chave, numero, data);
     if (resultado.tipo === 'indisponivel') return indisponivel(c);
-    // Sem o número na resposta, vale o buscado.
-    const voos = resultado.voos.map((v) => (v.numero ? v : { ...v, numero: numeroDoVooParaMostrar(numero) }));
+    // Vale sempre o número buscado (spec, casos de borda): no codeshare a API devolve o da operadora.
+    const mostrado = numeroDoVooParaMostrar(numero);
+    const voos = resultado.voos.map((v) => ({ ...v, numero: mostrado }));
     await db
       .prepare(
         'INSERT INTO voo_busca (chave, resultado, expira_em) VALUES (?1, ?2, ?3) ' +

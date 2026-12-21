@@ -87,7 +87,7 @@ function lerPonta(v: unknown): PontaDoVoo | null {
 
 /**
  * Trechos da resposta, na ordem da API, só os que têm aeroporto de partida. Resposta fora do formato: lista vazia.
- * `numero` é o da API (ex.: "AB 1234"); vazio se ela não o mandou (quem chama põe o número buscado).
+ * `numero` é o da API (ex.: "AB 1234"), ou vazio; a rota troca pelo número buscado (no codeshare, o da API é o da operadora).
  */
 export function lerRespostaDoVoo(json: unknown): VooEncontrado[] {
   if (!Array.isArray(json)) return [];
