@@ -18,6 +18,7 @@ import {
 } from './api';
 import { Confirmacao } from './camadas';
 import { ComoChegar } from './ComoChegar';
+import { DadosDoTransporte } from './DadosDoTransporte';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
@@ -78,7 +79,7 @@ const temArquivos = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).in
 function corpoDeCriar(d: DadosCompletos): DadosReserva {
   const corpo: DadosReserva = { tipo: d.tipo, titulo: d.titulo, inicio: d.inicio };
   if (d.fim) corpo.fim = d.fim;
-  for (const campo of ['origem', 'destino', 'localizador', 'detalhes'] as const) {
+  for (const campo of ['origem', 'destino', 'localizador', 'detalhes', 'empresa', 'numero', 'telefone'] as const) {
     const valor = d[campo];
     if (valor !== null) corpo[campo] = valor;
   }
@@ -466,6 +467,7 @@ export function Reservas(props: LeituraReservas) {
             {(r.origem || r.destino) && (
               <p>{r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino)}</p>
             )}
+            <DadosDoTransporte reserva={r} />
             {r.localizador && <p>{tr.localizador(r.localizador)}</p>}
             {r.detalhes && <p className="whitespace-pre-wrap">{r.detalhes}</p>}
             <p data-testid={`para-quem-${r.id}`} className="leve">

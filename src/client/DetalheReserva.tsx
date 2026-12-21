@@ -4,6 +4,7 @@ import { AnexosNoIphone } from './AnexosNoIphone';
 import type { PessoaReserva, Reserva } from './api';
 import { Camada } from './camadas';
 import { ComoChegar } from './ComoChegar';
+import { DadosDoTransporte } from './DadosDoTransporte';
 import { duracaoDaReserva } from './datas';
 import { pontasDaReserva } from './horarioReserva';
 import { Icone } from './icones';
@@ -85,6 +86,8 @@ export function DetalheReserva({ reserva: r, aoFechar, ...anexos }: Props) {
         </header>
 
         <ComoChegar reserva={r} emLinha />
+
+        <DadosDoTransporte reserva={r} emLinha />
 
         {r.localizador && <Localizador key={r.localizador} codigo={r.localizador} />}
 

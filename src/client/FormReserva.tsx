@@ -14,6 +14,15 @@ import {
 } from '../shared/reserva';
 import { lerLinkDoMaps, regraDoLink } from '../shared/rota-maps';
 import { textos } from '../shared/textos';
+import {
+  CAMPOS_TRANSPORTE,
+  camposDoTipo,
+  LIMITES_TRANSPORTE,
+  linkDeTelefone,
+  rotuloCurto,
+  rotulosDoTipo,
+  type CampoTransporte,
+} from '../shared/transporte';
 import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
 import { Icone } from './icones';
@@ -30,6 +39,10 @@ export interface DadosCompletos {
   localizador: string | null;
   detalhes: string | null;
   mapsLink: string | null;
+  /** Transporte (F17): null nos campos que o tipo não usa. */
+  empresa: string | null;
+  numero: string | null;
+  telefone: string | null;
   pessoas: string[];
 }
 
@@ -45,7 +58,7 @@ const RECUSAS_DO_LINK = [
 ] as const satisfies readonly (keyof typeof textos.errosApi)[];
 type RecusaDoLink = (typeof RECUSAS_DO_LINK)[number];
 
-/** Mostra no campo do link a recusa da API. false: não é do link, ou não cabe no campo, e vale o erro geral. */
+/** Mostra no campo do link (ou do telefone) a recusa da API. false: não é do link, ou não cabe no campo, e vale o erro geral. */
 export type RecusarNoCampo = (codigo: string | null) => boolean;
 
 /** Nome do lugar no link, no tamanho do campo do local: vazio se o link só tem o ponto; null se o link não serve. */
@@ -71,6 +84,10 @@ export function diferencas(antes: Reserva, depois: DadosCompletos): DadosReserva
   // gravado depois que o formulário abriu.
   // `??`: logo depois de uma publicação, a lista ainda pode ter vindo de um servidor sem este campo.
   if (d.tipo !== undefined || depois.mapsLink !== (antes.mapsLink ?? null)) d.mapsLink = depois.mapsLink;
+  // Transporte: um campo que o tipo novo não usa vai como null, se havia algo gravado.
+  for (const campo of CAMPOS_TRANSPORTE) {
+    if (depois[campo] !== (antes[campo] ?? null)) d[campo] = depois[campo];
+  }
   const eram = new Set(antes.pessoas.map((p) => p.id));
   if (depois.pessoas.length !== eram.size || depois.pessoas.some((id) => !eram.has(id))) d.pessoas = depois.pessoas;
   return d;
@@ -88,6 +105,7 @@ export function reservaTem(r: Reserva, dados: DadosReserva): boolean {
       (c) => dados[c] === undefined || r[c] === dados[c],
     ) &&
     (dados.mapsLink === undefined || r.mapsLink === dados.mapsLink) &&
+    CAMPOS_TRANSPORTE.every((c) => dados[c] === undefined || (r[c] ?? null) === dados[c]) &&
     (dados.pessoas === undefined ||
       (dados.pessoas.length === pessoas.size && dados.pessoas.every((id) => pessoas.has(id))))
   );
@@ -214,6 +232,18 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
   // Nome que o link pôs no local: trocar o link o troca também, se a pessoa não mexeu nele.
   const localDoLink = useRef(localNoLink(mapsLink));
   const [pessoas, setPessoas] = useState<string[]>(reserva?.pessoas.map((p) => p.id) ?? []);
+  // Transporte (F17). Os valores ficam guardados ao trocar o tipo; só vão no envio os que o tipo usa.
+  const [transporte, setTransporte] = useState<Record<CampoTransporte, string>>({
+    empresa: reserva?.empresa ?? '',
+    numero: reserva?.numero ?? '',
+    telefone: reserva?.telefone ?? '',
+  });
+  // Salvar com o telefone inválido cobra o campo; enquanto a pessoa digita, ele não reclama.
+  const [cobrarTelefone, setCobrarTelefone] = useState(false);
+  // Recusa da API para o telefone enviado: some quando ele ou o tipo muda.
+  const [recusaTelefone, setRecusaTelefone] = useState(false);
+  const mudancasTelefone = useRef(0);
+  const campoTelefone = useRef<HTMLInputElement>(null);
 
   // Opções: os membros ativos e quem já está na reserva e saiu da viagem (só sai se for desmarcado). As de quando o
   // formulário abriu: uma releitura não o altera, nem esconde alguém que está marcado.
@@ -237,6 +267,22 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       : null;
   const codigoDoErro = problemaDoLink && (lido || cobrarLink) ? problemaDoLink : recusa;
   const erroDoLink = codigoDoErro && textos.errosApi[codigoDoErro];
+
+  const campos = camposDoTipo(tipo);
+  const rotulos = rotulosDoTipo(tipo);
+  const telefoneLimpo = campos.includes('telefone') ? transporte.telefone.trim() : '';
+  const telefoneRuim = telefoneLimpo !== '' && linkDeTelefone(telefoneLimpo) === null;
+  const erroDoTelefone = (telefoneRuim && cobrarTelefone) || recusaTelefone ? textos.errosApi.telefone_invalido : null;
+
+  function mudarTransporte(campo: CampoTransporte, valor: string) {
+    if (campo === 'telefone') {
+      mudancasTelefone.current++;
+      // Qualquer mudança tira o erro; a conferência só volta no próximo Salvar (esclarecimento 4).
+      setCobrarTelefone(false);
+      setRecusaTelefone(false);
+    }
+    setTransporte((atual) => ({ ...atual, [campo]: valor }));
+  }
 
   function esquecerRecusa() {
     mudancas.current++;
@@ -274,18 +320,40 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       if (fimUtc === 'hora_inexistente') return textos.errosApi.hora_inexistente;
       if (fimUtc < inicioUtc) return t.fimAntes;
     }
-    const textosOpcionais = { origem, destino, localizador, detalhes };
-    const limites = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX };
-    const rotulos = { origem: t.origem, destino: t.destino, localizador: t.localizador, detalhes: t.detalhes };
+    const textosOpcionais = { ...transporte, origem, destino, localizador, detalhes };
+    const limites = {
+      ...LIMITES_TRANSPORTE,
+      origem: LOCAL_MAX,
+      destino: LOCAL_MAX,
+      localizador: LOCALIZADOR_MAX,
+      detalhes: DETALHES_MAX,
+    };
+    const nomes = {
+      empresa: rotulos.empresa ?? '',
+      numero: rotulos.numero ?? '',
+      telefone: t.telefone,
+      origem: rotulos.origem,
+      destino: rotulos.destino ?? '',
+      localizador: t.localizador,
+      detalhes: t.detalhes,
+    };
     const limpos: Record<keyof typeof limites, string | null> = {
+      empresa: null,
+      numero: null,
+      telefone: null,
       origem: null,
       destino: null,
       localizador: null,
       detalhes: null,
     };
     for (const campo of Object.keys(limites) as (keyof typeof limites)[]) {
+      // Campos que o tipo não usa (transporte, ou o destino sem rótulo) não vão: null.
+      const usado = campo in LIMITES_TRANSPORTE ? campos.includes(campo as CampoTransporte) : nomes[campo] !== '';
+      if (!usado) continue;
       const texto = textosOpcionais[campo].trim();
-      if (contarTexto(texto, limites[campo]) > limites[campo]) return t.longo(rotulos[campo], limites[campo]);
+      if (contarTexto(texto, limites[campo]) > limites[campo]) {
+        return t.longo(rotuloCurto(nomes[campo]), limites[campo]);
+      }
       limpos[campo] = texto || null;
     }
     return { tipo, titulo: conferido.nome, inicio, fim, ...limpos, mapsLink: linkLimpo || null, pessoas };
@@ -295,7 +363,9 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
     e.preventDefault();
     if (ocupado) return;
     setCobrarLink(true);
+    setCobrarTelefone(true);
     setRecusa(null);
+    setRecusaTelefone(false);
     const dados = conferir();
     if (typeof dados === 'string') {
       aoErrar(dados);
@@ -307,8 +377,22 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       campoLink.current?.focus();
       return;
     }
+    if (telefoneRuim) {
+      aoErrar(null);
+      campoTelefone.current?.focus();
+      return;
+    }
     const enviadas = mudancas.current;
+    const telefoneEnviado = mudancasTelefone.current;
     aoSalvar(dados, (codigo) => {
+      if (codigo === 'telefone_invalido') {
+        if (!campoTelefone.current || mudancasTelefone.current !== telefoneEnviado || mudancas.current !== enviadas) {
+          return false;
+        }
+        setRecusaTelefone(true);
+        campoTelefone.current.focus();
+        return true;
+      }
       const doLink = RECUSAS_DO_LINK.find((c) => c === codigo);
       // Sem o campo na tela, ou com o link ou o tipo já trocados, a mensagem no campo não valeria.
       if (!doLink || !campoLink.current || mudancas.current !== enviadas) return false;
@@ -347,6 +431,8 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             value={tipo}
             onChange={(e) => {
               esquecerRecusa();
+              setCobrarTelefone(false);
+              setRecusaTelefone(false);
               setTipo(e.target.value as TipoReserva);
             }}
           >
@@ -367,6 +453,55 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
           />
         </Rotulado>
       </div>
+
+      {campos.length > 0 && (
+        <div className="dois-campos">
+          {campos.includes('empresa') && (
+            <Rotulado rotulo={rotulos.empresa ?? ''}>
+              <input
+                data-testid="campo-empresa"
+                value={transporte.empresa}
+                autoComplete="off"
+                onChange={(e) => mudarTransporte('empresa', e.target.value)}
+              />
+            </Rotulado>
+          )}
+          {campos.includes('numero') && (
+            <Rotulado rotulo={rotulos.numero ?? ''}>
+              <input
+                data-testid="campo-numero"
+                value={transporte.numero}
+                autoComplete="off"
+                onChange={(e) => mudarTransporte('numero', e.target.value)}
+              />
+            </Rotulado>
+          )}
+          {campos.includes('telefone') && (
+            <div>
+              <Rotulado rotulo={t.telefone}>
+                <input
+                  ref={campoTelefone}
+                  type="tel"
+                  inputMode="tel"
+                  data-testid="campo-telefone"
+                  value={transporte.telefone}
+                  autoComplete="off"
+                  aria-invalid={erroDoTelefone !== null}
+                  aria-describedby={erroDoTelefone ? `${id}-erro-telefone` : undefined}
+                  onChange={(e) => mudarTransporte('telefone', e.target.value)}
+                />
+              </Rotulado>
+              {erroDoTelefone && (
+                <div className="notas-do-campo">
+                  <p id={`${id}-erro-telefone`} role="alert" data-testid="erro-telefone" className="erro-do-campo">
+                    {erroDoTelefone}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
@@ -462,7 +597,7 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
       )}
 
       <div className="dois-campos">
-        <Rotulado rotulo={t.origem}>
+        <Rotulado rotulo={rotulos.origem}>
           <input
             data-testid="campo-origem"
             value={origem}
@@ -470,14 +605,16 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             onChange={(e) => setOrigem(e.target.value)}
           />
         </Rotulado>
-        <Rotulado rotulo={t.destino}>
-          <input
-            data-testid="campo-destino"
-            value={destino}
-            autoComplete="off"
-            onChange={(e) => setDestino(e.target.value)}
-          />
-        </Rotulado>
+        {rotulos.destino !== null && (
+          <Rotulado rotulo={rotulos.destino}>
+            <input
+              data-testid="campo-destino"
+              value={destino}
+              autoComplete="off"
+              onChange={(e) => setDestino(e.target.value)}
+            />
+          </Rotulado>
+        )}
         <Rotulado rotulo={t.localizador}>
           <input
             data-testid="campo-localizador"

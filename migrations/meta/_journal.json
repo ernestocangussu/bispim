@@ -43,6 +43,13 @@
       "when": 1797706275301,
       "tag": "0005_maps",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797840189669,
+      "tag": "0006_transporte",
+      "breakpoints": true
     }
   ]
 }

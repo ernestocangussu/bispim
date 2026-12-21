@@ -111,6 +111,10 @@ describe('C1: criar reserva', () => {
       detalhes: null,
       mapsLink: null,
       ponto: null,
+      // F17, PR 1: o GET devolve os campos de transporte, nulos quando não preenchidos.
+      empresa: null,
+      numero: null,
+      telefone: null,
       pessoas: [],
       criadoPor: { id: c.autor.id, nome: 'Autor', ativo: true },
       anexos: [],

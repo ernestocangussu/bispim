@@ -3,7 +3,7 @@ import type { Page, Request } from '@playwright/test';
 import { ERRO_404, Mundo, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
 
 // F03, telas: a API de reservas e anexos simulada com estado, por cima da API simulada da F14 (o WebKit do Playwright
-// não simula passkey). Segue a seção "API" da spec da F03. O servidor de verdade está em f03-anexos.passkey.spec.ts e,
+// não simula passkey). Segue a seção "API" da spec da F03 (e, nos campos de transporte, a da F17). O servidor de verdade está em f03-anexos.passkey.spec.ts e,
 // pela API, em tests/unit/f03-*.
 
 export interface Ponta {
@@ -33,6 +33,10 @@ export interface ReservaSim {
   /** F08: o link do Google Maps e o pino lido dele. */
   mapsLink: string | null;
   ponto: { lat: number; lng: number } | null;
+  /** F17, PR 1: campos de transporte. */
+  empresa: string | null;
+  numero: string | null;
+  telefone: string | null;
   pessoas: string[];
   anexos: AnexoSim[];
 }
@@ -110,7 +114,22 @@ export function utcDe(local: string, fuso: string): number | 'hora_inexistente' 
 const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
 const OPCIONAIS = ['origem', 'destino', 'localizador', 'detalhes'] as const;
 const MAX: Record<(typeof OPCIONAIS)[number], number> = { origem: 120, destino: 120, localizador: 40, detalhes: 2000 };
-const CAMPOS = new Set(['tipo', 'titulo', 'inicio', 'fim', 'pessoas', 'mapsLink', ...OPCIONAIS]);
+/** F17, "Regra por tipo": campos de transporte por tipo e limites. Pela spec, e não pelo código do app. */
+const TRANSPORTE = ['empresa', 'numero', 'telefone'] as const;
+type CampoTransporte = (typeof TRANSPORTE)[number];
+const MAX_TRANSPORTE: Record<CampoTransporte, number> = { empresa: 80, numero: 20, telefone: 30 };
+export function camposDoTipoSim(tipo: string): CampoTransporte[] {
+  if (tipo === 'voo' || tipo === 'trem' || tipo === 'onibus') return ['empresa', 'numero'];
+  if (tipo === 'traslado') return ['empresa', 'telefone'];
+  return [];
+}
+/** Telefone: dígitos, espaço, +, (, ), - e .; o + só no começo; de 6 a 15 dígitos (F17, linkDeTelefone). */
+function telefoneValido(t: string): boolean {
+  if (!/^\+?[\d\s().-]+$/.test(t.trim())) return false;
+  const n = t.replace(/\D/g, '').length;
+  return n >= 6 && n <= 15;
+}
+const CAMPOS = new Set(['tipo', 'titulo', 'inicio', 'fim', 'pessoas', 'mapsLink', ...OPCIONAIS, ...TRANSPORTE]);
 
 /** F08, "Regra por tipo". Pela spec, e não pelo código do app. */
 export const COM_LINK_OBRIGATORIO = ['hospedagem', 'restaurante', 'atracao', 'evento'];
@@ -150,6 +169,9 @@ export class MundoF03 extends Mundo {
       detalhes: o.detalhes ?? null,
       mapsLink: o.mapsLink ?? null,
       ponto: o.ponto ?? (o.mapsLink ? (pontoDe(o.mapsLink) as { lat: number; lng: number }) : null),
+      empresa: o.empresa ?? null,
+      numero: o.numero ?? null,
+      telefone: o.telefone ?? null,
       pessoas: o.pessoas ?? [],
       anexos: o.anexos ?? [],
     };
@@ -193,6 +215,9 @@ export class MundoF03 extends Mundo {
       detalhes: r.detalhes,
       mapsLink: r.mapsLink,
       ponto: r.ponto,
+      empresa: r.empresa ?? null,
+      numero: r.numero ?? null,
+      telefone: r.telefone ?? null,
       pessoas: r.pessoas.map(quem),
       criadoPor: quem(r.criadoPor),
       podeEditar: this.podeEditar(v, r, eu),
@@ -258,6 +283,58 @@ export class MundoF03 extends Mundo {
       else if (val.length > MAX[k]) return erro(400, 'texto_longo');
       else x[k] = val;
     }
+    // Link (F03/F08). Esclarecimento 3 da F17: no POST, o link (inclusive link_obrigatorio) vem antes dos campos de
+    // transporte; no PATCH, link e tipo gravados dependem do banco e ficam depois.
+    const link = (): Resp | null => {
+      if ('mapsLink' in c) {
+        if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
+        x.mapsLink = c.mapsLink || null;
+      }
+      if (SEM_LINK.includes(x.tipo)) {
+        if (c.mapsLink) return erro(400, 'link_nao_usado');
+        x.mapsLink = null;
+      }
+      if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
+      const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
+      if (typeof ponto === 'string') return erro(400, ponto);
+      x.ponto = ponto;
+      return null;
+    };
+    if (novo) {
+      const l = link();
+      if (l) return l;
+    }
+    // F17: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido (nesta ordem); vazio ou null apaga.
+    const transporte: Partial<Record<CampoTransporte, string | null>> = {};
+    for (const k of TRANSPORTE) {
+      if (!(k in c)) continue;
+      const val = c[k];
+      if (val !== null && typeof val !== 'string') return erro(400, 'corpo_invalido');
+      const t = typeof val === 'string' ? val.trim() : '';
+      transporte[k] = t === '' ? null : t;
+    }
+    // Esclarecimento 3 da F17, para o corpo inteiro. No POST (e no PATCH com tipo): campo_nao_usado antes do formato.
+    // No PATCH sem tipo: o formato (texto_longo, telefone_invalido) antes do tipo gravado.
+    const usados = camposDoTipoSim(x.tipo);
+    const naoUsado = () => TRANSPORTE.some((k) => transporte[k] && !usados.includes(k));
+    const formato = (): Resp | null => {
+      for (const k of TRANSPORTE) if ((transporte[k]?.length ?? 0) > MAX_TRANSPORTE[k]) return erro(400, 'texto_longo');
+      if (transporte.telefone && !telefoneValido(transporte.telefone)) return erro(400, 'telefone_invalido');
+      return null;
+    };
+    if (!novo && !('tipo' in c)) {
+      const f = formato();
+      if (f) return f;
+      if (naoUsado()) return erro(400, 'campo_nao_usado');
+    } else {
+      if (naoUsado()) return erro(400, 'campo_nao_usado');
+      const f = formato();
+      if (f) return f;
+    }
+    for (const k of TRANSPORTE) {
+      if (k in transporte) x[k] = transporte[k] ?? null;
+      if (!usados.includes(k)) x[k] = null;
+    }
     if ('pessoas' in c) {
       const p = c.pessoas;
       if (!Array.isArray(p) || p.length > 20 || new Set(p).size !== p.length) return erro(400, 'pessoas_invalidas');
@@ -266,18 +343,10 @@ export class MundoF03 extends Mundo {
           return erro(400, 'pessoas_invalidas');
       x.pessoas = p as string[];
     }
-    if ('mapsLink' in c) {
-      if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
-      x.mapsLink = c.mapsLink || null;
+    if (!novo) {
+      const l = link();
+      if (l) return l;
     }
-    if (SEM_LINK.includes(x.tipo)) {
-      if (c.mapsLink) return erro(400, 'link_nao_usado');
-      x.mapsLink = null;
-    }
-    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
-    const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
-    if (typeof ponto === 'string') return erro(400, ponto);
-    x.ponto = ponto;
     Object.assign(r, { ...x, anexos: r.anexos });
     return null;
   }
@@ -309,6 +378,9 @@ export class MundoF03 extends Mundo {
         detalhes: null,
         mapsLink: null,
         ponto: null,
+        empresa: null,
+        numero: null,
+        telefone: null,
         pessoas: [],
         anexos: [],
       };

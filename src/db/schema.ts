@@ -197,6 +197,10 @@ export const reserva = sqliteTable(
     mapsLink: text('maps_link'),
     lat: real('lat'),
     lng: real('lng'),
+    // Transporte (F17), todos opcionais: só os campos que o tipo usa (camposDoTipo).
+    empresa: text('empresa'),
+    numero: text('numero'),
+    telefone: text('telefone'),
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },

@@ -19,6 +19,7 @@ import {
   type TipoReserva,
 } from '../shared/reserva';
 import { lerLinkDoMaps, regraDoLink, type ErroDoLink } from '../shared/rota-maps';
+import { CAMPOS_TRANSPORTE, camposDoTipo, LIMITES_TRANSPORTE, linkDeTelefone } from '../shared/transporte';
 import { apagar, guardar, ler } from './arquivos';
 import { lerCampos, type ComSessao } from './pedido';
 import {
@@ -42,6 +43,7 @@ const STATUS = {
   pessoas_invalidas: 400,
   link_obrigatorio: 400,
   link_nao_usado: 400,
+  campo_nao_usado: 400,
   limite_de_reservas: 409,
   limite_de_anexos: 409,
   espaco_da_viagem: 409,
@@ -84,6 +86,8 @@ type ErroDeDados =
   | 'pessoas_invalidas'
   | 'link_obrigatorio'
   | 'link_nao_usado'
+  | 'campo_nao_usado'
+  | 'telefone_invalido'
   | ErroDoLink;
 
 const CAMPOS = [
@@ -97,6 +101,7 @@ const CAMPOS = [
   'detalhes',
   'pessoas',
   'mapsLink',
+  ...CAMPOS_TRANSPORTE,
 ] as const;
 const TEXTOS = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX } as const;
 // Folga para um texto longo demais ainda receber texto_longo, e não corpo_invalido.
@@ -175,8 +180,33 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
       dados.lugar = { link, lat: lido.lat, lng: lido.lng };
     }
   }
+  // No POST, a falta do link obrigatório é recusada antes do transporte (esclarecimento 3 da spec).
   // Na edição, o tipo ou o link que faltam no pedido são os gravados: quem confere é o UPDATE (reservas.ts).
   if (criando && !dados.lugar && regraDoLink(dados.tipo!) === 'obrigatorio') return 'link_obrigatorio';
+  // Transporte (F17): texto aparado, vazio = null. A ordem das recusas vale para o corpo inteiro (esclarecimento 3
+  // da spec), em fases sobre todos os campos: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido.
+  // Com o tipo no pedido, um campo que ele não usa é recusado aqui; sem ele, vale o tipo gravado, conferido no
+  // UPDATE (reservas.ts), depois do formato.
+  const transporte: [(typeof CAMPOS_TRANSPORTE)[number], string | null][] = [];
+  for (const campo of CAMPOS_TRANSPORTE) {
+    const valor = corpo[campo];
+    if (valor === undefined) continue;
+    if (valor !== null && typeof valor !== 'string') return 'corpo_invalido';
+    transporte.push([campo, valor?.trim() || null]);
+  }
+  if (dados.tipo) {
+    const usados = camposDoTipo(dados.tipo);
+    if (transporte.some(([campo, texto]) => texto !== null && !usados.includes(campo))) return 'campo_nao_usado';
+  }
+  for (const [campo, texto] of transporte) {
+    if (texto !== null && contarTexto(texto, LIMITES_TRANSPORTE[campo]) > LIMITES_TRANSPORTE[campo]) {
+      return 'texto_longo';
+    }
+  }
+  for (const [campo, texto] of transporte) {
+    if (campo === 'telefone' && texto !== null && linkDeTelefone(texto) === null) return 'telefone_invalido';
+    dados[campo] = texto;
+  }
   return dados;
 }
 
