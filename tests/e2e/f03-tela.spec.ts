@@ -863,7 +863,10 @@ test.describe('Casos de borda na tela', () => {
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
   });
 
-  test('B7 pela tela: duas abas editam a mesma reserva → a última a salvar vence', async ({ page, context }) => {
+  test('B7 pela tela (F17 PR 3): duas abas editam a mesma reserva → a primeira grava; a segunda recebe o aviso e o texto dela fica no formulário', async ({
+    page,
+    context,
+  }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     const outra = await context.newPage();
     await outra.route('**/api/**', (r) => m.tratar(r));
@@ -875,7 +878,10 @@ test.describe('Casos de borda na tela', () => {
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     await outra.getByTestId('salvar-reserva').click();
-    await expect(outra.getByTestId('form-reserva')).toHaveCount(0);
-    expect(m.porId('r1')!.titulo).toBe('Aba 2');
+    // Antes da F17 PR 3, a segunda sobrescrevia (a última vencia). Agora: 409 reserva_mudou, nada dela gravado.
+    await expect(outra.getByText(/Outra pessoa mudou esta reserva\. Seu texto continua aqui/)).toBeVisible();
+    await expect(outra.getByTestId('form-reserva')).toBeVisible();
+    await expect(outra.getByTestId('campo-titulo')).toHaveValue('Aba 2');
+    expect(m.porId('r1')!.titulo).toBe('Aba 1');
   });
 });

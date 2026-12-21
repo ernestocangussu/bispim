@@ -26,10 +26,15 @@ import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type Dest
 import { telaSemConta, useReservas, type LeituraReservas } from './useReservas';
 
 // A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
-// meio, que faria o campo não tocado desfazer a edição de outra pessoa.
-type Modo = { tipo: 'nova' } | { tipo: 'editar'; reserva: Reserva } | null;
+// meio, que faria o campo não tocado desfazer a edição de outra pessoa. A versão dela vai no PATCH (F17, PR 3):
+// se outra pessoa gravou antes, nada é gravado e `conflito` mostra "Ver a versão nova".
+type Modo = { tipo: 'nova' } | { tipo: 'editar'; reserva: Reserva; conflito?: boolean } | null;
 
-type Pedido = { tipo: 'excluir'; reserva: Reserva } | { tipo: 'apagar'; reserva: Reserva; anexo: AnexoReserva } | null;
+type Pedido =
+  | { tipo: 'excluir'; reserva: Reserva }
+  | { tipo: 'apagar'; reserva: Reserva; anexo: AnexoReserva }
+  | { tipo: 'versaoNova'; reservaId: string }
+  | null;
 
 interface Envio {
   reservaId: string;
@@ -113,6 +118,8 @@ export function Reservas(props: LeituraReservas) {
   };
   const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = useReservas(props);
   const [modo, setModo] = useState<Modo>(null);
+  // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
+  const [geracaoDoForm, setGeracaoDoForm] = useState(0);
   const [pedido, setPedido] = useState<Pedido>(null);
   const [envio, setEnvio] = useState<Envio | null>(null);
   const [alvoDoArraste, setAlvoDoArraste] = useState<string | null>(null);
@@ -141,8 +148,9 @@ export function Reservas(props: LeituraReservas) {
   }
 
   /**
-   * Roda uma escrita. Com a resposta perdida, ou 404, a lista é relida antes de mostrar erro: `conferir` diz se o
-   * que se queria já está feito. Com 403, a tela estava velha: mostra o erro, fecha o que estava aberto e relê.
+   * Roda uma escrita. Com a resposta perdida, 404 ou 409 `reserva_mudou`, a lista é relida antes de mostrar erro:
+   * `conferir` diz se o que se queria já está feito (no 409, é o reenvio de uma edição que já tinha sido gravada,
+   * C19). Senão, o 409 deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o erro, fecha o que estava aberto e relê.
    * `noCampo` mostra no formulário a recusa que é de um campo dele; com true, o erro geral não aparece.
    * true: a escrita valeu (ou a releitura mostrou que valeu).
    */
@@ -158,7 +166,8 @@ export function Reservas(props: LeituraReservas) {
     } catch (e) {
       // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela. Sem repetir nada.
       if (!vivo.current || telaSemConta(e)) return false;
-      if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404)) {
+      const mudouAntes = e instanceof ErroApi && e.codigo === 'reserva_mudou';
+      if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404) || mudouAntes) {
         let lida: Reserva[];
         try {
           lida = await carregar();
@@ -166,6 +175,12 @@ export function Reservas(props: LeituraReservas) {
           if (!vivo.current || telaSemConta(e2)) return false;
           if (e2 instanceof ErroApi && e2.status === 404) {
             aoPerder.current();
+            return false;
+          }
+          if (mudouAntes) {
+            setDesatualizada(true);
+            marcarConflito();
+            erro(mensagemDe(e));
             return false;
           }
           if (e instanceof ErroRespostaPerdida) {
@@ -178,6 +193,13 @@ export function Reservas(props: LeituraReservas) {
         }
         if (!vivo.current) return false;
         if (conferir?.(lida)) return true;
+        if (mudouAntes) {
+          // Excluída por outra pessoa depois do 409: não há versão nova para ver; o texto continua no formulário.
+          const existe = modo?.tipo === 'editar' && lida.some((r) => r.id === modo.reserva.id);
+          if (existe) marcarConflito();
+          erro(existe ? mensagemDe(e) : textos.errosApi.nao_encontrado);
+          return false;
+        }
         erro(e instanceof ErroRespostaPerdida ? semResposta : mensagemDe(e));
         if (!(e instanceof ErroRespostaPerdida)) setPedido(null);
         return false;
@@ -195,6 +217,50 @@ export function Reservas(props: LeituraReservas) {
   }
 
   // ---- Formulário ----
+
+  /** O formulário aberto ficou com uma versão velha da reserva (409 `reserva_mudou`). */
+  function marcarConflito() {
+    setModo((m) => (m?.tipo === 'editar' ? { ...m, conflito: true } : m));
+  }
+
+  /** "Ver a versão nova": com texto alterado, pede confirmação antes; senão, relê direto. */
+  function pedirVersaoNova(alterado: boolean) {
+    if (modo?.tipo !== 'editar') return;
+    if (alterado) abrirPedido({ tipo: 'versaoNova', reservaId: modo.reserva.id });
+    else verVersaoNova(modo.reserva.id);
+  }
+
+  /** Relê a lista e põe no formulário os dados salvos da reserva, com a versão deles. */
+  function verVersaoNova(reservaId: string) {
+    void rodar(async () => {
+      erro(null);
+      aviso(null);
+      let lida: Reserva[];
+      try {
+        lida = await carregar();
+      } catch (e) {
+        if (!vivo.current || telaSemConta(e)) return;
+        if (e instanceof ErroApi && e.status === 404) {
+          aoPerder.current();
+          return;
+        }
+        erro(mensagemDe(e));
+        return;
+      }
+      if (!vivo.current) return;
+      setPedido(null);
+      const nova = lida.find((r) => r.id === reservaId);
+      if (!nova) {
+        erro(textos.errosApi.nao_encontrado);
+        setModo((m) => (m?.tipo === 'editar' && m.reserva.id === reservaId ? null : m));
+        focarAoTerminar([titulo, 'main'], true);
+        return;
+      }
+      setModo((m) => (m?.tipo === 'editar' && m.reserva.id === reservaId ? { tipo: 'editar', reserva: nova } : m));
+      setGeracaoDoForm((g) => g + 1);
+      focarAoTerminar([seletorDe('campo-titulo'), titulo, 'main'], true);
+    });
+  }
 
   function abrirForm(novo: Modo) {
     abridor.current = focoAtual();
@@ -229,7 +295,7 @@ export function Reservas(props: LeituraReservas) {
         const mudou = diferencas(editando, dados);
         if (Object.keys(mudou).length > 0) {
           const ok = await escrever(
-            () => editarReserva(conta, viagemId, editando.id, mudou),
+            () => editarReserva(conta, viagemId, editando.id, editando.versao, mudou),
             (l) => {
               const lida = l.find((r) => r.id === editando.id);
               return lida !== undefined && reservaTem(lida, mudou);
@@ -621,8 +687,10 @@ export function Reservas(props: LeituraReservas) {
         {modo && (
           <FormReserva
             conta={conta}
-            key={modo.tipo === 'editar' ? modo.reserva.id : 'nova'}
+            key={modo.tipo === 'editar' ? `${modo.reserva.id} ${geracaoDoForm}` : 'nova'}
             reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
+            conflito={modo.tipo === 'editar' && !!modo.conflito}
+            aoVerVersaoNova={pedirVersaoNova}
             membros={membros}
             fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
             ocupado={ocupado}
@@ -678,6 +746,16 @@ export function Reservas(props: LeituraReservas) {
           rotulo={tr.botaoExcluir}
           ocupado={ocupado}
           aoConfirmar={() => excluir(pedido.reserva)}
+          aoCancelar={cancelarPedido}
+        />
+      )}
+      {pedido?.tipo === 'versaoNova' && (
+        <Confirmacao
+          titulo={tr.confirmarVersaoNova}
+          texto={tr.efeitoVersaoNova}
+          rotulo={tr.botaoVersaoNova}
+          ocupado={ocupado}
+          aoConfirmar={() => verVersaoNova(pedido.reservaId)}
           aoCancelar={cancelarPedido}
         />
       )}

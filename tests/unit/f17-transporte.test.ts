@@ -4,11 +4,11 @@ import { camposDoTipo, linkDeTelefone, normalizarNumeroDoVoo, rotulosDoTipo } fr
 import {
   cenario,
   criarReserva,
+  editarReserva,
   exigir,
   linkDoLugar,
   lista,
   nadaMuda,
-  R,
   reservaValida,
   V,
   type Cenario,
@@ -33,8 +33,7 @@ const TELEFONE = '+44 20 7946 0958';
 
 const criar = (c: Cenario, extra: Record<string, unknown>) =>
   c.autor.pedir('POST', `${V(c.viagem)}/reservas`, reservaValida(extra));
-const editar = (c: Cenario, id: string, corpo: Record<string, unknown>) =>
-  c.autor.pedir('PATCH', R(c.viagem, id), corpo);
+const editar = (c: Cenario, id: string, corpo: Record<string, unknown>) => editarReserva(c.autor, c.viagem, id, corpo);
 const item = async (c: Cenario, id: string) => (await lista(c.outro, c.viagem)).find((r) => r.id === id)!;
 const transporte = async (c: Cenario, id: string) => {
   const i = await item(c, id);

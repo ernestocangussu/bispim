@@ -44,6 +44,7 @@ const STATUS = {
   link_obrigatorio: 400,
   link_nao_usado: 400,
   campo_nao_usado: 400,
+  reserva_mudou: 409,
   limite_de_reservas: 409,
   limite_de_anexos: 409,
   espaco_da_viagem: 409,
@@ -103,6 +104,8 @@ const CAMPOS = [
   'mapsLink',
   ...CAMPOS_TRANSPORTE,
 ] as const;
+// Só na edição: o `atualizado_em` lido pela tela (F17, PR 3).
+const CAMPOS_EDICAO = [...CAMPOS, 'versao'] as const;
 const TEXTOS = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX } as const;
 // Folga para um texto longo demais ainda receber texto_longo, e não corpo_invalido.
 const CORPO_RESERVA_MAX = 60_000;
@@ -119,11 +122,24 @@ function lerPonta(bruto: unknown): Ponta | ErroDeDados {
   return { local, fuso, utc };
 }
 
-/** Confere os campos presentes. No POST, tipo, título e início são obrigatórios. */
+/**
+ * Confere os campos presentes. No POST, tipo, título e início são obrigatórios. No PATCH, `versao` (o
+ * `atualizado_em` que a tela leu) é obrigatória; sem ela, ou fora do formato, corpo_invalido.
+ */
 async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva | ErroDeDados> {
-  const corpo = await lerCampos(req, CAMPOS, CORPO_RESERVA_MAX);
+  const corpo: Partial<Record<(typeof CAMPOS_EDICAO)[number], unknown>> | null = await lerCampos(
+    req,
+    criando ? CAMPOS : CAMPOS_EDICAO,
+    CORPO_RESERVA_MAX,
+  );
   if (!corpo) return 'corpo_invalido';
   const dados: DadosReserva = {};
+  if (!criando) {
+    if (typeof corpo.versao !== 'number' || !Number.isSafeInteger(corpo.versao) || corpo.versao < 0) {
+      return 'corpo_invalido';
+    }
+    dados.versao = corpo.versao;
+  }
   if (corpo.tipo !== undefined || criando) {
     if (!TIPOS_RESERVA.includes(corpo.tipo as TipoReserva)) return 'tipo_invalido';
     dados.tipo = corpo.tipo as TipoReserva;

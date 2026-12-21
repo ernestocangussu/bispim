@@ -123,6 +123,8 @@ export const textos = {
     link_nao_usado: 'Este tipo de reserva não usa o link do Google Maps. Atualize a página e tente de novo.',
     // Transporte (F17).
     campo_nao_usado: 'Este tipo de reserva não usa um dos campos enviados. Atualize a página e tente de novo.',
+    // Edição simultânea (F17, PR 3): nada foi gravado.
+    reserva_mudou: 'Outra pessoa mudou esta reserva. Seu texto continua aqui',
     telefone_invalido: 'Digite o telefone só com números (de 6 a 15), espaço, +, parênteses, hífen ou ponto.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
@@ -367,6 +369,11 @@ export const textos = {
     confirmarExcluir: (titulo: string) => `Excluir a reserva ${titulo}?`,
     efeitoExcluir: 'A reserva e os arquivos dela são apagados para todos. Não dá para desfazer.',
     botaoExcluir: 'Excluir reserva',
+    // Edição simultânea (F17, PR 3).
+    verVersaoNova: 'Ver a versão nova',
+    confirmarVersaoNova: 'Trocar seu texto pela versão salva?',
+    efeitoVersaoNova: 'O formulário passa a mostrar o que está salvo agora. O que você digitou e não foi salvo some.',
+    botaoVersaoNova: 'Ver a versão nova',
     criada: 'Reserva criada.',
     salva: 'Reserva salva.',
     excluida: 'Reserva excluída.',

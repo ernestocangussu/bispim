@@ -6,6 +6,7 @@ import {
   cenario,
   COM_LINK_OBRIGATORIO,
   criarReserva,
+  editarReserva,
   exigir,
   linkDoLugar,
   lista,
@@ -15,6 +16,7 @@ import {
   reservaValida,
   tirar,
   V,
+  versaoGravada,
 } from './f03-apoio';
 
 // F03 pela API: reservas (criar, listar, editar), datas e fusos, esquema. Anexos em f03-anexos; permissões em
@@ -118,6 +120,8 @@ describe('C1: criar reserva', () => {
       pessoas: [],
       criadoPor: { id: c.autor.id, nome: 'Autor', ativo: true },
       anexos: [],
+      // F17, PR 3: a versão é o atualizado_em gravado.
+      versao: await versaoGravada(id),
     };
     for (const [p, pode] of [
       [c.criador, true],
@@ -197,7 +201,7 @@ describe('C1: criar reserva', () => {
       pessoas: [c.autor.id, c.outro.id],
       fim: { local: '2027-01-12T20:00', fuso: 'Europe/Lisbon' },
     });
-    const r = await c.autor.pedir('PATCH', R(c.viagem, id), { destino: null, fim: null, pessoas: [c.criador.id] });
+    const r = await editarReserva(c.autor, c.viagem, id, { destino: null, fim: null, pessoas: [c.criador.id] });
     exigir(r, 200);
     expect(r.json).toEqual({ ok: true });
     const [item] = await lista(c.autor, c.viagem);
@@ -206,11 +210,11 @@ describe('C1: criar reserva', () => {
     const l = await linha(id);
     expect([l!.fim_local, l!.fim_fuso, l!.fim_utc]).toEqual([null, null, null]);
     exigir(
-      await c.autor.pedir('PATCH', R(c.viagem, id), { inicio: { local: '2027-01-13', fuso: 'America/Sao_Paulo' } }),
+      await editarReserva(c.autor, c.viagem, id, { inicio: { local: '2027-01-13', fuso: 'America/Sao_Paulo' } }),
       200,
     );
     expect((await linha(id))!.inicio_utc).toBe(Date.UTC(2027, 0, 13, 3));
-    exigir(await c.autor.pedir('PATCH', R(c.viagem, id), { pessoas: [] }), 200);
+    exigir(await editarReserva(c.autor, c.viagem, id, { pessoas: [] }), 200);
     expect((await lista(c.autor, c.viagem))[0]!.pessoas).toEqual([]);
   });
 });
@@ -321,24 +325,19 @@ describe('C4: dados inválidos → 400, nada gravado', () => {
     const id = await criarReserva(c.autor, c.viagem, { fim: { local: '2027-01-12T12:00', fuso: 'Europe/London' } });
     for (const [rotulo, extra, erro] of casos) {
       if (Object.values(extra).includes(undefined)) continue; // ausência é permitida no PATCH
-      exigir(
-        await nadaMuda(() => c.autor.pedir('PATCH', R(c.viagem, id), extra), rotulo),
-        400,
-        erro,
-        `PATCH ${rotulo}`,
-      );
+      exigir(await nadaMuda(() => editarReserva(c.autor, c.viagem, id, extra), rotulo), 400, erro, `PATCH ${rotulo}`);
     }
     // Início depois do fim já gravado.
     exigir(
       await nadaMuda(() =>
-        c.autor.pedir('PATCH', R(c.viagem, id), { inicio: { local: '2027-01-12T13:00', fuso: 'Europe/London' } }),
+        editarReserva(c.autor, c.viagem, id, { inicio: { local: '2027-01-12T13:00', fuso: 'Europe/London' } }),
       ),
       400,
       'datas_invalidas',
     );
     for (const campo of ['tipo', 'titulo', 'inicio'])
       exigir(
-        await nadaMuda(() => c.autor.pedir('PATCH', R(c.viagem, id), { [campo]: null }), `${campo} null`),
+        await nadaMuda(() => editarReserva(c.autor, c.viagem, id, { [campo]: null }), `${campo} null`),
         400,
         undefined,
         `${campo}: null`,
@@ -488,22 +487,25 @@ describe('B1, B2, B7: ordem, datas fora da viagem e duas edições', () => {
     }
   });
 
-  it('B7: duas edições da mesma reserva: a última vence; ao mesmo tempo, vence uma delas inteira', async () => {
+  it('B7 (F17 PR 3): duas edições em sequência, cada uma com a versão lida antes, gravam as duas; ao mesmo tempo, com a mesma versão, uma grava inteira e a outra recebe 409 reserva_mudou', async () => {
     const c = await cenario();
     const id = await criarReserva(c.autor, c.viagem);
-    exigir(await c.autor.pedir('PATCH', R(c.viagem, id), { titulo: 'Aba 1', localizador: 'AAA' }), 200);
-    exigir(await c.criador.pedir('PATCH', R(c.viagem, id), { titulo: 'Aba 2', localizador: 'BBB' }), 200);
+    exigir(await editarReserva(c.autor, c.viagem, id, { titulo: 'Aba 1', localizador: 'AAA' }), 200);
+    exigir(await editarReserva(c.criador, c.viagem, id, { titulo: 'Aba 2', localizador: 'BBB' }), 200);
     expect((await lista(c.autor, c.viagem))[0]).toMatchObject({ titulo: 'Aba 2', localizador: 'BBB' });
+    // As duas abas leram a mesma versão; nenhuma sobrescreve a outra (antes da F17 PR 3: "a última vence").
+    const versao = await versaoGravada(id);
     const [a, b] = await Promise.all([
-      c.autor.pedir('PATCH', R(c.viagem, id), { titulo: 'Aba 3', localizador: 'CCC' }),
-      c.criador.pedir('PATCH', R(c.viagem, id), { titulo: 'Aba 4', localizador: 'DDD' }),
+      editarReserva(c.autor, c.viagem, id, { titulo: 'Aba 3', localizador: 'CCC', versao }),
+      editarReserva(c.criador, c.viagem, id, { titulo: 'Aba 4', localizador: 'DDD', versao }),
     ]);
-    exigir(a!, 200);
-    exigir(b!, 200);
+    expect([a!.status, b!.status].sort()).toEqual([200, 409]);
+    const perdeu = a!.status === 409 ? a! : b!;
+    expect(perdeu.json).toEqual({ erro: 'reserva_mudou' });
+    const venceu =
+      a!.status === 200 ? { titulo: 'Aba 3', localizador: 'CCC' } : { titulo: 'Aba 4', localizador: 'DDD' };
     const [item] = await lista(c.autor, c.viagem);
-    expect([
-      { titulo: 'Aba 3', localizador: 'CCC' },
-      { titulo: 'Aba 4', localizador: 'DDD' },
-    ]).toContainEqual({ titulo: item!.titulo, localizador: item!.localizador });
+    expect({ titulo: item!.titulo, localizador: item!.localizador }).toEqual(venceu);
+    expect(await versaoGravada(id)).toBeGreaterThan(versao);
   });
 });

@@ -211,10 +211,25 @@ interface Props {
   aoCancelar: () => void;
   /** Mostra o erro de validação (o mesmo lugar dos erros da API); null tira o que houver. */
   aoErrar: (mensagem: string | null) => void;
+  /** Outra pessoa gravou a reserva depois que o formulário abriu (409 `reserva_mudou`): mostra "Ver a versão nova". */
+  conflito?: boolean;
+  /** "Ver a versão nova". `alterado`: o formulário tem texto diferente do da reserva com que abriu. */
+  aoVerVersaoNova?: (alterado: boolean) => void;
 }
 
 /** Criar e editar reserva (só no computador). Enter envia, Esc cancela; tudo se alcança com Tab. */
-export function FormReserva({ conta, reserva, membros, fusoInicial, ocupado, aoSalvar, aoCancelar, aoErrar }: Props) {
+export function FormReserva({
+  conta,
+  reserva,
+  membros,
+  fusoInicial,
+  ocupado,
+  aoSalvar,
+  aoCancelar,
+  aoErrar,
+  conflito = false,
+  aoVerVersaoNova,
+}: Props) {
   const id = useId();
   const [tipo, setTipo] = useState<TipoReserva>(reserva?.tipo ?? TIPOS_RESERVA[0]);
   const [titulo, setTitulo] = useState(reserva?.titulo ?? '');
@@ -409,6 +424,13 @@ export function FormReserva({ conta, reserva, membros, fusoInicial, ocupado, aoS
       campoLink.current.focus();
       return true;
     });
+  }
+
+  /** O formulário tem texto diferente do da reserva com que abriu (um texto que não passa na conferência conta). */
+  function alterado(): boolean {
+    if (!reserva) return true;
+    const dados = conferir();
+    return typeof dados === 'string' || Object.keys(diferencas(reserva, dados)).length > 0;
   }
 
   /** "Usar estes dados": preenche o formulário com o trecho escolhido; nada é gravado antes de Salvar. */
@@ -695,6 +717,17 @@ export function FormReserva({ conta, reserva, membros, fusoInicial, ocupado, aoS
         <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado}>
           {t.salvar}
         </Botao>
+        {conflito && aoVerVersaoNova && (
+          <Botao
+            tipo="suave"
+            curto
+            data-testid="ver-versao-nova"
+            ocupado={ocupado}
+            onClick={() => aoVerVersaoNova(alterado())}
+          >
+            {textos.reservas.verVersaoNova}
+          </Botao>
+        )}
         <Botao tipo="suave" curto data-testid="cancelar-reserva" ocupado={ocupado} onClick={aoCancelar}>
           {t.cancelar}
         </Botao>

@@ -23,6 +23,7 @@ export type RecusaReserva =
   | 'link_obrigatorio'
   | 'link_nao_usado'
   | 'campo_nao_usado'
+  | 'reserva_mudou'
   | 'limite_de_reservas'
   | 'limite_de_anexos'
   | 'espaco_da_viagem'
@@ -90,6 +91,8 @@ export interface DadosReserva {
   empresa?: string | null;
   numero?: string | null;
   telefone?: string | null;
+  /** Só na edição: o `atualizado_em` que a tela leu (F17, PR 3). */
+  versao?: number;
 }
 
 interface LinhaReserva {
@@ -112,6 +115,7 @@ interface LinhaReserva {
   empresa: string | null;
   numero: string | null;
   telefone: string | null;
+  versao: number;
   autorId: string;
   autorNome: string;
   autorAtivo: number;
@@ -142,7 +146,7 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
       `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
          r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
          r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.empresa, r.numero, r.telefone,
-         r.criado_por AS autorId,
+         r.atualizado_em AS versao, r.criado_por AS autorId,
          u.name AS autorNome,
          ${ATIVO('r.criado_por')} AS autorAtivo
        FROM reserva r JOIN "user" u ON u.id = r.criado_por
@@ -197,6 +201,7 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
     empresa: r.empresa,
     numero: r.numero,
     telefone: r.telefone,
+    versao: r.versao,
     pessoas: (pessoasPor.get(r.id) ?? []).map((p) => ({ id: p.id, nome: p.nome, ativo: !!p.ativo })),
     criadoPor: { id: r.autorId, nome: r.autorNome, ativo: !!r.autorAtivo },
     podeEditar: !!eu.criador || r.autorId === userId,
@@ -292,7 +297,11 @@ const USAM: Record<CampoTransporte, string> = {
   telefone: tiposQueUsam('telefone'),
 };
 
-/** Grava os campos presentes; `null` apaga um opcional; `pessoas` substitui a lista inteira. */
+/**
+ * Grava os campos presentes; `null` apaga um opcional; `pessoas` substitui a lista inteira. Só grava se a reserva
+ * ainda está na `versao` lida pela tela (F17, PR 3): se outra gravação veio antes, nada muda (nem "para quem") e a
+ * resposta é reserva_mudou.
+ */
 export async function editarReserva(
   db: D1Database,
   viagemId: string,
@@ -302,6 +311,8 @@ export async function editarReserva(
 ): Promise<RecusaReserva | null> {
   const valores: unknown[] = [viagemId, userId, reservaId, JSON.stringify(edicao.pessoas ?? [])];
   const valor = (v: unknown) => `?${valores.push(v)}`;
+  // Sem versão (não acontece pela rota, que a exige), nenhuma linha bate: reserva_mudou.
+  const MESMA_VERSAO = `(r.atualizado_em = ${valor(edicao.versao ?? -1)})`;
   const sets: string[] = [];
   for (const [campo, coluna] of Object.entries(COLUNAS) as [keyof typeof COLUNAS, string][]) {
     if (edicao[campo] !== undefined) sets.push(`${coluna} = ${valor(edicao[campo])}`);
@@ -348,25 +359,20 @@ export async function editarReserva(
   // Conferida aqui porque o pedido pode trazer só uma das pontas. Não muda com o UPDATE: cada ponta é a nova ou
   // a gravada, que o UPDATE não toca.
   const DATAS_OK = `(${novoFim} IS NULL OR ${novoFim} >= ${novoInicio})`;
-  const PODE = `${POSSO_EDITAR} AND ${DATAS_OK} AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA}
+  const PODE = `${POSSO_EDITAR} AND ${MESMA_VERSAO} AND ${DATAS_OK} AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA}
     AND NOT ${CAMPO_SOBRA}`;
   const comandos = [
     comando(
       db,
-      `SELECT ${DIAGNOSTICO}, ${DATAS_OK} AS datasOk, ${PESSOAS_OK} AS pessoasOk, ${LINK_FALTA} AS linkFalta,
-         ${LINK_SOBRA} AS linkSobra, ${CAMPO_SOBRA} AS campoSobra FROM ${COM_RESERVA}`,
-      valores,
-    ),
-    comando(
-      db,
-      `UPDATE reserva AS r SET ${[...sets, `atualizado_em = ${AGORA}`].join(', ')}
-       WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${PODE}`,
+      `SELECT ${DIAGNOSTICO}, ${MESMA_VERSAO} AS mesmaVersao, ${DATAS_OK} AS datasOk, ${PESSOAS_OK} AS pessoasOk,
+         ${LINK_FALTA} AS linkFalta, ${LINK_SOBRA} AS linkSobra, ${CAMPO_SOBRA} AS campoSobra FROM ${COM_RESERVA}`,
       valores,
     ),
   ];
   if (edicao.pessoas) {
-    // Primeiro acrescenta, depois tira quem saiu da lista: a condição "já está na lista" continua valendo para os
-    // ids pedidos. Com um id recusado, os três comandos não gravam nada.
+    // Antes do UPDATE, que troca a versão: depois dele, a condição da versão não valeria mais. Primeiro acrescenta,
+    // depois tira quem saiu da lista: a condição "já está na lista" continua valendo para os ids pedidos, e o UPDATE
+    // vê PODE como estes dois viram. Com um id recusado, ou outra versão, os três comandos não gravam nada.
     comandos.push(
       comando(
         db,
@@ -383,9 +389,21 @@ export async function editarReserva(
       ),
     );
   }
-  const [leitura, gravou] = await db.batch(comandos);
+  // A versão nova é sempre maior que a anterior, mesmo com duas gravações no mesmo milissegundo.
+  comandos.push(
+    comando(
+      db,
+      `UPDATE reserva AS r SET ${[...sets, `atualizado_em = max(${AGORA}, r.atualizado_em + 1)`].join(', ')}
+       WHERE r.id = ?3 AND r.viagem_id = ?1 AND ${PODE}`,
+      valores,
+    ),
+  );
+  const resultados = await db.batch(comandos);
+  const leitura = resultados[0];
+  const gravou = resultados.at(-1);
   const d = primeira<
     Diagnostico & {
+      mesmaVersao: number | null;
       datasOk: number | null;
       pessoasOk: number;
       linkFalta: number;
@@ -396,6 +414,8 @@ export async function editarReserva(
   const recusa = recusaDeEdicao(d);
   if (recusa) return recusa;
   if (mudou(gravou)) return null;
+  // Antes das outras recusas: elas seriam conferidas contra uma reserva que a tela não viu (P171).
+  if (!d!.mesmaVersao) return 'reserva_mudou';
   if (!d!.datasOk) return 'datas_invalidas';
   if (d!.linkFalta) return 'link_obrigatorio';
   if (d!.linkSobra) return 'link_nao_usado';
