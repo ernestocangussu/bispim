@@ -39,6 +39,8 @@ export interface ReservaSim {
   telefone: string | null;
   pessoas: string[];
   anexos: AnexoSim[];
+  /** F17, PR 3: a versão (o `atualizado_em`); o PATCH só grava com a versão atual. */
+  versao: number;
 }
 
 export const TIPOS_RESERVA = [
@@ -174,9 +176,23 @@ export class MundoF03 extends Mundo {
       telefone: o.telefone ?? null,
       pessoas: o.pessoas ?? [],
       anexos: o.anexos ?? [],
+      versao: o.versao ?? 1_000,
     };
     this.reservas.push(r);
     return r;
+  }
+
+  /** F17, PR 3: outra pessoa salvou a reserva agora (muda os campos e a versão, sem passar pela tela). */
+  mudarPorOutra(id: string, campos: Partial<Omit<ReservaSim, 'id' | 'versao'>>): ReservaSim {
+    const r = this.porId(id)!;
+    Object.assign(r, campos);
+    r.versao = this.proximaVersao(r);
+    return r;
+  }
+
+  /** Sempre maior que a anterior, mesmo no mesmo milissegundo (F17, PR 3). */
+  private proximaVersao(r: ReservaSim): number {
+    return Math.max(Date.now(), r.versao + 1);
   }
 
   anexo(r: ReservaSim, autor: Pessoa, nome: string, bytes: Buffer | string = 'conteúdo'): AnexoSim {
@@ -222,6 +238,7 @@ export class MundoF03 extends Mundo {
       criadoPor: quem(r.criadoPor),
       podeEditar: this.podeEditar(v, r, eu),
       anexos: r.anexos.map(({ id, nome, tipo, tamanho }) => ({ id, nome, tipo, tamanho })),
+      versao: r.versao,
     };
   }
 
@@ -383,6 +400,7 @@ export class MundoF03 extends Mundo {
         telefone: null,
         pessoas: [],
         anexos: [],
+        versao: Date.now(),
       };
       const e = this.aplicar(v, r, c, true);
       if (e) return e;
@@ -444,12 +462,18 @@ export class MundoF03 extends Mundo {
       return { status: 204 };
     }
     if (metodo === 'PATCH') {
+      // F17, PR 3: sem `versao` → corpo_invalido; versão antiga → 409 reserva_mudou, sem gravar nada. A versão é
+      // conferida antes das regras que dependem do que está gravado (C18 b: 409, e não link_nao_usado).
+      if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
+      const { versao, ...resto } = c;
+      if (typeof versao !== 'number') return erro(400, 'corpo_invalido');
+      if (pode && versao !== r.versao) return erro(409, 'reserva_mudou');
       // Corpo antes da permissão (regras gerais da F14).
       const copia = structuredClone({ ...r, anexos: [] }) as ReservaSim;
-      const e = this.aplicar(v, copia, c, false);
+      const e = this.aplicar(v, copia, resto, false);
       if (e) return e;
       if (!pode) return erro(403, 'sem_permissao');
-      Object.assign(r, { ...copia, anexos: r.anexos });
+      Object.assign(r, { ...copia, anexos: r.anexos, versao: this.proximaVersao(r) });
       return { status: 200, json: { ok: true } };
     }
     if (metodo === 'DELETE') {

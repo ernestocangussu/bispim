@@ -4,12 +4,12 @@ import {
   cenario,
   COM_LINK_OBRIGATORIO,
   criarReserva,
+  editarReserva,
   DATA,
   exigir,
   linkDoLugar,
   lista,
   nadaMuda,
-  R,
   reservaValida,
   tirar,
   V,
@@ -26,8 +26,7 @@ const PINO = { lat: 12.3456, lng: -45.6789 };
 const SEM_LINK = ['voo', 'trem', 'onibus', 'traslado'];
 const criar = (c: Cenario, extra: Record<string, unknown>) =>
   c.autor.pedir('POST', `${V(c.viagem)}/reservas`, reservaValida(extra));
-const editar = (c: Cenario, id: string, corpo: Record<string, unknown>) =>
-  c.autor.pedir('PATCH', R(c.viagem, id), corpo);
+const editar = (c: Cenario, id: string, corpo: Record<string, unknown>) => editarReserva(c.autor, c.viagem, id, corpo);
 const noBanco = (id: string) =>
   env.DB.prepare('SELECT maps_link, lat, lng FROM reserva WHERE id = ?').bind(id).first<Record<string, unknown>>();
 const item = async (c: Cenario, id: string) => (await lista(c.outro, c.viagem)).find((r) => r.id === id)!;
@@ -198,11 +197,11 @@ it('Borda: permissões: outro membro não troca o link (403); o ex-membro não l
   const doEx = await criarReserva(c.ex, c.viagem, { tipo: 'hospedagem', mapsLink: LINK });
   await tirar(c);
   const novo = { mapsLink: linkDoLugar('Praça', 1.5, 2.5) };
-  exigir(await nadaMuda(() => c.outro.pedir('PATCH', R(c.viagem, doEx), novo)), 403, 'sem_permissao');
-  exigir(await nadaMuda(() => c.ex.pedir('PATCH', R(c.viagem, doEx), novo)), 404);
+  exigir(await nadaMuda(() => editarReserva(c.outro, c.viagem, doEx, novo)), 403, 'sem_permissao');
+  exigir(await nadaMuda(() => editarReserva(c.ex, c.viagem, doEx, novo)), 404);
   const leitura = await c.ex.pedir('GET', `${V(c.viagem)}/reservas`);
   exigir(leitura, 404);
   expect(leitura.texto).not.toContain('12.3456');
-  exigir(await c.criador.pedir('PATCH', R(c.viagem, doEx), novo), 200);
+  exigir(await editarReserva(c.criador, c.viagem, doEx, novo), 200);
   expect((await item(c, doEx)).ponto).toEqual({ lat: 1.5, lng: 2.5 });
 });

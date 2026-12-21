@@ -11,6 +11,7 @@ import {
   chavesD1,
   chavesKV,
   criarReserva,
+  editarReserva,
   enviar,
   exigir,
   hash,
@@ -80,7 +81,7 @@ const ROTAS: Rota[] = [
   },
   {
     nome: 'PATCH reserva',
-    pedir: (c, p, a) => p.pedir('PATCH', R(c.viagem, a.reserva), { titulo: `Editada por ${p.nome}` }),
+    pedir: (c, p, a) => editarReserva(p, c.viagem, a.reserva, { titulo: `Editada por ${p.nome}` }),
     esperado: { criador: 200, autor: 200, outro: PROIBIDO },
     efeito: async (c, p, a) => {
       const item = (await lista(c.criador, c.viagem)).find((i) => i.id === a.reserva);
@@ -187,7 +188,7 @@ describe('C2: matriz de permissões', () => {
     const a = await alvo(c);
     for (const p of [c.outro, c.estranho]) {
       exigir(
-        await nadaMuda(() => p.pedir('PATCH', R(c.viagem, a.reserva), { titulo: '' })),
+        await nadaMuda(() => editarReserva(p, c.viagem, a.reserva, { titulo: '' })),
         400,
         'titulo_invalido',
         p.nome,
@@ -311,12 +312,8 @@ describe('C5: o acesso segue a participação, lida a cada pedido', () => {
       expect(visto.podeEditar).toBe(false);
       expect((await lista(c.criador, c.viagem)).find((i) => i.id === a.reserva)!.podeEditar).toBe(true);
       expect((await baixar(c.outro, c.viagem, a.reserva, a.anexo)).status).toBe(200);
-      exigir(
-        await nadaMuda(() => c.outro.pedir('PATCH', R(c.viagem, a.reserva), { titulo: 'X' })),
-        403,
-        'sem_permissao',
-      );
-      exigir(await c.criador.pedir('PATCH', R(c.viagem, a.reserva), { titulo: 'Pelo criador' }), 200);
+      exigir(await nadaMuda(() => editarReserva(c.outro, c.viagem, a.reserva, { titulo: 'X' })), 403, 'sem_permissao');
+      exigir(await editarReserva(c.criador, c.viagem, a.reserva, { titulo: 'Pelo criador' }), 200);
       exigir(await enviar(c.criador, c.viagem, a.reserva, 'do-criador.pdf', bytesAleatorios(10)), 201);
 
       await entrarPor(c.criador, c.viagem, c.autor);
@@ -324,7 +321,7 @@ describe('C5: o acesso segue a participação, lida a cada pedido', () => {
         podeEditar: true,
         criadoPor: { id: c.autor.id, nome: 'Autor', ativo: true },
       });
-      exigir(await c.autor.pedir('PATCH', R(c.viagem, a.reserva), { titulo: 'De volta' }), 200);
+      exigir(await editarReserva(c.autor, c.viagem, a.reserva, { titulo: 'De volta' }), 200);
       exigir(await enviar(c.autor, c.viagem, a.reserva, 'volta.pdf', bytesAleatorios(10)), 201);
       exigir(await c.autor.pedir('DELETE', A(c.viagem, a.reserva, a.anexo)), 204);
     });
@@ -342,22 +339,18 @@ describe('C5: o acesso segue a participação, lida a cada pedido', () => {
     expect(await pode(ex)).toEqual({ [doAutor.reserva]: false, [doCriador]: true, [doOutro]: false });
     expect(await pode(novo)).toEqual({ [doAutor.reserva]: true, [doCriador]: true, [doOutro]: true });
 
-    exigir(
-      await nadaMuda(() => ex.pedir('PATCH', R(c.viagem, doAutor.reserva), { titulo: 'X' })),
-      403,
-      'sem_permissao',
-    );
-    exigir(await nadaMuda(() => ex.pedir('PATCH', R(c.viagem, doOutro), { titulo: 'X' })), 403, 'sem_permissao');
+    exigir(await nadaMuda(() => editarReserva(ex, c.viagem, doAutor.reserva, { titulo: 'X' })), 403, 'sem_permissao');
+    exigir(await nadaMuda(() => editarReserva(ex, c.viagem, doOutro, { titulo: 'X' })), 403, 'sem_permissao');
     exigir(await nadaMuda(() => ex.pedir('DELETE', A(c.viagem, doAutor.reserva, doAutor.anexo))), 403, 'sem_permissao');
     exigir(
       await nadaMuda(() => enviar(ex, c.viagem, doAutor.reserva, 'x.pdf', bytesAleatorios(5))),
       403,
       'sem_permissao',
     );
-    exigir(await ex.pedir('PATCH', R(c.viagem, doCriador), { titulo: 'Minha ainda' }), 200);
+    exigir(await editarReserva(ex, c.viagem, doCriador, { titulo: 'Minha ainda' }), 200);
 
-    exigir(await novo.pedir('PATCH', R(c.viagem, doAutor.reserva), { titulo: 'Pelo novo' }), 200);
-    exigir(await novo.pedir('PATCH', R(c.viagem, doCriador), { titulo: 'Pelo novo também' }), 200);
+    exigir(await editarReserva(novo, c.viagem, doAutor.reserva, { titulo: 'Pelo novo' }), 200);
+    exigir(await editarReserva(novo, c.viagem, doCriador, { titulo: 'Pelo novo também' }), 200);
     exigir(await novo.pedir('DELETE', A(c.viagem, doAutor.reserva, doAutor.anexo)), 204);
     exigir(await novo.pedir('DELETE', R(c.viagem, doCriador)), 204);
   });
@@ -461,7 +454,7 @@ describe('C22: "para quem" com ex-membro', () => {
     const fora = await entrarPor(c.criador, c.viagem, await pessoa('Fora'));
     exigir(await fora.sair(c.viagem), 204);
     await tirar(c);
-    exigir(await c.autor.pedir('PATCH', R(c.viagem, id), { titulo: 'Só o título' }), 200);
+    exigir(await editarReserva(c.autor, c.viagem, id, { titulo: 'Só o título' }), 200);
     const pessoas = async () =>
       [...(await lista(c.criador, c.viagem))[0]!.pessoas].sort((a, b) => a.id.localeCompare(b.id));
     const ordenar = <T extends { id: string }>(l: T[]) => [...l].sort((a, b) => a.id.localeCompare(b.id));
@@ -472,7 +465,7 @@ describe('C22: "para quem" com ex-membro', () => {
       ]),
     );
     // Reenviar a lista com o ex-membro que já estava nela é aceito.
-    exigir(await c.autor.pedir('PATCH', R(c.viagem, id), { pessoas: [c.ex.id, c.criador.id] }), 200);
+    exigir(await editarReserva(c.autor, c.viagem, id, { pessoas: [c.ex.id, c.criador.id] }), 200);
     expect(await pessoas()).toEqual(
       ordenar([
         { id: c.ex.id, nome: 'Ex', ativo: false },
@@ -486,15 +479,15 @@ describe('C22: "para quem" com ex-membro', () => {
       ['repetido', [c.ex.id, c.ex.id]],
     ] as const)
       exigir(
-        await nadaMuda(() => c.autor.pedir('PATCH', R(c.viagem, id), { titulo: 'Não grava', pessoas: lista_ }), rotulo),
+        await nadaMuda(() => editarReserva(c.autor, c.viagem, id, { titulo: 'Não grava', pessoas: lista_ }), rotulo),
         400,
         'pessoas_invalidas',
         rotulo,
       );
     // Tirar o ex-membro é explícito; depois disso ele não volta.
-    exigir(await c.autor.pedir('PATCH', R(c.viagem, id), { pessoas: [c.criador.id] }), 200);
+    exigir(await editarReserva(c.autor, c.viagem, id, { pessoas: [c.criador.id] }), 200);
     exigir(
-      await nadaMuda(() => c.autor.pedir('PATCH', R(c.viagem, id), { pessoas: [c.ex.id] })),
+      await nadaMuda(() => editarReserva(c.autor, c.viagem, id, { pessoas: [c.ex.id] })),
       400,
       'pessoas_invalidas',
       'ex-membro tirado',

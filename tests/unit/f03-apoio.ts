@@ -142,6 +142,24 @@ export async function lista(p: Pessoa, viagem: string): Promise<Item[]> {
   return r.json as unknown as Item[];
 }
 
+/**
+ * F17, PR 3: a `versao` da reserva é o `atualizado_em` gravado (Interface, API). Lida no banco para que os testes
+ * antigos de PATCH, cujo assunto não é a edição simultânea, mandem a versão certa mesmo sem poder ler a reserva
+ * (estranho, ex-membro). Reserva inexistente → 1 (qualquer número serve: o assunto desses testes é o 404).
+ * A igualdade com o `versao` do GET é conferida em f17-edicao.test.ts.
+ */
+export async function versaoGravada(reserva: string): Promise<number> {
+  const l = await env.DB.prepare('SELECT atualizado_em FROM reserva WHERE id = ?')
+    .bind(reserva)
+    .first<{ atualizado_em: number }>();
+  return l?.atualizado_em ?? 1;
+}
+
+/** PATCH da reserva com a versão gravada agora (sem disputa). O corpo pode já trazer `versao`, que prevalece. */
+export async function editarReserva(p: Pessoa, viagem: string, reserva: string, corpo: Record<string, unknown>) {
+  return p.pedir('PATCH', R(viagem, reserva), { versao: await versaoGravada(reserva), ...corpo });
+}
+
 // ---------- KV e D1 lidos diretamente ----------
 
 export async function chavesKV(): Promise<string[]> {
