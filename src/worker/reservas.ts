@@ -11,6 +11,7 @@ import {
   type TipoReserva,
 } from '../shared/reserva';
 import { regraDoLink } from '../shared/rota-maps';
+import { CAMPOS_TRANSPORTE, camposDoTipo, type CampoTransporte } from '../shared/transporte';
 import { AGORA } from './convite';
 import { ACESSO, EU, mudou, primeira } from './viagens';
 
@@ -21,6 +22,7 @@ export type RecusaReserva =
   | 'pessoas_invalidas'
   | 'link_obrigatorio'
   | 'link_nao_usado'
+  | 'campo_nao_usado'
   | 'limite_de_reservas'
   | 'limite_de_anexos'
   | 'espaco_da_viagem'
@@ -85,6 +87,9 @@ export interface DadosReserva {
   detalhes?: string | null;
   pessoas?: string[];
   lugar?: Lugar | null;
+  empresa?: string | null;
+  numero?: string | null;
+  telefone?: string | null;
 }
 
 interface LinhaReserva {
@@ -104,6 +109,9 @@ interface LinhaReserva {
   mapsLink: string | null;
   lat: number | null;
   lng: number | null;
+  empresa: string | null;
+  numero: string | null;
+  telefone: string | null;
   autorId: string;
   autorNome: string;
   autorAtivo: number;
@@ -133,7 +141,8 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
       db,
       `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
          r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
-         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.criado_por AS autorId,
+         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.empresa, r.numero, r.telefone,
+         r.criado_por AS autorId,
          u.name AS autorNome,
          ${ATIVO('r.criado_por')} AS autorAtivo
        FROM reserva r JOIN "user" u ON u.id = r.criado_por
@@ -185,6 +194,9 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
     detalhes: r.detalhes,
     mapsLink: r.mapsLink,
     ponto: r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null,
+    empresa: r.empresa,
+    numero: r.numero,
+    telefone: r.telefone,
     pessoas: (pessoasPor.get(r.id) ?? []).map((p) => ({ id: p.id, nome: p.nome, ativo: !!p.ativo })),
     criadoPor: { id: r.autorId, nome: r.autorNome, ativo: !!r.autorAtivo },
     podeEditar: !!eu.criador || r.autorId === userId,
@@ -221,6 +233,9 @@ export async function criarReserva(
     lugar?.link,
     lugar?.lat,
     lugar?.lng,
+    dados.empresa,
+    dados.numero,
+    dados.telefone,
   ];
   const RESERVAS = `(SELECT count(*) FROM reserva WHERE viagem_id = ?1)`;
   const [leitura, criada] = await db.batch([
@@ -228,9 +243,9 @@ export async function criarReserva(
     comando(
       db,
       `INSERT INTO reserva (id, viagem_id, criado_por, tipo, titulo, inicio_local, inicio_fuso, inicio_utc, fim_local,
-         fim_fuso, fim_utc, origem, destino, localizador, detalhes, maps_link, lat, lng, criado_em,
-         atualizado_em)
-       SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
+         fim_fuso, fim_utc, origem, destino, localizador, detalhes, maps_link, lat, lng, empresa, numero, telefone,
+         criado_em, atualizado_em)
+       SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
          ${AGORA}, ${AGORA}
        WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX} AND ${PESSOAS_OK}`,
       valores,
@@ -266,6 +281,16 @@ const tiposCom = (regra: ReturnType<typeof regraDoLink>) =>
     .join(', ')})`;
 const EXIGEM_LINK = tiposCom('obrigatorio');
 const NAO_USAM_LINK = tiposCom('nao_usa');
+/** Tipos que usam o campo de transporte, para um `IN` (constantes). */
+const tiposQueUsam = (campo: CampoTransporte) =>
+  `(${TIPOS_RESERVA.filter((t) => camposDoTipo(t).includes(campo))
+    .map((t) => `'${t}'`)
+    .join(', ')})`;
+const USAM: Record<CampoTransporte, string> = {
+  empresa: tiposQueUsam('empresa'),
+  numero: tiposQueUsam('numero'),
+  telefone: tiposQueUsam('telefone'),
+};
 
 /** Grava os campos presentes; `null` apaga um opcional; `pessoas` substitui a lista inteira. */
 export async function editarReserva(
@@ -304,18 +329,32 @@ export async function editarReserva(
   }
   // O tipo e o link que vão ficar: os do pedido ou os gravados. Como em DATAS_OK, o UPDATE não muda a resposta.
   const TIPO = edicao.tipo ? valor(edicao.tipo) : 'r.tipo';
+  // Transporte (F17): trocar o tipo apaga os campos que o tipo novo não usa, mesmo que o pedido não os cite. Um
+  // campo com valor num tipo que não o usa (o do pedido ou o gravado) recusa tudo: campo_nao_usado.
+  const sobras: string[] = [];
+  for (const campo of CAMPOS_TRANSPORTE) {
+    const novo = edicao.tipo && !camposDoTipo(edicao.tipo).includes(campo) ? null : edicao[campo];
+    if (novo === undefined) continue;
+    if (novo === null) sets.push(`${campo} = NULL`);
+    else {
+      sets.push(`${campo} = ${valor(novo)}`);
+      sobras.push(`${TIPO} NOT IN ${USAM[campo]}`);
+    }
+  }
+  const CAMPO_SOBRA = sobras.length > 0 ? `(${sobras.join(' OR ')})` : '0';
   const TEM_LINK = lugar === undefined ? 'r.maps_link IS NOT NULL' : lugar ? '1' : '0';
   const LINK_FALTA = `(${TIPO} IN ${EXIGEM_LINK} AND NOT (${TEM_LINK}))`;
   const LINK_SOBRA = lugar ? `(${TIPO} IN ${NAO_USAM_LINK})` : '0';
   // Conferida aqui porque o pedido pode trazer só uma das pontas. Não muda com o UPDATE: cada ponta é a nova ou
   // a gravada, que o UPDATE não toca.
   const DATAS_OK = `(${novoFim} IS NULL OR ${novoFim} >= ${novoInicio})`;
-  const PODE = `${POSSO_EDITAR} AND ${DATAS_OK} AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA}`;
+  const PODE = `${POSSO_EDITAR} AND ${DATAS_OK} AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA}
+    AND NOT ${CAMPO_SOBRA}`;
   const comandos = [
     comando(
       db,
       `SELECT ${DIAGNOSTICO}, ${DATAS_OK} AS datasOk, ${PESSOAS_OK} AS pessoasOk, ${LINK_FALTA} AS linkFalta,
-         ${LINK_SOBRA} AS linkSobra FROM ${COM_RESERVA}`,
+         ${LINK_SOBRA} AS linkSobra, ${CAMPO_SOBRA} AS campoSobra FROM ${COM_RESERVA}`,
       valores,
     ),
     comando(
@@ -345,15 +384,22 @@ export async function editarReserva(
     );
   }
   const [leitura, gravou] = await db.batch(comandos);
-  const d = primeira<Diagnostico & { datasOk: number | null; pessoasOk: number; linkFalta: number; linkSobra: number }>(
-    leitura,
-  );
+  const d = primeira<
+    Diagnostico & {
+      datasOk: number | null;
+      pessoasOk: number;
+      linkFalta: number;
+      linkSobra: number;
+      campoSobra: number;
+    }
+  >(leitura);
   const recusa = recusaDeEdicao(d);
   if (recusa) return recusa;
   if (mudou(gravou)) return null;
   if (!d!.datasOk) return 'datas_invalidas';
   if (d!.linkFalta) return 'link_obrigatorio';
   if (d!.linkSobra) return 'link_nao_usado';
+  if (d!.campoSobra) return 'campo_nao_usado';
   return 'pessoas_invalidas';
 }
 

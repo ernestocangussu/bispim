@@ -110,7 +110,7 @@ export const textos = {
     titulo_invalido: 'O título da reserva precisa ter de 1 a 80 caracteres, sem caracteres especiais.',
     hora_inexistente: 'Esta hora não existe no fuso escolhido (é o salto do horário de verão). Escolha outra.',
     texto_longo:
-      'Um dos textos passou do limite: origem e destino até 120 caracteres, localizador até 40, detalhes até 2.000.',
+      'Um dos textos passou do limite: origem e destino até 120 caracteres, localizador até 40, detalhes até 2.000, empresa até 80, número até 20 e telefone até 30.',
     pessoas_invalidas: 'Alguém marcado em "para quem" não participa mais da viagem. Confira a lista e salve de novo.',
     // Link do Google Maps (F08).
     link_obrigatorio: 'Cole o link do lugar no Google Maps. Este tipo de reserva precisa dele.',
@@ -121,6 +121,9 @@ export const textos = {
     link_sem_lugar:
       'Este link não aponta para um lugar só. No Google Maps, clique no lugar e copie o endereço da barra do navegador.',
     link_nao_usado: 'Este tipo de reserva não usa o link do Google Maps. Atualize a página e tente de novo.',
+    // Transporte (F17).
+    campo_nao_usado: 'Este tipo de reserva não usa um dos campos enviados. Atualize a página e tente de novo.',
+    telefone_invalido: 'Digite o telefone só com números (de 6 a 15), espaço, +, parênteses, hífen ou ponto.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
     espaco_da_viagem: 'Os arquivos desta viagem já ocupam o máximo de 200 MB. Apague algum para enviar outro.',
@@ -351,6 +354,8 @@ export const textos = {
     copiar: 'Copiar',
     copiado: 'Copiado',
     copiarLocalizador: 'Copiar localizador',
+    telefone: 'Telefone',
+    ligarPara: (telefone: string) => `Ligar para ${telefone}`,
     duracao: (tempo: string) => `Duração: ${tempo}`,
     cadastradaPor: (nome: string) => `Cadastrada por ${nome}`,
     comoChegar: 'Como chegar',
@@ -384,8 +389,7 @@ export const textos = {
       fusosComuns: 'Mais usados',
       outrosFusos: 'Outros',
       nenhumFuso: 'Nenhum fuso encontrado',
-      origem: 'Origem (ou local)',
-      destino: 'Destino',
+      telefone: 'Telefone',
       mapsLink: 'Link do Google Maps',
       mapsLinkOpcional: 'Link do Google Maps (opcional)',
       mapsLinkAjuda: 'Abra o lugar no Google Maps e copie o endereço da barra do navegador.',

@@ -305,6 +305,10 @@ export interface Reserva {
   detalhes: string | null;
   mapsLink: string | null;
   ponto: Ponto | null;
+  // Transporte (F17). Opcionais no tipo: logo depois de uma publicação, a lista pode vir de um servidor sem eles.
+  empresa?: string | null;
+  numero?: string | null;
+  telefone?: string | null;
   pessoas: PessoaReserva[];
   criadoPor: PessoaReserva;
   podeEditar: boolean;
@@ -327,6 +331,9 @@ export interface DadosReserva {
   localizador?: string | null;
   detalhes?: string | null;
   mapsLink?: string | null;
+  empresa?: string | null;
+  numero?: string | null;
+  telefone?: string | null;
   pessoas?: string[];
 }
 
