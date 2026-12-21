@@ -98,8 +98,14 @@ for (const [casca, raiz] of [
         const bia = await pessoaNova(browser, 'Bia');
         const id = await criarViagem(ana.page, 'Segredo da Ana');
         const caminho = `${casca}/${id}/grupo`;
+        // P213: a lista de membros (e o "Atualizado às") aparece antes de a leitura das reservas terminar; limpar os
+        // cookies com ela em curso faz o app sair da viagem por conta própria. Espera a última leitura inicial da tela.
+        const reservas = ana.page.waitForResponse(
+          (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/viagens/${id}/reservas`,
+        );
         await ana.page.goto(caminho);
         await expect(ana.page.getByTestId('lista-membros')).toBeVisible();
+        await reservas;
         await ana.ctx.clearCookies();
         if (recarregar) await ana.page.reload();
         else await ana.page.getByTestId('atualizar').click();
