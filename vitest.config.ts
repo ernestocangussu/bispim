@@ -48,7 +48,11 @@ export default defineConfig({
       // Produção simulada: origem https fictícia (o endereço real nunca entra no repositório).
       projeto('api-prod', 'app.exemplo.test', 'https://app.exemplo.test'),
       // Comandos de scripts/ (funções puras e recusas), no Node: não existem no runtime dos Workers.
-      { test: { name: 'scripts', environment: 'node', include: ['tests/scripts/**/*.test.ts'] } },
+      // Ganchos com 120 s (P229): os beforeAll daqui abrem processos filhos (--list do Playwright, comandos de scripts/),
+      // e os 10 s padrão do Vitest não bastam no CI. O timeout de um describe não vale para os ganchos dele.
+      {
+        test: { name: 'scripts', environment: 'node', include: ['tests/scripts/**/*.test.ts'], hookTimeout: 120_000 },
+      },
     ],
   },
 });
