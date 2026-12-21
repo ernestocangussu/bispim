@@ -410,6 +410,26 @@ export const textos = {
       fusoInvalido: 'Escolha um fuso da lista.',
       fimAntes: 'O fim não pode ser antes do início.',
       longo: (campo: string, max: number) => `${campo}: no máximo ${max} caracteres.`,
+      // Busca do voo pelo código e pela data (F17).
+      voo: {
+        buscar: 'Buscar voo',
+        buscando: 'Buscando o voo…',
+        usar: 'Usar estes dados',
+        escolha: 'A busca achou mais de um trecho. Escolha o seu:',
+        usado: 'Dados do voo preenchidos. Confira e salve.',
+        atribuicao: 'Dados de voo:',
+        aeroDataBox: 'AeroDataBox',
+        preencherAMao: 'Você pode preencher à mão.',
+        semNumero: 'Digite o número do voo (ex.: AB 1234) para buscar.',
+        semData: 'Escolha a data de início para buscar o voo.',
+        erros: {
+          numero_invalido: 'Este não parece um número de voo (ex.: AB 1234).',
+          data_invalida: 'A busca só vale para voos de ontem até daqui a um ano.',
+          voo_nao_encontrado: 'Não achamos este voo nesta data.',
+          busca_indisponivel: 'A busca de voo não está disponível agora.',
+          muitas_buscas: 'Muitas buscas em pouco tempo. Espere um minuto.',
+        },
+      },
     },
     anexos: {
       titulo: 'Anexos',

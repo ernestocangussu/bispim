@@ -44,7 +44,11 @@
   // (scripts/publicar.ts confere).
   "kv_namespaces": [{ "binding": "ANEXOS", "id": "c30b288662c14a6fb9696884730b705d" }],
   // Teto da soma dos anexos neste ambiente, em MiB. O KV gratuito tem 1 GB por conta, dividido com o teste (150).
-  "vars": { "ANEXOS_MAX_MB": 600 },
+  // Busca de voo (F17): endereço da AeroDataBox e buscas por mês neste ambiente. O plano grátis dá 200 por mês
+  // (2 unidades cada, de 400), divididas com o teste (15). Testes e CI trocam o endereço por um servidor falso.
+  // A chave AERODATABOX_KEY é segredo opcional, como DONO_ID: `wrangler secret put AERODATABOX_KEY`, um por ambiente.
+  // Sem ela, a busca responde 503 e a pessoa preenche à mão.
+  "vars": { "ANEXOS_MAX_MB": 600, "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com", "VOO_BUSCAS_MES": 180 },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
   "ratelimits": [
@@ -52,6 +56,12 @@
       "name": "LIMITE_AUTH",
       "namespace_id": "1001",
       "simple": { "limit": 30, "period": 60 },
+    },
+    // Busca de voo (F17): 10 por minuto por pessoa (a chave é o user.id).
+    {
+      "name": "LIMITE_VOOS",
+      "namespace_id": "1003",
+      "simple": { "limit": 10, "period": 60 },
     },
   ],
   // Workers Logs: mostra a CPU de cada requisição (o plano gratuito prevê 10 ms).
@@ -86,13 +96,18 @@
       ],
       // Namespace "bispim-anexos-teste".
       "kv_namespaces": [{ "binding": "ANEXOS", "id": "0d9a3c3fb118498d9fd8e38c14e1277a" }],
-      "vars": { "ANEXOS_MAX_MB": 150 },
+      "vars": { "ANEXOS_MAX_MB": 150, "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com", "VOO_BUSCAS_MES": 15 },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [
         {
           "name": "LIMITE_AUTH",
           "namespace_id": "1002",
           "simple": { "limit": 30, "period": 60 },
+        },
+        {
+          "name": "LIMITE_VOOS",
+          "namespace_id": "1004",
+          "simple": { "limit": 10, "period": 60 },
         },
       ],
     },

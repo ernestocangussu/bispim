@@ -21,8 +21,8 @@
     "test:unit": "vite build && vitest run",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "e2e:server": "vite build && rm -rf .wrangler/e2e-state && wrangler d1 migrations apply bispim --env=\"\" --local --persist-to .wrangler/e2e-state && wrangler dev --env=\"\" --persist-to .wrangler/e2e-state --port 8787 --var RP_ID:localhost --var ORIGIN:http://localhost:8787 --var BETTER_AUTH_SECRET:segredo-de-teste-e2e-com-mais-de-32-caracteres",
-    "e2e:server:teste": "npm run build:teste && rm -rf .wrangler/e2e-state-teste && wrangler d1 migrations apply bispim-teste --env teste --local --persist-to .wrangler/e2e-state-teste && wrangler dev --env teste --persist-to .wrangler/e2e-state-teste --port 8788 --inspector-port 0 --var RP_ID:localhost --var ORIGIN:http://localhost:8788 --var BETTER_AUTH_SECRET:outro-segredo-do-ambiente-teste-e2e-com-mais-de-32-caracteres",
+    "e2e:server": "vite build && rm -rf .wrangler/e2e-state && wrangler d1 migrations apply bispim --env=\"\" --local --persist-to .wrangler/e2e-state && wrangler dev --env=\"\" --persist-to .wrangler/e2e-state --port 8787 --var RP_ID:localhost --var ORIGIN:http://localhost:8787 --var BETTER_AUTH_SECRET:segredo-de-teste-e2e-com-mais-de-32-caracteres --var AERODATABOX_URL:http://localhost:8790 --var AERODATABOX_KEY:chave-falsa-aerodatabox-e2e",
+    "e2e:server:teste": "npm run build:teste && rm -rf .wrangler/e2e-state-teste && wrangler d1 migrations apply bispim-teste --env teste --local --persist-to .wrangler/e2e-state-teste && wrangler dev --env teste --persist-to .wrangler/e2e-state-teste --port 8788 --inspector-port 0 --var RP_ID:localhost --var ORIGIN:http://localhost:8788 --var BETTER_AUTH_SECRET:outro-segredo-do-ambiente-teste-e2e-com-mais-de-32-caracteres --var AERODATABOX_URL:http://localhost:8790 --var AERODATABOX_KEY:chave-falsa-aerodatabox-e2e",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

@@ -620,6 +620,7 @@ export function Reservas(props: LeituraReservas) {
             que está sendo digitado. */}
         {modo && (
           <FormReserva
+            conta={conta}
             key={modo.tipo === 'editar' ? modo.reserva.id : 'nova'}
             reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
             membros={membros}

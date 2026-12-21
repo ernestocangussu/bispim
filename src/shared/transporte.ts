@@ -90,6 +90,37 @@ export function normalizarNumeroDoVoo(texto: string): string | null {
   return limpo;
 }
 
+/** Código normalizado no jeito de mostrar: `AB1234` → `AB 1234`. */
+export function numeroDoVooParaMostrar(normalizado: string): string {
+  return normalizado.replace(/^([A-Z]{3}|[A-Z0-9]{2})(?=\d)/, '$1 ');
+}
+
+/** Um aeroporto do voo achado na busca (F17, PR 2). `local` é `AAAA-MM-DDTHH:MM` no `fuso`, ou null. */
+export interface PontaDoVoo {
+  iata: string | null;
+  aeroporto: string;
+  cidade: string | null;
+  fuso: string | null;
+  local: string | null;
+}
+
+/** Um trecho achado pela busca do voo. Só estes campos são guardados (termos da AeroDataBox). */
+export interface VooEncontrado {
+  numero: string;
+  companhia: string | null;
+  partida: PontaDoVoo;
+  chegada: PontaDoVoo | null;
+}
+
+/** Resposta de GET /api/voos. */
+export interface RespostaDaBuscaDeVoo {
+  voos: VooEncontrado[];
+  fonte: 'aerodatabox';
+}
+
+/** Atribuição exigida pelos termos da AeroDataBox: link visível, sem `noreferrer`. */
+export const SITE_AERODATABOX = 'https://aerodatabox.com';
+
 const TELEFONE = /^[\d\s+().-]+$/;
 
 /**

@@ -22,8 +22,11 @@ import {
   rotuloCurto,
   rotulosDoTipo,
   type CampoTransporte,
+  type PontaDoVoo,
+  type VooEncontrado,
 } from '../shared/transporte';
 import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
+import { BuscaDeVoo, siglaDaPonta } from './BuscaDeVoo';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
 import { Icone } from './icones';
 import { Botao } from './ui';
@@ -190,7 +193,13 @@ function Rotulado({ rotulo, children }: { rotulo: string; children: ReactNode })
   );
 }
 
+/** "Londres Heathrow (LHR)": o aeroporto no campo de partida ou de chegada, no tamanho do campo. */
+const aeroportoNoCampo = (p: PontaDoVoo) =>
+  cortarTexto(p.iata && p.iata !== p.aeroporto ? `${p.aeroporto} (${p.iata})` : p.aeroporto, LOCAL_MAX);
+
 interface Props {
+  /** Conta que a tela mostra (vai no `X-Conta` da busca de voo). */
+  conta: string;
   /** Reserva sendo editada; sem ela, criar. */
   reserva?: Reserva;
   /** Membros ativos da viagem: as opções de "para quem". */
@@ -205,7 +214,7 @@ interface Props {
 }
 
 /** Criar e editar reserva (só no computador). Enter envia, Esc cancela; tudo se alcança com Tab. */
-export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, aoCancelar, aoErrar }: Props) {
+export function FormReserva({ conta, reserva, membros, fusoInicial, ocupado, aoSalvar, aoCancelar, aoErrar }: Props) {
   const id = useId();
   const [tipo, setTipo] = useState<TipoReserva>(reserva?.tipo ?? TIPOS_RESERVA[0]);
   const [titulo, setTitulo] = useState(reserva?.titulo ?? '');
@@ -402,6 +411,36 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
     });
   }
 
+  /** "Usar estes dados": preenche o formulário com o trecho escolhido; nada é gravado antes de Salvar. */
+  function usarVoo(v: VooEncontrado, dataBuscada: string) {
+    setTransporte((atual) => ({
+      ...atual,
+      empresa: v.companhia ? cortarTexto(v.companhia, LIMITES_TRANSPORTE.empresa) : atual.empresa,
+      numero: cortarTexto(v.numero, LIMITES_TRANSPORTE.numero),
+    }));
+    setOrigem(aeroportoNoCampo(v.partida));
+    if (v.chegada) setDestino(aeroportoNoCampo(v.chegada));
+    const { partida, chegada } = v;
+    setInicioData(partida.local ? partida.local.slice(0, 10) : dataBuscada);
+    if (partida.local) setInicioHora(partida.local.slice(11, 16));
+    if (partida.fuso) {
+      setInicioFuso(partida.fuso);
+      if (!fimFusoEscolhido && !chegada?.fuso) setFimFuso(partida.fuso);
+    }
+    if (chegada?.local) {
+      setFimData(chegada.local.slice(0, 10));
+      setFimHora(chegada.local.slice(11, 16));
+    }
+    if (chegada?.fuso) {
+      setFimFuso(chegada.fuso);
+      setFimFusoEscolhido(true);
+    }
+    if (!titulo.trim()) {
+      const trajeto = chegada ? `${siglaDaPonta(partida)} → ${siglaDaPonta(chegada)}` : siglaDaPonta(partida);
+      setTitulo(cortarTexto(`${v.numero} ${trajeto}`, TITULO_MAX));
+    }
+  }
+
   const escolherInicioFuso = (fuso: string) => {
     setInicioFuso(fuso);
     if (!fimFusoEscolhido) setFimFuso(fuso);
@@ -502,6 +541,7 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
           )}
         </div>
       )}
+      {tipo === 'voo' && <BuscaDeVoo conta={conta} numero={transporte.numero} data={inicioData} aoUsar={usarVoo} />}
 
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
