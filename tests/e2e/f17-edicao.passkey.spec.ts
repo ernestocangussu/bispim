@@ -8,7 +8,7 @@ import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_B
 
 test.skip(!TEM_BANCO, 'precisa do servidor local');
 
-const MUDOU = /Outra pessoa mudou esta reserva\. Seu texto continua aqui/;
+const MUDOU = /Esta reserva mudou desde que você abriu\. Seu texto continua aqui/;
 
 async function api(page: Page, metodo: string, caminho: string, corpo?: unknown) {
   return page.evaluate(

@@ -124,7 +124,7 @@ export const textos = {
     // Transporte (F17).
     campo_nao_usado: 'Este tipo de reserva não usa um dos campos enviados. Atualize a página e tente de novo.',
     // Edição simultânea (F17, PR 3): nada foi gravado.
-    reserva_mudou: 'Outra pessoa mudou esta reserva. Seu texto continua aqui',
+    reserva_mudou: 'Esta reserva mudou desde que você abriu. Seu texto continua aqui',
     telefone_invalido: 'Digite o telefone só com números (de 6 a 15), espaço, +, parênteses, hífen ou ponto.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
