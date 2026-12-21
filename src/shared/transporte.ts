@@ -45,7 +45,7 @@ export function rotulosDoTipo(tipo: TipoReserva): RotulosDoTipo {
     case 'voo':
       return {
         empresa: 'Companhia',
-        numero: 'Voo (ex.: LA 8084)',
+        numero: 'Voo (ex.: AB 1234)',
         origem: 'Aeroporto de partida',
         destino: 'Aeroporto de chegada',
       };
@@ -74,13 +74,13 @@ export function rotulosDoTipo(tipo: TipoReserva): RotulosDoTipo {
   }
 }
 
-/** Rótulo sem a nota entre parênteses ("Voo (ex.: LA 8084)" → "Voo"), para o detalhe e as mensagens. */
+/** Rótulo sem a nota entre parênteses ("Voo (ex.: AB 1234)" → "Voo"), para o detalhe e as mensagens. */
 export const rotuloCurto = (rotulo: string) => rotulo.replace(/\s*\([^()]*\)$/, '');
 
 // 2 caracteres (letras ou dígitos, ao menos uma letra) ou 3 letras; 1 a 4 dígitos; uma letra opcional.
 const NUMERO_DO_VOO = /^(?:[A-Z0-9]{2}|[A-Z]{3})\d{1,4}[A-Z]?$/;
 
-/** Código do voo para a busca: maiúsculas, sem espaços nem hífen (`la 8084` → `LA8084`). null se não é um código. */
+/** Código do voo para a busca: maiúsculas, sem espaços nem hífen (`ab 1234` → `AB1234`). null se não é um código. */
 export function normalizarNumeroDoVoo(texto: string): string | null {
   if (typeof texto !== 'string' || texto.length > 40) return null;
   const limpo = texto.toUpperCase().replace(/[\s-]/g, '');

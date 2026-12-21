@@ -180,17 +180,27 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
       dados.lugar = { link, lat: lido.lat, lng: lido.lng };
     }
   }
-  // Transporte (F17): texto aparado, vazio = null. Com o tipo no pedido, um campo que ele não usa é recusado aqui;
-  // sem ele, vale o tipo gravado, conferido no UPDATE (reservas.ts).
+  // Transporte (F17): texto aparado, vazio = null. A ordem das recusas vale para o corpo inteiro (esclarecimento 3
+  // da spec), em fases sobre todos os campos: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido.
+  // Com o tipo no pedido, um campo que ele não usa é recusado aqui; sem ele, vale o tipo gravado, conferido no
+  // UPDATE (reservas.ts), depois do formato.
+  const transporte: [(typeof CAMPOS_TRANSPORTE)[number], string | null][] = [];
   for (const campo of CAMPOS_TRANSPORTE) {
     const valor = corpo[campo];
     if (valor === undefined) continue;
     if (valor !== null && typeof valor !== 'string') return 'corpo_invalido';
-    const texto = valor?.trim() || null;
-    if (texto !== null && dados.tipo && !camposDoTipo(dados.tipo).includes(campo)) return 'campo_nao_usado';
+    transporte.push([campo, valor?.trim() || null]);
+  }
+  if (dados.tipo) {
+    const usados = camposDoTipo(dados.tipo);
+    if (transporte.some(([campo, texto]) => texto !== null && !usados.includes(campo))) return 'campo_nao_usado';
+  }
+  for (const [campo, texto] of transporte) {
     if (texto !== null && contarTexto(texto, LIMITES_TRANSPORTE[campo]) > LIMITES_TRANSPORTE[campo]) {
       return 'texto_longo';
     }
+  }
+  for (const [campo, texto] of transporte) {
     if (campo === 'telefone' && texto !== null && linkDeTelefone(texto) === null) return 'telefone_invalido';
     dados[campo] = texto;
   }
