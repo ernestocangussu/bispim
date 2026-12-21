@@ -165,3 +165,38 @@ export async function abrirLista(page: Page, abre: boolean | ComViagens): Promis
   }
   await expect(listaPronta(page)).toBeVisible();
 }
+
+/**
+ * Conta os pedidos `/api/` da página (I03, P213). Registre antes do `goto`: o que sair antes do registro não entra na conta.
+ * `esperarSemPedidos` termina quando nenhum pedido `/api/` está pendente há `quieto` ms; passado `limite` ms, falha com os
+ * pedidos ainda pendentes na mensagem. Serve para mexer na sessão (limpar cookies) sem pegar uma leitura no meio.
+ */
+export function contarPedidosApi(page: Page): {
+  esperarSemPedidos: (quieto?: number, limite?: number) => Promise<void>;
+} {
+  const pendentes = new Map<object, string>();
+  let ultimo = Date.now();
+  const ehApi = (url: string) => new URL(url).pathname.startsWith('/api/');
+  page.on('request', (r) => {
+    if (!ehApi(r.url())) return;
+    pendentes.set(r, `${r.method()} ${new URL(r.url()).pathname}`);
+    ultimo = Date.now();
+  });
+  const fim = (r: object) => {
+    if (pendentes.delete(r)) ultimo = Date.now();
+  };
+  page.on('requestfinished', fim);
+  page.on('requestfailed', fim);
+  return {
+    async esperarSemPedidos(quieto = 100, limite = 10_000) {
+      const inicio = Date.now();
+      while (pendentes.size > 0 || Date.now() - ultimo < quieto) {
+        if (Date.now() - inicio > limite)
+          throw new Error(
+            `Pedidos /api/ ainda pendentes após ${limite} ms: ${[...pendentes.values()].join(', ') || '(nenhum; não ficou quieto)'}`,
+          );
+        await page.waitForTimeout(20);
+      }
+    },
+  };
+}
