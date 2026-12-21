@@ -180,6 +180,9 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
       dados.lugar = { link, lat: lido.lat, lng: lido.lng };
     }
   }
+  // No POST, a falta do link obrigatório é recusada antes do transporte (esclarecimento 3 da spec).
+  // Na edição, o tipo ou o link que faltam no pedido são os gravados: quem confere é o UPDATE (reservas.ts).
+  if (criando && !dados.lugar && regraDoLink(dados.tipo!) === 'obrigatorio') return 'link_obrigatorio';
   // Transporte (F17): texto aparado, vazio = null. A ordem das recusas vale para o corpo inteiro (esclarecimento 3
   // da spec), em fases sobre todos os campos: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido.
   // Com o tipo no pedido, um campo que ele não usa é recusado aqui; sem ele, vale o tipo gravado, conferido no
@@ -204,8 +207,6 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
     if (campo === 'telefone' && texto !== null && linkDeTelefone(texto) === null) return 'telefone_invalido';
     dados[campo] = texto;
   }
-  // Na edição, o tipo ou o link que faltam no pedido são os gravados: quem confere é o UPDATE (reservas.ts).
-  if (criando && !dados.lugar && regraDoLink(dados.tipo!) === 'obrigatorio') return 'link_obrigatorio';
   return dados;
 }
 
