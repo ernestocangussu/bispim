@@ -11,7 +11,7 @@ test.use({ serviceWorkers: 'block' });
 
 const ADMIN = '/admin/viagens/v1';
 const INICIO = { local: '2027-01-15T09:00', fuso: 'Europe/London' };
-const MUDOU = /Outra pessoa mudou esta reserva\. Seu texto continua aqui/;
+const MUDOU = /Esta reserva mudou desde que você abriu\. Seu texto continua aqui/;
 
 /** Ana cria a viagem; Bia (membro) cadastrou o voo r1. Quem está conectada é a Bia. */
 function cena(m: MundoF03) {

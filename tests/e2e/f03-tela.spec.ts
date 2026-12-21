@@ -879,7 +879,7 @@ test.describe('Casos de borda na tela', () => {
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     await outra.getByTestId('salvar-reserva').click();
     // Antes da F17 PR 3, a segunda sobrescrevia (a última vencia). Agora: 409 reserva_mudou, nada dela gravado.
-    await expect(outra.getByText(/Outra pessoa mudou esta reserva\. Seu texto continua aqui/)).toBeVisible();
+    await expect(outra.getByText(/Esta reserva mudou desde que você abriu\. Seu texto continua aqui/)).toBeVisible();
     await expect(outra.getByTestId('form-reserva')).toBeVisible();
     await expect(outra.getByTestId('campo-titulo')).toHaveValue('Aba 2');
     expect(m.porId('r1')!.titulo).toBe('Aba 1');
