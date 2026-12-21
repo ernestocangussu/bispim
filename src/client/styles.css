@@ -260,11 +260,6 @@
     height: 1.25em;
     flex: none;
     display: block;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 
   .bt {
@@ -651,7 +646,6 @@
     width: 2.5rem;
     height: 2.5rem;
     margin: 0 auto 0.75rem;
-    stroke-width: 1.5;
   }
   .nada-titulo {
     margin-bottom: 0.25rem;
