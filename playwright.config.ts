@@ -84,7 +84,8 @@ export default defineConfig({
     {
       name: 'iphone-pro-max',
       use: { ...devices['iPhone 17 Pro Max'] },
-      testIgnore: /\.passkey\.spec\.ts$/,
+      // Só os arquivos que dependem da largura da tela; o resto roda igual no iphone-pro.
+      testMatch: /-(layout|visual|aparencia|largura)\.spec\.ts$/,
       dependencies: ['preparo'],
     },
     {
