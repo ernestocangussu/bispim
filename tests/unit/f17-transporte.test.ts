@@ -392,6 +392,8 @@ describe('C5: campo que o tipo não usa', () => {
       'campo_nao_usado',
       { tipo: 'trem', numero: '1'.repeat(21), telefone: TELEFONE },
     ],
+    // Os campos da F03 e da F08, inclusive o link_obrigatorio, vêm antes dos de transporte.
+    ['hospedagem sem link e telefone não usado', 'link_obrigatorio', { tipo: 'hospedagem', telefone: TELEFONE }],
   ])('Esclarecimento 3: corpo com mais de um problema no POST: %s → %s', async (rotulo, erro, extra) => {
     const c = await cenario();
     exigir(await nadaMuda(() => criar(c, extra), rotulo), 400, erro, rotulo);

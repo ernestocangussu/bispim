@@ -283,6 +283,27 @@ export class MundoF03 extends Mundo {
       else if (val.length > MAX[k]) return erro(400, 'texto_longo');
       else x[k] = val;
     }
+    // Link (F03/F08). Esclarecimento 3 da F17: no POST, o link (inclusive link_obrigatorio) vem antes dos campos de
+    // transporte; no PATCH, link e tipo gravados dependem do banco e ficam depois.
+    const link = (): Resp | null => {
+      if ('mapsLink' in c) {
+        if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
+        x.mapsLink = c.mapsLink || null;
+      }
+      if (SEM_LINK.includes(x.tipo)) {
+        if (c.mapsLink) return erro(400, 'link_nao_usado');
+        x.mapsLink = null;
+      }
+      if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
+      const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
+      if (typeof ponto === 'string') return erro(400, ponto);
+      x.ponto = ponto;
+      return null;
+    };
+    if (novo) {
+      const l = link();
+      if (l) return l;
+    }
     // F17: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido (nesta ordem); vazio ou null apaga.
     const transporte: Partial<Record<CampoTransporte, string | null>> = {};
     for (const k of TRANSPORTE) {
@@ -322,18 +343,10 @@ export class MundoF03 extends Mundo {
           return erro(400, 'pessoas_invalidas');
       x.pessoas = p as string[];
     }
-    if ('mapsLink' in c) {
-      if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
-      x.mapsLink = c.mapsLink || null;
+    if (!novo) {
+      const l = link();
+      if (l) return l;
     }
-    if (SEM_LINK.includes(x.tipo)) {
-      if (c.mapsLink) return erro(400, 'link_nao_usado');
-      x.mapsLink = null;
-    }
-    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
-    const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
-    if (typeof ponto === 'string') return erro(400, ponto);
-    x.ponto = ponto;
     Object.assign(r, { ...x, anexos: r.anexos });
     return null;
   }
