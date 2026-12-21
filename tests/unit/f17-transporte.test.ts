@@ -61,7 +61,7 @@ describe('Interface: regra por tipo (src/shared/transporte.ts)', () => {
   it('C1: rotulosDoTipo segue a tabela (ônibus: "Rodoviária ou ponto"; outros: Local e Destino)', () => {
     expect(rotulosDoTipo('voo')).toEqual({
       empresa: 'Companhia',
-      numero: 'Voo (ex.: LA 8084)',
+      numero: 'Voo (ex.: AB 1234)',
       origem: 'Aeroporto de partida',
       destino: 'Aeroporto de chegada',
     });
@@ -92,14 +92,14 @@ describe('Interface: regra por tipo (src/shared/transporte.ts)', () => {
 
   it('normalizarNumeroDoVoo: maiúsculas, sem espaço nem hífen; 2 caracteres (com letra) ou 3 letras, 1 a 4 dígitos e letra opcional', () => {
     const casos: [string, string | null][] = [
-      ['la 8084', 'LA8084'],
+      ['ab 1234', 'AB1234'],
       ['TP-1', 'TP1'],
       ['G31234', 'G31234'],
       ['3u 8888', '3U8888'],
       [' tap 12 ', 'TAP12'],
-      ['LA8084a', 'LA8084A'],
-      ['la - 80 84', 'LA8084'],
-      ['AB1234', 'AB1234'],
+      ['AB1234a', 'AB1234A'],
+      ['ab - 12 34', 'AB1234'],
+      ['XY987', 'XY987'],
       // Recusados.
       ['', null],
       ['   ', null],
@@ -107,14 +107,14 @@ describe('Interface: regra por tipo (src/shared/transporte.ts)', () => {
       ['12345', null],
       ['12 345', null],
       ['LA12345', null],
-      ['LA8084AB', null],
+      ['AB1234CD', null],
       ['TA12345', null],
       ['TAPA12', null],
       ['T3P12', null],
-      ['LA_8084', null],
-      ['LA.8084', null],
-      ['LA/8084', null],
-      ['L8084', 'L8084'],
+      ['AB_1234', null],
+      ['AB.1234', null],
+      ['AB/1234', null],
+      ['A1234', 'A1234'],
     ];
     for (const [entrada, esperado] of casos) expect(normalizarNumeroDoVoo(entrada), entrada).toBe(esperado);
   });
@@ -160,7 +160,7 @@ describe('Interface: banco e GET', () => {
 
   it('Interface: GET devolve os três, para todos os membros; o número e o telefone gravam o texto digitado, aparado', async () => {
     const c = await cenario();
-    const voo = await criarReserva(c.autor, c.viagem, { empresa: 'LATAM', numero: '  la 8084 ' });
+    const voo = await criarReserva(c.autor, c.viagem, { empresa: 'LATAM', numero: '  ab 1234 ' });
     const tras = await criarReserva(c.autor, c.viagem, {
       tipo: 'traslado',
       empresa: 'Táxi do Zé',
@@ -170,7 +170,7 @@ describe('Interface: banco e GET', () => {
     for (const p of [c.criador, c.autor, c.outro, c.ex]) {
       const l = await lista(p, c.viagem);
       const por = (id: string) => l.find((r) => r.id === id)!;
-      expect(por(voo), p.nome).toMatchObject({ empresa: 'LATAM', numero: 'la 8084', telefone: null });
+      expect(por(voo), p.nome).toMatchObject({ empresa: 'LATAM', numero: 'ab 1234', telefone: null });
       expect(por(tras), p.nome).toMatchObject({ empresa: 'Táxi do Zé', numero: null, telefone: TELEFONE });
       expect(por(nada), p.nome).toMatchObject({ empresa: null, numero: null, telefone: null });
       for (const id of [voo, tras, nada])
@@ -295,7 +295,7 @@ describe('C5: campo que o tipo não usa', () => {
   it('C5: telefone num voo → 400 campo_nao_usado, nada gravado (POST e PATCH); o mesmo com cada campo fora do tipo', async () => {
     const c = await cenario();
     exigir(await nadaMuda(() => criar(c, { tipo: 'voo', telefone: TELEFONE })), 400, 'campo_nao_usado', 'voo POST');
-    const voo = await criarReserva(c.autor, c.viagem, { empresa: 'LATAM', numero: 'LA 8084' });
+    const voo = await criarReserva(c.autor, c.viagem, { empresa: 'LATAM', numero: 'AB 1234' });
     exigir(
       await nadaMuda(() => editar(c, voo, { titulo: 'Mudou', telefone: TELEFONE })),
       400,
@@ -321,10 +321,10 @@ describe('C5: campo que o tipo não usa', () => {
       'campo_nao_usado',
       'PATCH para hospedagem com empresa',
     );
-    expect(await transporte(c, voo)).toEqual({ empresa: 'LATAM', numero: 'LA 8084', telefone: null });
+    expect(await transporte(c, voo)).toEqual({ empresa: 'LATAM', numero: 'AB 1234', telefone: null });
   });
 
-  it('Esclarecimento 4: campo vazio ou null num tipo que não o usa é aceito e conta como apagar', async () => {
+  it('Esclarecimento 3: campo vazio ou null num tipo que não o usa é aceito e conta como apagar', async () => {
     const c = await cenario();
     for (const valor of [null, '']) {
       const id = await criarReserva(c.autor, c.viagem, { telefone: valor, empresa: 'LATAM' });
@@ -339,7 +339,7 @@ describe('C5: campo que o tipo não usa', () => {
     }
   });
 
-  it('Esclarecimento 4: ordem das recusas: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido', async () => {
+  it('Esclarecimento 3: ordem das recusas: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido', async () => {
     const c = await cenario();
     const casos: [string, Record<string, unknown>, string][] = [
       ['campo desconhecido junto de campo não usado', { tipo: 'voo', telefone: TELEFONE, preco: 1 }, 'corpo_invalido'],
@@ -363,11 +363,51 @@ describe('C5: campo que o tipo não usa', () => {
       );
   });
 
-  it('Esclarecimento 4: PATCH sem tipo num voo gravado: telefone malformado → telefone_invalido; bem formado → campo_nao_usado; nada gravado', async () => {
+  // Corpo inteiro: a ordem vale entre campos diferentes, qualquer que seja a ordem das chaves. Um caso por teste.
+  it.each<[string, string, Record<string, unknown>]>([
+    [
+      'empresa longa e telefone não usado (voo)',
+      'campo_nao_usado',
+      { tipo: 'voo', empresa: 'a'.repeat(81), telefone: 'x' },
+    ],
+    [
+      'telefone não usado antes da empresa longa (voo)',
+      'campo_nao_usado',
+      { tipo: 'voo', telefone: 'x', empresa: 'a'.repeat(81) },
+    ],
+    ['empresa longa e número não texto (voo)', 'corpo_invalido', { tipo: 'voo', empresa: 'a'.repeat(81), numero: 5 }],
+    ['número não texto e telefone não usado (voo)', 'corpo_invalido', { tipo: 'voo', telefone: TELEFONE, numero: 5 }],
+    [
+      'telefone inválido antes da empresa longa (traslado)',
+      'texto_longo',
+      { tipo: 'traslado', telefone: 'abc', empresa: 'a'.repeat(81) },
+    ],
+    [
+      'telefone inválido e número não usado (traslado)',
+      'campo_nao_usado',
+      { tipo: 'traslado', telefone: 'abc', numero: '1' },
+    ],
+    [
+      'número longo e telefone não usado (trem)',
+      'campo_nao_usado',
+      { tipo: 'trem', numero: '1'.repeat(21), telefone: TELEFONE },
+    ],
+  ])('Esclarecimento 3: corpo com mais de um problema no POST: %s → %s', async (rotulo, erro, extra) => {
+    const c = await cenario();
+    exigir(await nadaMuda(() => criar(c, extra), rotulo), 400, erro, rotulo);
+  });
+
+  it('Esclarecimento 3: PATCH sem tipo num voo gravado: telefone malformado → telefone_invalido; bem formado → campo_nao_usado; nada gravado', async () => {
     const c = await cenario();
     const voo = await criarReserva(c.autor, c.viagem, { empresa: 'LATAM' });
     exigir(await nadaMuda(() => editar(c, voo, { telefone: 'abc' })), 400, 'telefone_invalido', 'malformado');
     exigir(await nadaMuda(() => editar(c, voo, { telefone: TELEFONE })), 400, 'campo_nao_usado', 'bem formado');
+    exigir(
+      await nadaMuda(() => editar(c, voo, { telefone: TELEFONE, empresa: 'a'.repeat(81) })),
+      400,
+      'texto_longo',
+      'bem formado e empresa longa',
+    );
     expect(await noBanco(voo)).toEqual({ tipo: 'voo', empresa: 'LATAM', numero: null, telefone: null });
   });
 });

@@ -16,14 +16,14 @@ const INICIO = { local: '2027-01-15T09:01', fuso: 'Europe/London' };
 const TELEFONE = '+44 20 7946 0958';
 const LINK = linkDoLugar('Hotel do Farol', 12.3456, -45.6789);
 
-/** Rótulos do formulário (tabela "Regra por tipo" e esclarecimentos 1 a 3). `null` = o campo não aparece. */
+/** Rótulos do formulário (tabela "Regra por tipo" e esclarecimentos 1 e 2). `null` = o campo não aparece. */
 const FORM: Record<
   string,
   { empresa: string | null; numero: string | null; telefone: string | null; origem: string; destino: string }
 > = {
   voo: {
     empresa: 'Companhia',
-    numero: 'Voo (ex.: LA 8084)',
+    numero: 'Voo (ex.: AB 1234)',
     telefone: null,
     origem: 'Aeroporto de partida',
     destino: 'Aeroporto de chegada',
@@ -52,7 +52,7 @@ const FORM: Record<
 };
 const OUTROS = { empresa: null, numero: null, telefone: null, origem: 'Local', destino: 'Destino' };
 const rotulosDe = (tipo: string) => FORM[tipo] ?? OUTROS;
-/** No detalhe e nas mensagens, sem a parte entre parênteses (esclarecimento 2). */
+/** No detalhe e nas mensagens, sem a parte entre parênteses (esclarecimento 1). */
 const curto = (r: string) => r.replace(/\s*\(.*\)$/, '');
 
 const escapar = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -65,7 +65,7 @@ function cena(m: MundoF03) {
   const v = m.viagem({ id: 'v1', nome: 'Praia', criador: ana });
   const r = (id: string, tipo: string, o: Record<string, unknown> = {}) =>
     m.reserva(v, ana, { id, tipo, titulo: `Título ${id}`, inicio: INICIO, ...o });
-  r('voo', 'voo', { empresa: 'LATAM', numero: 'LA 8084', origem: 'GRU', destino: 'LHR' });
+  r('voo', 'voo', { empresa: 'LATAM', numero: 'AB 1234', origem: 'GRU', destino: 'LHR' });
   r('trem', 'trem', { empresa: 'Eurostar', numero: '9014', origem: 'St Pancras', destino: 'Gare du Nord' });
   r('onibus', 'onibus', { empresa: 'Viação Sol', numero: '1234', origem: 'Tietê', destino: 'Rio' });
   r('traslado', 'traslado', { empresa: 'Motorista Joe', telefone: TELEFONE, origem: 'Portão B', destino: 'Hotel' });
@@ -90,7 +90,7 @@ async function nova(page: Page, tipo: string) {
 }
 const salvar = (page: Page) => page.getByTestId('salvar-reserva').click();
 const campo = (page: Page, nome: string) => page.getByTestId(`campo-${nome}`);
-/** Onde fica o detalhe de uma reserva: no iPhone, o `detalhe-reserva`; no computador, o cartão (esclarecimento 8). */
+/** Onde fica o detalhe de uma reserva: no iPhone, o `detalhe-reserva`; no computador, o cartão (esclarecimento 5). */
 async function detalheDe(page: Page, caminho: string, id: string): Promise<Locator> {
   if (caminho === ADMIN) return page.getByTestId(`reserva-${id}`);
   await page.goto(`${IPHONE}?reserva=${id}`);
@@ -133,7 +133,7 @@ test.describe('C1: formulário', () => {
     }
   });
 
-  test('Esclarecimento 7: o que foi digitado sobrevive a trocar de tipo e voltar; ao salvar, só vai o que o tipo usa', async ({
+  test('Esclarecimento 6: o que foi digitado sobrevive a trocar de tipo e voltar; ao salvar, só vai o que o tipo usa', async ({
     page,
   }) => {
     const m = await abrir(page, ADMIN);
@@ -170,7 +170,7 @@ for (const [onde, caminho] of [
     }) => {
       await abrir(page, caminho);
       for (const [id, empresa, numero] of [
-        ['voo', 'LATAM', 'LA 8084'],
+        ['voo', 'LATAM', 'AB 1234'],
         ['trem', 'Eurostar', '9014'],
         ['onibus', 'Viação Sol', '1234'],
       ] as const) {
@@ -277,14 +277,14 @@ test.describe('C4: telefone inválido na tela', () => {
     expect((await erro.innerText()).trim()).not.toBe('');
   }
 
-  test('C4/Esclarecimento 6: com letra ou com menos de 6 dígitos → mensagem no campo só depois de Salvar, com o foco; nada é enviado', async ({
+  test('C4/Esclarecimento 4: com letra ou com menos de 6 dígitos → mensagem no campo só depois de Salvar, com o foco; nada é enviado', async ({
     page,
   }) => {
     const m = await abrir(page, ADMIN);
     await nova(page, 'traslado');
     for (const telefone of ['+44 20 7946 O958', '12345']) {
       await campo(page, 'telefone').fill(telefone);
-      // Formulário novo: nada de erro enquanto digita. Depois do primeiro Salvar: teste do esclarecimento 6, abaixo.
+      // Formulário novo: nada de erro enquanto digita. Depois do primeiro Salvar: teste do esclarecimento 4, abaixo.
       if (telefone.includes('O'))
         await expect(page.getByTestId('erro-telefone'), `${telefone}: antes de Salvar`).toHaveCount(0);
       await salvar(page);
@@ -309,7 +309,7 @@ test.describe('C4: telefone inválido na tela', () => {
     expect(m.corpos(CRIAR)[0]).toMatchObject({ tipo: 'traslado', telefone: TELEFONE });
   });
 
-  test('Esclarecimento 6: mudar o telefone tira o erro, mesmo que o novo texto ainda seja inválido (até o próximo Salvar)', async ({
+  test('Esclarecimento 4: mudar o telefone tira o erro, mesmo que o novo texto ainda seja inválido (até o próximo Salvar)', async ({
     page,
   }) => {
     await abrir(page, ADMIN);

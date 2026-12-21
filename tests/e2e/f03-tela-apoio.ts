@@ -123,9 +123,9 @@ export function camposDoTipoSim(tipo: string): CampoTransporte[] {
   if (tipo === 'traslado') return ['empresa', 'telefone'];
   return [];
 }
-/** Telefone: dígitos, espaço, +, (, ), - e .; de 6 a 15 dígitos (F17, linkDeTelefone). */
+/** Telefone: dígitos, espaço, +, (, ), - e .; o + só no começo; de 6 a 15 dígitos (F17, linkDeTelefone). */
 function telefoneValido(t: string): boolean {
-  if (!/^[\d\s+().-]+$/.test(t)) return false;
+  if (!/^\+?[\d\s().-]+$/.test(t.trim())) return false;
   const n = t.replace(/\D/g, '').length;
   return n >= 6 && n <= 15;
 }
@@ -292,16 +292,24 @@ export class MundoF03 extends Mundo {
       const t = typeof val === 'string' ? val.trim() : '';
       transporte[k] = t === '' ? null : t;
     }
+    // Esclarecimento 3 da F17, para o corpo inteiro. No POST (e no PATCH com tipo): campo_nao_usado antes do formato.
+    // No PATCH sem tipo: o formato (texto_longo, telefone_invalido) antes do tipo gravado.
     const usados = camposDoTipoSim(x.tipo);
-    for (const k of TRANSPORTE)
-      if (transporte[k] && !usados.includes(k)) {
-        // PATCH sem tipo: o telefone malformado é conferido antes do tipo gravado (esclarecimento 4 da F17).
-        if (!novo && !('tipo' in c) && k === 'telefone' && !telefoneValido(transporte[k]))
-          return erro(400, 'telefone_invalido');
-        return erro(400, 'campo_nao_usado');
-      }
-    for (const k of TRANSPORTE) if ((transporte[k]?.length ?? 0) > MAX_TRANSPORTE[k]) return erro(400, 'texto_longo');
-    if (transporte.telefone && !telefoneValido(transporte.telefone)) return erro(400, 'telefone_invalido');
+    const naoUsado = () => TRANSPORTE.some((k) => transporte[k] && !usados.includes(k));
+    const formato = (): Resp | null => {
+      for (const k of TRANSPORTE) if ((transporte[k]?.length ?? 0) > MAX_TRANSPORTE[k]) return erro(400, 'texto_longo');
+      if (transporte.telefone && !telefoneValido(transporte.telefone)) return erro(400, 'telefone_invalido');
+      return null;
+    };
+    if (!novo && !('tipo' in c)) {
+      const f = formato();
+      if (f) return f;
+      if (naoUsado()) return erro(400, 'campo_nao_usado');
+    } else {
+      if (naoUsado()) return erro(400, 'campo_nao_usado');
+      const f = formato();
+      if (f) return f;
+    }
     for (const k of TRANSPORTE) {
       if (k in transporte) x[k] = transporte[k] ?? null;
       if (!usados.includes(k)) x[k] = null;
