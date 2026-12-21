@@ -9,6 +9,8 @@ import { defineConfig } from 'vitest/config';
 const migrations = await readD1Migrations(path.join(import.meta.dirname, 'migrations'));
 
 const SEGREDO_TESTE = 'segredo-de-teste-com-mais-de-32-caracteres-0123456789';
+const AERODATABOX_FALSO = 'http://aerodatabox.falso.test';
+const CHAVE_FALSA = 'chave-falsa-aerodatabox-vitest';
 
 function projeto(nome: string, rpId: string, origin: string) {
   return {
@@ -22,6 +24,9 @@ function projeto(nome: string, rpId: string, origin: string) {
             ORIGIN: origin,
             BETTER_AUTH_SECRET: SEGREDO_TESTE,
             TEST_MIGRATIONS: migrations,
+            // Busca de voo (F17): nunca a API real. O endereço não existe; os testes respondem por ele (servidor falso).
+            AERODATABOX_URL: AERODATABOX_FALSO,
+            AERODATABOX_KEY: CHAVE_FALSA,
           },
         },
       }),

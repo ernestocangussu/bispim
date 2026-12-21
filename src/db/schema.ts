@@ -252,5 +252,23 @@ export const anexo = sqliteTable(
   ],
 );
 
+// Guarda da busca de voo (F17): a resposta lida da AeroDataBox (só os campos de VooEncontrado), por 7 dias no máximo,
+// como pedem os termos dela. Chave `NUMERO|AAAA-MM-DD`; `resultado` é um JSON com a lista (vazia = voo não encontrado).
+export const vooBusca = sqliteTable(
+  'voo_busca',
+  {
+    chave: text('chave').primaryKey(),
+    resultado: text('resultado').notNull(),
+    expiraEm: integer('expira_em').notNull(),
+  },
+  (t) => [index('voo_busca_expira_em_idx').on(t.expiraEm)],
+);
+
+// Buscas feitas à AeroDataBox no mês (UTC, `AAAA-MM`), para não passar da cota gratuita dividida entre os ambientes.
+export const vooCota = sqliteTable('voo_cota', {
+  mes: text('mes').primaryKey(),
+  usadas: integer('usadas').notNull().default(0),
+});
+
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

@@ -1,6 +1,7 @@
 import { textos } from '../shared/textos';
 import { camposDoTipo, linkDeTelefone, rotuloCurto, rotulosDoTipo } from '../shared/transporte';
 import type { Reserva } from './api';
+import { AtribuicaoDoVoo } from './BuscaDeVoo';
 import { Icone } from './icones';
 
 const tr = textos.reservas;
@@ -28,6 +29,8 @@ export function DadosDoTransporte({ reserva: r, emLinha = false }: { reserva: Re
   const dados = linhas(r);
   const telefone = telefoneDe(r);
   if (dados.length === 0 && !telefone) return null;
+  // Voo com número: a atribuição da AeroDataBox, mesmo que a pessoa tenha digitado (mais simples que guardar a origem).
+  const atribuicao = r.tipo === 'voo' && dados.some((d) => d.campo === 'numero') ? <AtribuicaoDoVoo /> : null;
 
   const ligar = telefone?.link
     ? {
@@ -61,6 +64,7 @@ export function DadosDoTransporte({ reserva: r, emLinha = false }: { reserva: Re
           ) : (
             <p>{`${tr.telefone}: ${telefone.texto}`}</p>
           ))}
+        {atribuicao}
       </>
     );
   }
@@ -77,6 +81,7 @@ export function DadosDoTransporte({ reserva: r, emLinha = false }: { reserva: Re
               </div>
             ))}
           </dl>
+          {atribuicao}
         </section>
       )}
       {telefone && (

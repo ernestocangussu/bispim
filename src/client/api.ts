@@ -4,6 +4,7 @@ import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
 import type { Ponto } from '../shared/rota-maps';
+import type { RespostaDaBuscaDeVoo } from '../shared/transporte';
 import type { Papel } from '../shared/viagem';
 
 export interface ResumoViagem {
@@ -351,6 +352,14 @@ export const excluirReserva = (conta: string, id: string, reservaId: string) =>
   pedir<void>(conta, 'DELETE', rotaReserva(id, reservaId));
 export const apagarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
   pedir<void>(conta, 'DELETE', rotaAnexo(id, reservaId, anexoId));
+
+/** Busca do voo pelo código e pela data (F17). Os erros chegam como ErroApi com o código da API. */
+export const buscarVoo = (conta: string, numero: string, data: string) =>
+  pedir<RespostaDaBuscaDeVoo>(
+    conta,
+    'GET',
+    `/api/voos?numero=${encodeURIComponent(numero)}&data=${encodeURIComponent(data)}`,
+  );
 
 /**
  * Baixa o arquivo por `fetch`, com o `X-Conta` (abrir a URL direto não leva o cabeçalho). O 503

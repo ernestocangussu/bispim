@@ -6,6 +6,7 @@ import { semCache } from './pedido';
 import { criarRotasPessoas } from './rotas-pessoas';
 import { criarRotasRecuperacao } from './rotas-recuperacao';
 import { criarRotasConvites, criarRotasViagens } from './rotas-viagens';
+import { criarRotasVoos } from './rotas-voos';
 
 let auth: Auth | undefined;
 
@@ -82,6 +83,8 @@ app.use('/api/convites/*', semCache, limitar);
 app.route('/api/convites', criarRotasConvites(obterAuth));
 app.route('/api/viagens', criarRotasViagens(obterAuth));
 app.route('/api', criarRotasPessoas(obterAuth));
+// Busca do voo pelo código e pela data (F17).
+app.route('/api/voos', criarRotasVoos(obterAuth));
 
 // O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
 // as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).
