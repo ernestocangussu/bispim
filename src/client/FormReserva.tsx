@@ -277,6 +277,8 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
   function mudarTransporte(campo: CampoTransporte, valor: string) {
     if (campo === 'telefone') {
       mudancasTelefone.current++;
+      // Qualquer mudança tira o erro; a conferência só volta no próximo Salvar (esclarecimento 4).
+      setCobrarTelefone(false);
       setRecusaTelefone(false);
     }
     setTransporte((atual) => ({ ...atual, [campo]: valor }));
@@ -429,6 +431,7 @@ export function FormReserva({ reserva, membros, fusoInicial, ocupado, aoSalvar, 
             value={tipo}
             onChange={(e) => {
               esquecerRecusa();
+              setCobrarTelefone(false);
               setRecusaTelefone(false);
               setTipo(e.target.value as TipoReserva);
             }}

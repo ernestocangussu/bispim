@@ -232,6 +232,9 @@
     flex-wrap: wrap;
     gap: 0.5rem;
   }
+  .acoes.com-rotulo {
+    align-items: center;
+  }
   .estreito {
     max-width: 34rem;
   }

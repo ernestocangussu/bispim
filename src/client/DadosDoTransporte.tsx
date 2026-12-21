@@ -50,7 +50,9 @@ export function DadosDoTransporte({ reserva: r, emLinha = false }: { reserva: Re
         ))}
         {telefone &&
           (ligar ? (
-            <div className="acoes">
+            // Rótulo antes do valor, como empresa e número (esclarecimento 5).
+            <div className="acoes com-rotulo">
+              <span>{`${tr.telefone}:`}</span>
               <a {...ligar} className="bt bt-suave">
                 <Icone nome="phone" />
                 <span>{telefone.texto}</span>
