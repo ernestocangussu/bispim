@@ -200,6 +200,28 @@ test.describe('F17 PR 2 de ponta a ponta: buscar o voo pela tela', () => {
     await ana.ctx.close();
   });
 
+  test('Borda: codeshare (P218): busca "LA 3000", a AeroDataBox falsa devolve o voo JJ 3000 → o cartão, o campo número, o título e a reserva salva trazem LA 3000', async ({
+    browser,
+  }) => {
+    const ana = await pessoaNova(browser);
+    const { page } = ana;
+    const viagem = await criarViagemPelaTela(page);
+    await buscarNaTela(page, viagem, 'LA 3000');
+    await expect(cartoes(page)).toHaveCount(1);
+    await expect(cartoes(page).first()).toContainText(/LA ?3000\s*·\s*GRU 22:00\s*→\s*LHR 13:40\s*\+1/);
+    await expect(cartoes(page).first()).not.toContainText('JJ');
+    expect((await pedidosNoFalso('LA3000')).length, 'a busca chegou ao falso').toBeGreaterThanOrEqual(1);
+    await usar(page).first().click();
+    await expect(campo(page, 'numero')).toHaveValue(/^LA ?3000$/);
+    await expect(campo(page, 'titulo')).toHaveValue(/^LA ?3000 GRU → LHR$/);
+    await page.getByTestId('salvar-reserva').click();
+    await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+    const [voo] = await reservas(page, viagem);
+    expect(voo).toMatchObject({ tipo: 'voo', numero: expect.stringMatching(/^LA ?3000$/) });
+    expect(JSON.stringify(voo)).not.toContain('JJ');
+    await ana.ctx.close();
+  });
+
   test('C13: a API responde 429, 500 ou demora 6 s → a tela diz que a busca não está disponível e que dá para preencher à mão; o formulário continua usável e salva', async ({
     browser,
   }) => {
@@ -225,7 +247,7 @@ test.describe('F17 PR 2 de ponta a ponta: buscar o voo pela tela', () => {
     await campo(page, 'empresa').fill('Linhas Exemplo');
     await campo(page, 'numero').fill('EF 0006');
     await campo(page, 'origem').fill('GRU');
-    await campo(page, 'inicio-data').fill('2027-03-10');
+    await campo(page, 'inicio-data').fill(DATA_BUSCA);
     await campo(page, 'inicio-hora').fill('22:00');
     await campo(page, 'inicio-fuso').selectOption('America/Sao_Paulo');
     await page.getByTestId('salvar-reserva').click();
@@ -237,7 +259,12 @@ test.describe('F17 PR 2 de ponta a ponta: buscar o voo pela tela', () => {
         empresa: 'Linhas Exemplo',
         numero: 'EF 0006',
         origem: 'GRU',
-        inicio: { local: '2027-03-10T22:00', fuso: 'America/Sao_Paulo', utc: Date.UTC(2027, 2, 11, 1, 0) },
+        // São Paulo sem horário de verão desde 2019: 22:00 é sempre -03:00.
+        inicio: {
+          local: `${DATA_BUSCA}T22:00`,
+          fuso: 'America/Sao_Paulo',
+          utc: Date.parse(`${DATA_BUSCA}T22:00:00-03:00`),
+        },
       }),
     ]);
     await ana.ctx.close();

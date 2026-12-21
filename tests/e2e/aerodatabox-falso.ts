@@ -7,7 +7,8 @@ import { createServer, type ServerResponse } from 'node:http';
 //
 // Rotas:
 //   GET  /flights/number/{numero}/{data}  resposta pelo número (aerodatabox-exemplos.ts): um trecho (AB1234), dois
-//                                          trechos (CD5678), Pacífico (NZ8), lista vazia (ZZ404), 429 (EF0429),
+//                                          trechos (CD5678), Pacífico (NZ8), lista vazia (ZZ404),
+//                                          codeshare (LA3000 → responde JJ 3000), 429 (EF0429),
 //                                          500 (EF0500), demora de 6 s (EF0006); outro número: lista vazia.
 //   POST /__controle {numero, status?, corpo?, demoraMs?}  troca a resposta de um número (vale até o fim do servidor);
 //                                          {numero, apagar: true} volta ao padrão.

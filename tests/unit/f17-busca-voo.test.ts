@@ -306,6 +306,55 @@ describe('API: GET /api/voos, resposta 200', () => {
 });
 
 // =====================================================================================================================
+describe('Borda: codeshare (P218), a resposta e a guarda trazem o número buscado', () => {
+  it('Borda: busca "LA 3000", a API devolve o voo com `number` "JJ 3000" (IsCodeshared) → a resposta e a guarda trazem LA 3000, nunca JJ 3000; o resto do trecho é o da API', async () => {
+    relogio('2027-03-05T12:00:00Z');
+    const falso = servidorFalso((url) => ({ corpo: url.pathname.includes('/LA3000/') ? EX.CODESHARE : [] }));
+    const ana = await pessoa('Ana');
+    const r = await buscar(ana, 'LA 3000', '2027-03-10');
+    expect(r.status, r.texto).toBe(200);
+    const { voos, fonte } = r.json as { voos: { numero: string }[]; fonte: string };
+    expect(fonte).toBe('aerodatabox');
+    expect(voos).toHaveLength(1);
+    expect(normalizarNumeroDoVoo(voos[0]!.numero), `número na resposta: ${voos[0]!.numero}`).toBe('LA3000');
+    expect(voos[0]).toEqual({ ...VOO_AB, numero: voos[0]!.numero });
+    expect(r.texto).not.toContain('JJ');
+    expect(falso.de('LA3000')).toBe(1);
+
+    // O que fica gravado na guarda também é o número buscado; a 2.ª busca (escrita de outro jeito) vem da guarda.
+    const linha = await linhaGuarda('LA3000|2027-03-10');
+    expect(linha, 'linha da guarda').toBeDefined();
+    expect(linha!.resultado).not.toContain('JJ');
+    const deNovo = await buscar(await pessoa('Bia'), 'la-3000', '2027-03-10');
+    expect(deNovo.status, deNovo.texto).toBe(200);
+    const [v2] = (deNovo.json as { voos: { numero: string }[] }).voos;
+    expect(normalizarNumeroDoVoo(v2!.numero)).toBe('LA3000');
+    expect(deNovo.texto).not.toContain('JJ');
+    expect(falso.de('LA3000'), 'a 2.ª busca responde da guarda').toBe(1);
+  });
+
+  it('Borda: mesmo sem a marca de codeshare (IsOperator), `number` diferente do buscado → a resposta traz o número buscado', async () => {
+    relogio('2027-03-05T12:00:00Z');
+    servidorFalso(); // responde UM_TRECHO (number "AB 1234", IsOperator) para qualquer número
+    const numero = numeroNovo();
+    const r = await buscarNovo(numero.toLowerCase(), '2027-03-10');
+    expect(r.status, r.texto).toBe(200);
+    const [v] = (r.json as { voos: { numero: string }[] }).voos;
+    expect(normalizarNumeroDoVoo(v!.numero), `número na resposta: ${v!.numero}`).toBe(numero);
+    expect(r.texto).not.toContain('AB 1234');
+  });
+
+  it('Borda: dois trechos com número diferente do buscado → todos os itens trazem o número buscado', async () => {
+    relogio('2027-03-05T12:00:00Z');
+    servidorFalso(() => ({ corpo: EX.DOIS_TRECHOS }));
+    const numero = numeroNovo();
+    const r = await buscarNovo(numero, '2027-03-10');
+    expect(r.status, r.texto).toBe(200);
+    const voos = (r.json as { voos: { numero: string }[] }).voos;
+    expect(voos.map((v) => normalizarNumeroDoVoo(v.numero))).toEqual([numero, numero]);
+  });
+});
+
 describe('API: recusas 400', () => {
   it('Interface: número que normalizarNumeroDoVoo recusa (ou ausente) → 400 numero_invalido, sem pedido à API', async () => {
     relogio('2027-03-05T12:00:00Z');

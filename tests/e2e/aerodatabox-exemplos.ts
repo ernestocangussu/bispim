@@ -151,6 +151,19 @@ export const UM_TRECHO_ISO = [
   ),
 ];
 
+/**
+ * Codeshare (P218): a busca por "LA 3000" volta com o voo de outro número em `number` (JJ 3000), marcado pela
+ * `codeshareStatus`. Mesmo trajeto e horários do AB 1234. A spec manda mostrar o número buscado.
+ */
+export const CODESHARE = [
+  trecho(
+    'JJ 3000',
+    ponta(GRU, '2027-03-10 22:00-03:00', '2027-03-11 01:00Z'),
+    ponta(LHR, '2027-03-11 13:40+00:00', '2027-03-11 13:40Z'),
+    { codeshareStatus: 'IsCodeshared' },
+  ),
+];
+
 /** Respostas fora do formato: a leitura devolve lista vazia. */
 export const FORMATO_ESTRANHO: unknown[] = [
   null,
@@ -169,6 +182,7 @@ export const POR_NUMERO: Record<string, unknown> = {
   CD5678: DOIS_TRECHOS,
   NZ8: PACIFICO,
   ZZ404: [],
+  LA3000: CODESHARE,
 };
 /** Números que o servidor falso de tela responde com erro (status HTTP) ou com demora de 6 s. */
 export const ERRO_POR_NUMERO: Record<string, number | 'demora'> = {
