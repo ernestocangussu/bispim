@@ -183,7 +183,8 @@ const perto = (a: Candidato, b: Candidato) =>
 /**
  * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida; sem CEP no texto, o nome igual
  * vem antes do que é só o começo do pedido. Com `enderecoRecusado` (a busca pelo endereço não achou o prédio), o de
- * outro CEP só serve se for o único com o nome igual, sem contar os repetidos: vários são filiais de uma rede.
+ * outro CEP só serve se for o único com o nome igual, sem contar os repetidos: vários são filiais de uma rede. Com
+ * filiais, só serve a do CEP pedido, se for uma só; outro lugar do mesmo CEP não serve.
  */
 export function escolherCandidato(
   nome: string,
@@ -195,16 +196,23 @@ export function escolherCandidato(
   const palavras = new Set(pedido.split(' '));
   const grupo = GRUPO_DO_COMECO.get(pedido.split(' ')[0]!);
   const cepPedido = cep && cepJunto(cep);
+  const temCepPedido = (c: Candidato) => !!cepPedido && !!c.cep && cepJunto(c.cep) === cepPedido;
   const temNomeIgual = (c: Candidato) => normais(c.nomes).includes(pedido);
   const iguais = candidatos.filter(temNomeIgual);
   const unico = iguais.every((c) => perto(iguais[0]!, c));
+  let servem = candidatos;
+  if (enderecoRecusado && !unico) {
+    const doCep = iguais.filter(temCepPedido);
+    if (!doCep.length || !doCep.every((c) => perto(doCep[0]!, c))) return null;
+    servem = doCep;
+  }
   let comeco: Candidato | null = null;
   let reserva: Candidato | null = null;
-  for (const c of candidatos) {
+  for (const c of servem) {
     const nomes = normais(c.nomes);
     const igual = nomes.includes(pedido);
     const cepDele = c.cep && cepJunto(c.cep);
-    const mesmoCep = !!cepPedido && cepPedido === cepDele;
+    const mesmoCep = temCepPedido(c);
     if (enderecoRecusado && !mesmoCep && !(igual && unico)) continue;
     if (!c.estabelecimento || VIA_OU_LIMITE.test(c.categoria)) {
       // Um CEP sozinho nunca serve, nem quando o nome pedido é o próprio CEP.
