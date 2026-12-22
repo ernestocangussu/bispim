@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { conferirNome } from '../shared/nome';
 import {
   contarTexto,
@@ -12,7 +12,7 @@ import {
   TITULO_MAX,
   type TipoReserva,
 } from '../shared/reserva';
-import { lerLinkCurto, lerLinkDoMaps, regraDoLink } from '../shared/rota-maps';
+import { regraDoLink } from '../shared/rota-maps';
 import { textos } from '../shared/textos';
 import {
   CAMPOS_TRANSPORTE,
@@ -25,10 +25,10 @@ import {
   type PontaDoVoo,
   type VooEncontrado,
 } from '../shared/transporte';
-import { lerLinkLongo, type DadosReserva, type Membro, type PontaDigitada, type Reserva } from './api';
+import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
 import { BuscaDeVoo, siglaDaPonta } from './BuscaDeVoo';
+import { CampoLinkMaps, useLinkMaps } from './CampoLinkMaps';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
-import { Icone } from './icones';
 import { Botao } from './ui';
 
 /** Todos os campos, conferidos. Opcionais vazios são null; `pessoas` vazio = o grupo todo. */
@@ -51,28 +51,15 @@ export interface DadosCompletos {
 
 const t = textos.reservas.form;
 
-/** Link curto digitado: só é lido depois deste tempo sem mudança no campo (F08, PR 2, C21). Colado, é lido na hora. */
-const ESPERA_DO_LINK_MS = 400;
-
-/** Recusas da API que são do campo do link: a mensagem fica nele, e não no erro geral. */
-const RECUSAS_DO_LINK = [
-  'link_obrigatorio',
-  'link_invalido',
-  'link_curto',
-  'link_sem_lugar',
-  'link_nao_usado',
-] as const satisfies readonly (keyof typeof textos.errosApi)[];
-type RecusaDoLink = (typeof RECUSAS_DO_LINK)[number];
+const TESTIDS_DO_LINK = {
+  campo: 'campo-maps-link',
+  erro: 'erro-maps-link',
+  lendo: 'lendo-link',
+  lido: 'lugar-lido',
+};
 
 /** Mostra no campo do link (ou do telefone) a recusa da API. false: não é do link, ou não cabe no campo, e vale o erro geral. */
 export type RecusarNoCampo = (codigo: string | null) => boolean;
-
-/** Nome do lugar no link, no tamanho do campo do local: vazio se o link só tem o ponto; null se o link não serve.
- * No lugar escolhido na busca (F08, PR 2), o nome é o trecho antes da primeira vírgula. */
-function localNoLink(link: string): string | null {
-  const lido = lerLinkDoMaps(link);
-  return 'erro' in lido ? null : cortarTexto(lido.nome ?? '', LOCAL_MAX);
-}
 
 const iguaisPonta = (a: PontaDigitada | null, b: PontaDigitada | null) =>
   a === b || (a !== null && b !== null && a.local === b.local && a.fuso === b.fuso);
@@ -236,9 +223,6 @@ export function FormReserva({
 }: Props) {
   const id = useId();
   const [tipo, setTipo] = useState<TipoReserva>(reserva?.tipo ?? TIPOS_RESERVA[0]);
-  // O tipo de agora, para a resposta do link curto, que chega depois deste desenho.
-  const tipoAtual = useRef(tipo);
-  tipoAtual.current = tipo;
   const [titulo, setTitulo] = useState(reserva?.titulo ?? '');
   const [inicioData, setInicioData] = useState(reserva?.inicio.local.slice(0, 10) ?? '');
   const [inicioHora, setInicioHora] = useState(reserva?.inicio.local.slice(11, 16) ?? '');
@@ -249,38 +233,9 @@ export function FormReserva({
   // Enquanto o fuso do fim não foi escolhido, ele acompanha o do início.
   const [fimFusoEscolhido, setFimFusoEscolhido] = useState(!!reserva?.fim);
   const [origem, setOrigem] = useState(reserva?.origem ?? '');
-  // O local de agora, para a resposta do link curto, que chega depois deste desenho.
-  const origemAtual = useRef(origem);
-  origemAtual.current = origem;
   const [destino, setDestino] = useState(reserva?.destino ?? '');
   const [localizador, setLocalizador] = useState(reserva?.localizador ?? '');
   const [detalhes, setDetalhes] = useState(reserva?.detalhes ?? '');
-  const [mapsLink, setMapsLink] = useState(reserva?.mapsLink ?? '');
-  // Salvar sem o link obrigatório cobra o campo; antes disso, um formulário em branco não mostra erro.
-  const [cobrarLink, setCobrarLink] = useState(false);
-  // Recusa da API para o link e o tipo enviados: some quando um dos dois muda.
-  const [recusa, setRecusa] = useState<RecusaDoLink | null>(null);
-  // Conta as mudanças de link e de tipo: os campos continuam livres enquanto a resposta não chega.
-  const mudancas = useRef(0);
-  const campoLink = useRef<HTMLInputElement>(null);
-  // Nome que o link pôs no local: trocar o link o troca também, se a pessoa não mexeu nele.
-  const localDoLink = useRef(localNoLink(mapsLink));
-  // Link curto lido com um tipo que não usa link na tela (C22): o local só é preenchido na volta a um tipo que usa.
-  const localPendente = useRef(false);
-  // Link curto (F08, PR 2): o servidor o troca pelo link longo. Só a resposta do texto atual do campo vale.
-  // 'esperando': a pessoa ainda pode estar digitando, e o pedido não saiu.
-  const [leituraAberta, setLeituraAberta] = useState<'esperando' | 'lendo' | null>(null);
-  const [linkIlegivel, setLinkIlegivel] = useState(false);
-  const leituraDoLink = useRef(0);
-  const esperaDoLink = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // Formulário fechado: a leitura em espera não sai, e a resposta que faltava é descartada.
-  useEffect(
-    () => () => {
-      clearTimeout(esperaDoLink.current);
-      leituraDoLink.current += 1;
-    },
-    [],
-  );
   const [pessoas, setPessoas] = useState<string[]>(reserva?.pessoas.map((p) => p.id) ?? []);
   // Transporte (F17). Os valores ficam guardados ao trocar o tipo; só vão no envio os que o tipo usa.
   const [transporte, setTransporte] = useState<Record<CampoTransporte, string>>({
@@ -306,26 +261,14 @@ export function FormReserva({
   });
 
   const regra = regraDoLink(tipo);
-  const linkLimpo = regra === 'nao_usa' ? '' : mapsLink.trim();
-  const lido = linkLimpo ? lerLinkDoMaps(linkLimpo) : null;
-  const problemaDoLink = lido
-    ? 'erro' in lido
-      ? lido.erro
-      : null
-    : regra === 'obrigatorio'
-      ? 'link_obrigatorio'
-      : null;
-  // Até o link curto ser lido, não dá para salvar e o campo não mostra erro; se a leitura falhou, vale a mensagem dela.
-  const faltaLerLink = leituraAberta !== null && regra !== 'nao_usa';
-  const lendo = faltaLerLink && leituraAberta === 'lendo';
-  const codigoDoErro = faltaLerLink
-    ? null
-    : linkIlegivel
-      ? 'link_curto_indisponivel'
-      : problemaDoLink && (lido || cobrarLink)
-        ? problemaDoLink
-        : recusa;
-  const erroDoLink = codigoDoErro && textos.errosApi[codigoDoErro];
+  const linkMaps = useLinkMaps({
+    conta,
+    inicial: reserva?.mapsLink ?? '',
+    regra,
+    nome: origem,
+    nomeMax: LOCAL_MAX,
+    aoLerNome: setOrigem,
+  });
 
   const campos = camposDoTipo(tipo);
   const rotulos = rotulosDoTipo(tipo);
@@ -343,78 +286,11 @@ export function FormReserva({
     setTransporte((atual) => ({ ...atual, [campo]: valor }));
   }
 
-  function esquecerRecusa() {
-    mudancas.current++;
-    setRecusa(null);
-  }
-
-  /** Preenche o local com o nome do link, se estiver vazio ou ainda for o nome do link anterior. */
-  function preencherLocal(link: string) {
-    const local = localNoLink(link);
-    const atual = origemAtual.current;
-    if (local === null || (atual.trim() && atual !== localDoLink.current)) return;
-    localDoLink.current = local;
-    origemAtual.current = local;
-    setOrigem(local);
-  }
-
-  function mudarLink(novo: string, colado: boolean) {
-    esquecerRecusa();
-    setMapsLink(novo);
-    setLinkIlegivel(false);
-    // Qualquer mudança no campo cancela a espera e descarta a resposta de uma leitura anterior.
-    clearTimeout(esperaDoLink.current);
-    leituraDoLink.current += 1;
-    const texto = novo.trim();
-    if (!lerLinkCurto(texto)) {
-      setLeituraAberta(null);
-      preencherLocal(novo);
-      return;
-    }
-    if (colado) {
-      seguirLink(texto);
-      return;
-    }
-    setLeituraAberta('esperando');
-    esperaDoLink.current = setTimeout(() => seguirLink(texto), ESPERA_DO_LINK_MS);
-  }
-
-  /** Pede ao servidor o link longo do link curto que está no campo. */
-  function seguirLink(texto: string) {
-    const leitura = leituraDoLink.current;
-    setLeituraAberta('lendo');
-    lerLinkLongo(conta, texto).then(
-      ({ link }) => {
-        if (leitura !== leituraDoLink.current) return;
-        setLeituraAberta(null);
-        // O campo passa a mostrar o link longo, lido como um colado da barra do navegador.
-        setMapsLink(link);
-        if (regraDoLink(tipoAtual.current) === 'nao_usa') {
-          // C22: a pessoa trocou para um voo, por exemplo: o nome do lugar não é a partida dele.
-          localPendente.current = true;
-          return;
-        }
-        esquecerRecusa();
-        preencherLocal(link);
-      },
-      () => {
-        if (leitura !== leituraDoLink.current) return;
-        setLeituraAberta(null);
-        setLinkIlegivel(true);
-        campoLink.current?.focus();
-      },
-    );
-  }
-
   function mudarTipo(novo: TipoReserva) {
-    esquecerRecusa();
+    linkMaps.trocarRegra(regraDoLink(novo));
     setCobrarTelefone(false);
     setRecusaTelefone(false);
     setTipo(novo);
-    if (localPendente.current && regraDoLink(novo) !== 'nao_usa') {
-      localPendente.current = false;
-      preencherLocal(mapsLink);
-    }
   }
 
   /** Dados conferidos, ou a mensagem do que está errado. */
@@ -475,25 +351,24 @@ export function FormReserva({
       }
       limpos[campo] = texto || null;
     }
-    return { tipo, titulo: conferido.nome, inicio, fim, ...limpos, mapsLink: linkLimpo || null, pessoas };
+    return { tipo, titulo: conferido.nome, inicio, fim, ...limpos, mapsLink: linkMaps.link, pessoas };
   }
 
   function enviar(e: FormEvent) {
     e.preventDefault();
-    if (ocupado || faltaLerLink) return;
-    setCobrarLink(true);
+    if (ocupado || linkMaps.faltaLer) return;
+    linkMaps.cobrar();
     setCobrarTelefone(true);
-    setRecusa(null);
     setRecusaTelefone(false);
     const dados = conferir();
     if (typeof dados === 'string') {
       aoErrar(dados);
       return;
     }
-    if (problemaDoLink) {
+    if (linkMaps.temProblema) {
       // A mensagem fica no campo.
       aoErrar(null);
-      campoLink.current?.focus();
+      linkMaps.focar();
       return;
     }
     if (telefoneRuim) {
@@ -501,23 +376,18 @@ export function FormReserva({
       campoTelefone.current?.focus();
       return;
     }
-    const enviadas = mudancas.current;
+    const envioDoLink = linkMaps.registrarEnvio();
     const telefoneEnviado = mudancasTelefone.current;
     aoSalvar(dados, (codigo) => {
       if (codigo === 'telefone_invalido') {
-        if (!campoTelefone.current || mudancasTelefone.current !== telefoneEnviado || mudancas.current !== enviadas) {
+        if (!campoTelefone.current || mudancasTelefone.current !== telefoneEnviado || envioDoLink.mudou()) {
           return false;
         }
         setRecusaTelefone(true);
         campoTelefone.current.focus();
         return true;
       }
-      const doLink = RECUSAS_DO_LINK.find((c) => c === codigo);
-      // Sem o campo na tela, ou com o link ou o tipo já trocados, a mensagem no campo não valeria.
-      if (!doLink || !campoLink.current || mudancas.current !== enviadas) return false;
-      setRecusa(doLink);
-      campoLink.current.focus();
-      return true;
+      return envioDoLink.recusar(codigo);
     });
   }
 
@@ -710,48 +580,7 @@ export function FormReserva({
         />
       </fieldset>
 
-      {regra !== 'nao_usa' && (
-        <div>
-          <Rotulado rotulo={regra === 'opcional' ? t.mapsLinkOpcional : t.mapsLink}>
-            <input
-              ref={campoLink}
-              type="url"
-              data-testid="campo-maps-link"
-              value={mapsLink}
-              autoComplete="off"
-              aria-required={regra === 'obrigatorio'}
-              aria-invalid={erroDoLink !== null}
-              aria-busy={lendo || undefined}
-              aria-describedby={`${erroDoLink ? `${id}-erro-link ` : ''}${lendo ? `${id}-lendo-link ` : ''}${id}-ajuda-link`}
-              // onInput, e não onChange: colar o mesmo texto não muda o valor, e o React não chama o onChange.
-              onInput={(e) =>
-                mudarLink(e.currentTarget.value, (e.nativeEvent as InputEvent).inputType === 'insertFromPaste')
-              }
-            />
-          </Rotulado>
-          <div className="notas-do-campo">
-            <p id={`${id}-ajuda-link`} className="mini">
-              {t.mapsLinkAjuda}
-            </p>
-            {erroDoLink && (
-              <p id={`${id}-erro-link`} role="alert" data-testid="erro-maps-link" className="erro-do-campo">
-                {erroDoLink}
-              </p>
-            )}
-            {lendo && (
-              <p id={`${id}-lendo-link`} role="status" data-testid="lendo-link" className="mini">
-                {t.lendoLink}
-              </p>
-            )}
-            {lido && !('erro' in lido) && !erroDoLink && !lendo && (
-              <p role="status" data-testid="lugar-lido" className="lugar-lido">
-                <Icone nome="check" />
-                <span>{lido.nome ? t.lugarLido(lido.nome) : t.pontoLido}</span>
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      {regra !== 'nao_usa' && <CampoLinkMaps estado={linkMaps} testids={TESTIDS_DO_LINK} />}
 
       <div className="dois-campos">
         <Rotulado rotulo={rotulos.origem}>
@@ -809,7 +638,7 @@ export function FormReserva({
       </fieldset>
 
       <div className="acoes">
-        <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || faltaLerLink}>
+        <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || linkMaps.faltaLer}>
           {t.salvar}
         </Botao>
         {conflito && aoVerVersaoNova && (
