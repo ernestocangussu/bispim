@@ -781,6 +781,37 @@ describe('C33 e C38 (P282): a etapa do tipo', () => {
     },
   );
 
+  it('C33 (P286): ficha com `features` vazio conta como sem tipo: segue para os vizinhos e não gasta tentativa', async () => {
+    const vizinho = { vizinhos: () => vizinhos({ name: 'Museu Inventado', tourism: 'museum' }) };
+    const vazia = { ficha: () => ({ features: [] }) };
+    for (const forma of formas) {
+      const rodar = async (outras: Partial<Record<Pedido['qual'], Responder>>) => {
+        const { c, id, ponto, pedidos } = await pronto(forma, acharMenos(outras));
+        await ler(c.leitor, c.viagem);
+        const linha = await colunas('lugar', id);
+        expect(linha, forma).toMatchObject(ponto);
+        vi.restoreAllMocks();
+        await liberar();
+        return { pedidos: quais(pedidos), linha };
+      };
+      // A spec não diz quanto o contador vale num item terminado: a régua é a ficha preenchida e sem tipo, que não é falha.
+      const regua = await rodar({ ficha: () => ficha(SEM_TIPO), ...vizinho });
+      const comVizinho = await rodar({ ...vazia, ...vizinho });
+      const semVizinho = await rodar(vazia);
+      for (const r of [comVizinho, semVizinho]) {
+        expect(r.pedidos, forma).toEqual(['raio', 'ficha', 'vizinhos']);
+        expect(r.linha.osm_tentativas, forma).toBe(regua.linha.osm_tentativas);
+      }
+      expect(comVizinho.linha, forma).toMatchObject({ osm_estado: 'achou', osm_ref: 'W123' });
+      const estado = forma === 'com pino' ? 'nao_achou' : 'achou';
+      expect(semVizinho.linha, forma).toMatchObject({ osm_estado: estado, osm_ref: null });
+      // Controle: sem `features` nenhum, a ficha é ilegível: a vez para ali e gasta uma tentativa.
+      const ilegivel = await rodar({ ficha: () => ({}), ...vizinho });
+      expect(ilegivel.pedidos, forma).toEqual(['raio', 'ficha']);
+      expect(ilegivel.linha, forma).toMatchObject({ osm_estado: null, osm_tentativas: 1 });
+    }
+  });
+
   it('C33: as falhas da etapa do ponto não contam na do tipo: ao achar o ponto, zera a hora e as tentativas', async () => {
     const c = await cena();
     const id = await lugar(c, compartilhar(texto('Museu Inventado')));
@@ -1018,6 +1049,37 @@ describe('C26: fila única', () => {
     await ler(c.leitor, c.viagem);
     expect(quais(pedidos)).toEqual(esperados);
     if (salto > 17_000) expect((await colunas('lugar', id)).osm_estado, 'continua pendente').toBeNull();
+  });
+
+  it('C34 (P280): o pior caso, três pedidos de 7,9 s: o resultado é gravado, e ninguém mais busca até o fim', async () => {
+    const c = await cena();
+    const ids = [await lugar(c, barra('Museu Inventado')), await lugar(c, barra('Museu Novo'))];
+    c.criador.enviar = viaApp(COM_CHAVE);
+    // Só o relógio anda: cada resposta chega 7,9 s depois do pedido, sem esperar de verdade.
+    const relogio = Date.now.bind(Date);
+    let salto = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => relogio() + salto);
+    let primeiro = '';
+    const durante: number[] = [];
+    const pedidos = geoapify(async (p, sinal) => {
+      primeiro ||= p.texto;
+      salto += 7_900;
+      durante.push(Number((await fila())[0]!.ate) - Date.now());
+      // No fim de cada pedido, outra leitura encontra a trava ainda valendo. A guarda evita a volta sem fim.
+      if (durante.length <= 3) await ler(c.criador, c.viagem);
+      if (p.qual === 'vizinhos') return vizinhos({ name: primeiro, tourism: 'museum' });
+      return p.qual === 'ficha' ? ficha({ name: primeiro, amenity: 'bank' }) : achar(p, sinal);
+    });
+    await ler(c.leitor, c.viagem);
+    expect(quais(pedidos)).toEqual(['raio', 'ficha', 'vizinhos']);
+    const total = pedidos[2]!.fim! - pedidos[0]!.inicio;
+    expect(total).toBeGreaterThanOrEqual(23_700);
+    expect(total).toBeLessThan(25_000);
+    for (const falta of durante) expect(falta, 'a trava ainda não venceu').toBeGreaterThan(0);
+    const linhas = await Promise.all(ids.map((id) => colunas('lugar', id)));
+    const [buscado, outro] = primeiro === 'Museu Inventado' ? linhas : linhas.reverse();
+    expect(buscado).toMatchObject({ osm_estado: 'achou', osm_ref: 'W123' });
+    expect(outro).toEqual(VAZIAS);
   });
 
   it('C24/Interface: sem resposta em 8 s, desiste do pedido e conta uma tentativa', async () => {
@@ -1263,6 +1325,48 @@ describe('C27: a reserva muda de link', () => {
     expect(pedidos.map((p) => p.texto.split(',')[0])).toEqual(['Pousada Inventada', 'Museu Novo']);
     expect(await colunas('reserva', id)).toMatchObject({ osm_estado: 'achou', osm_lat: PONTO.lat });
   });
+
+  const PREDIO = { lat: 38.75432, lng: -9.17654 };
+  const predio = resultado('Pousada Inventada', {
+    result_type: 'building',
+    housenumber: '10',
+    lat: PREDIO.lat,
+    lon: PREDIO.lng,
+  });
+  it.each<[string, Responder, Partial<Colunas>]>([
+    ['aceito', () => predio, { ...COM_PONTO(PREDIO), osm_estado: 'achou' }],
+    // Recusado, a busca segue pelo nome do link antigo.
+    ['recusado', () => ({ results: [] }), { ...COM_PONTO(), osm_estado: 'achou' }],
+    ['que falha', status(500), { osm_lat: null, osm_estado: null, osm_tentativas: 1 }],
+  ])(
+    'C27 (P280): a troca durante o pedido do endereço %s: nada do link antigo é gravado no novo; sem troca, é',
+    async (_, endereco, semTroca) => {
+      for (const troca of [false, true]) {
+        const c = await cena();
+        const id = await reserva(c, comNumero('Pousada Inventada'));
+        let trocas = 0;
+        const pedidos = geoapify(async (p, sinal) => {
+          if (p.qual !== 'endereco') return achar(p, sinal);
+          if (troca && trocas++ === 0)
+            exigir(await editarReserva(c.autor, c.viagem, id, { mapsLink: compartilhar(texto('Museu Novo')) }), 200);
+          return endereco(p, sinal);
+        });
+        await ler(c.leitor, c.viagem, 'reservas');
+        expect(pedidos[0]!.qual).toBe('endereco');
+        if (!troca) expect(await colunas('reserva', id), 'controle: sem troca').toMatchObject(semTroca);
+        else {
+          expect(trocas).toBe(1);
+          expect(await colunas('reserva', id), 'com a troca').toEqual(VAZIAS);
+          const antes = pedidos.length;
+          await lerDeNovo(c.leitor, c.viagem, 'reservas');
+          expect(pedidos.slice(antes).map((p) => p.texto.split(',')[0])).toEqual(['Museu Novo']);
+          expect(await colunas('reserva', id)).toMatchObject({ ...COM_PONTO(), osm_estado: 'achou' });
+        }
+        vi.restoreAllMocks();
+        await liberar();
+      }
+    },
+  );
 
   it('Borda: lugar excluído durante a busca: nada é gravado, e a leitura seguinte funciona', async () => {
     const c = await cena();

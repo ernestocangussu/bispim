@@ -405,13 +405,15 @@ describe('C35 (P283): o nome do achado no raio e do vizinho', () => {
 
 describe('C35 (P283): escolherCandidato depois do endereço recusado', () => {
   const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
-  const outro = (cep: string | null, nome = NOME) => cand(nome, { cep });
+  const outro = (cep: string | null, nome = NOME, lat = 1.5) => cand(nome, { cep, lat });
+  /** Outra filial, a mais de 1 km da primeira: até 150 m seria o mesmo lugar repetido (C39). */
+  const longe = (cep: string | null, n = 1) => outro(cep, NOME, 1.5 + n / 100);
   it('C35: vários com o nome igual e outro CEP: nenhum serve; sem o endereço recusado, serve o primeiro', () => {
-    const [a, b] = [outro('1000-002'), outro('1000-003')];
+    const [a, b] = [outro('1000-002'), longe('1000-003')];
     expect(escolherCandidato(NOME, CEP, [a, b], true)).toBeNull();
     expect(escolherCandidato(NOME, CEP, [a, b], false)).toEqual(a);
     expect(escolherCandidato(NOME, CEP, [a, b])).toEqual(a);
-    expect(escolherCandidato(NOME, CEP, [a, outro(null)], true), 'um deles sem CEP').toBeNull();
+    expect(escolherCandidato(NOME, CEP, [a, longe(null)], true), 'um deles sem CEP').toBeNull();
   });
 
   it('C35: o único com o nome igual serve, com outro CEP ou sem CEP, em qualquer idioma', () => {
@@ -420,14 +422,153 @@ describe('C35 (P283): escolherCandidato depois do endereço recusado', () => {
   });
 
   it('C35: com o mesmo CEP, nada muda: serve mesmo havendo outros com o nome igual', () => {
-    const certo = outro('1000-001');
-    expect(escolherCandidato(NOME, CEP, [outro('1000-002'), certo, outro('1000-003')], true)).toEqual(certo);
+    const certo = longe('1000-001');
+    expect(escolherCandidato(NOME, CEP, [outro('1000-002'), certo, longe('1000-003', 2)], true)).toEqual(certo);
     const soCep = cand('Coisa', { cep: CEP, categoria: 'commercial' });
     expect(escolherCandidato(NOME, CEP, [soCep], true)).toEqual(soCep);
   });
 
   it('C35: outro CEP e nome só contido no pedido: recusado', () => {
     expect(escolherCandidato(NOME, CEP, [cand('Exemplo', { cep: '1000-002' })], true)).toBeNull();
+  });
+});
+
+describe('C39 (P289): partesDoTexto e os formatos de CEP', () => {
+  const partes = (cidade: string, pais = 'País Inventado') =>
+    partesDoTexto(`Café Exemplo, Rua Fictícia 10, ${cidade}, ${pais}`);
+
+  it.each([
+    ['Reino Unido', 'Cidade Inventada AB1 2CD', 'AB1 2CD'],
+    ['Portugal', '1000-001 Cidade Inventada', '1000-001'],
+    ['Brasil', 'Cidade Inventada - XX, 20000-001', '20000-001'],
+    ['5 dígitos', '12345 Cidade Inventada', '12345'],
+    ['Holanda, com espaço', '1234 AB Cidade Inventada', '1234 AB'],
+    ['Holanda, sem espaço', '1234AB Cidade Inventada', '1234AB'],
+    ['Suécia e Tchéquia', '123 45 Cidade Inventada', '123 45'],
+    ['Tchéquia, com o número do bairro', '123 45 Cidade 1', '123 45'],
+    ['Grécia, no fim', 'Cidade Inventada 123 45', '123 45'],
+    ['Polônia', '12-345 Cidade Inventada', '12-345'],
+    ['4 dígitos', '1234 Cidade Inventada', '1234'],
+  ])('C39: %s: "%s": o CEP é "%s", e fica na cidade e no endereço', (_, cidade, cep) => {
+    const r = partes(cidade);
+    expect(r).toMatchObject({ nome: 'Café Exemplo', cep, endereco: `Rua Fictícia 10, ${cidade}, País Inventado` });
+    expect(r.cidade.replace(',', '')).toBe(cidade.replace(',', ''));
+  });
+
+  it.each([
+    ['depois da cidade', 'Cidade Inventada 1234'],
+    ['no meio do trecho', 'Cidade 1234 Inventada'],
+    ['seguidos de número', '1234 5 Cidade Inventada'],
+    ['seguidos de outros 4 dígitos', '1234 5678 Cidade Inventada'],
+    ['sem espaço depois', '1234-Cidade Inventada'],
+    ['num pedaço só deles, depois da cidade', 'Cidade Inventada, 1234'],
+    ['no trecho da rua', 'Rua Fictícia 1234, Cidade Inventada'],
+    ['no começo do trecho da rua', '1234 Rua Fictícia, Cidade Inventada'],
+  ])('C39: 4 dígitos %s não são CEP: "%s"', (_, cidade) => {
+    expect(partes(cidade)).toMatchObject({ cep: null, endereco: null });
+  });
+
+  it('C39: 4 dígitos no nome ou no país não são CEP', () => {
+    expect(partesDoTexto('1234 Café, Rua Fictícia 10, Cidade Inventada, País').cep).toBeNull();
+    expect(partes('Cidade Inventada', '1234 País').cep).toBeNull();
+  });
+
+  it.each([
+    ['num pedaço só dele', 'Rua Fictícia 10, Dublin 2, D02 X123', 'Dublin 2', 'Rua Fictícia 10, Dublin 2'],
+    ['num pedaço só dele, sem espaço', 'Rua Fictícia 10, Dublin 2, D02X123', 'Dublin 2', 'Rua Fictícia 10, Dublin 2'],
+    ['depois da cidade', 'Rua Fictícia 10, Dublin D02 X123', 'Dublin', 'Rua Fictícia 10, Dublin'],
+    ['depois da cidade, sem espaço', 'Rua Fictícia 10, Dublin D02X123', 'Dublin', 'Rua Fictícia 10, Dublin'],
+    ['antes da cidade', 'Rua Fictícia 10, D02 X123 Dublin', 'Dublin', 'Rua Fictícia 10, Dublin'],
+  ])('C39: Irlanda, o código %s sai de cidade e endereco, e fica em cep', (_, resto, cidade, endereco) => {
+    const r = partesDoTexto(`Café Exemplo, ${resto}, Irlanda`);
+    expect({ ...r, cep: r.cep?.replace(' ', '') }).toEqual({
+      nome: 'Café Exemplo',
+      cidade,
+      cep: 'D02X123',
+      endereco: `${endereco}, Irlanda`,
+    });
+  });
+
+  it('C39: Irlanda: o código continua servindo para conferir o endereço e o nome', () => {
+    const { nome, cep, endereco } = partesDoTexto('Café Exemplo, Rua Fictícia 10, Dublin 2, D02 X123, Irlanda');
+    const predio = { edificio: true, numero: '10', lat: 1.5, lng: 2.5 };
+    const certo = { ...predio, cep: 'D02X123' };
+    expect(escolherEndereco(endereco!, cep, [certo])).toEqual(certo);
+    expect(escolherEndereco(endereco!, cep, [{ ...predio, cep: 'D02 X124' }])).toBeNull();
+    const cafe = cand('Coisa', { cep: 'D02 X123', categoria: 'catering' });
+    expect(escolherCandidato(nome, cep, [cafe], true)).toEqual(cafe);
+  });
+});
+
+describe('C39 (P289): escolherCandidato com texto sem CEP', () => {
+  it.each(NOMES)('C39: pedido "%s", achado "%s": %s', (pedido, achado, serve) => {
+    const c = cand(achado, { cep: '1000-001' });
+    expect(escolherCandidato(pedido, null, [c])).toEqual(serve ? c : null);
+  });
+
+  it('C39: nenhuma palavra genérica sozinha serve', () => {
+    for (const p of GENERICAS.split(' ')) expect(escolherCandidato(`${p} Inventado`, null, [cand(p)]), p).toBeNull();
+  });
+
+  it('C39: o nome igual ganha do contido que vem antes; sem igual, o primeiro que começa o pedido', () => {
+    const pedido = 'Dishoom Covent Garden';
+    const [meio, comeco, outroComeco, igual, outroIgual] = [
+      cand('Covent Garden', { lat: 1 }),
+      cand('Dishoom', { lat: 2 }),
+      cand('Dishoom Covent', { lat: 3 }),
+      cand(['Outro', 'DISHOOM Covent-Garden'], { lat: 4 }),
+      cand(pedido, { lat: 5 }),
+    ];
+    expect(escolherCandidato(pedido, null, [meio, comeco, outroComeco, igual, outroIgual])).toEqual(igual);
+    expect(escolherCandidato(pedido, null, [meio, comeco, outroComeco])).toEqual(comeco);
+    expect(escolherCandidato(pedido, null, [meio])).toBeNull();
+  });
+
+  it('C39: a rua de nome igual só serve se nenhum estabelecimento servir, e só com o nome igual', () => {
+    const rua = (nome: string) => cand(nome, { estabelecimento: false });
+    const [parque, comeco] = [cand('Parque Inventado Sul'), cand('Parque Inventado')];
+    const pedido = 'Parque Inventado Sul';
+    expect(escolherCandidato(pedido, null, [rua(pedido), parque])).toEqual(parque);
+    expect(escolherCandidato(pedido, null, [rua(pedido), comeco])).toEqual(comeco);
+    expect(escolherCandidato(pedido, null, [rua(pedido)])).toEqual(rua(pedido));
+    expect(escolherCandidato(pedido, null, [rua('Parque Inventado')])).toBeNull();
+  });
+});
+
+describe('C39 (P289): repetidos depois do endereço recusado', () => {
+  const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
+  const [LAT, LNG] = [60, 10];
+  /** A tantos metros ao norte e a leste da origem. A 60 graus, um grau de longitude é metade de um de latitude. */
+  const em = (norte: number, leste: number, cep: string | null = '1000-002', nome = NOME) =>
+    cand(nome, { cep, lat: LAT + norte / 111_195, lng: LNG + leste / (111_195 * Math.cos((LAT * Math.PI) / 180)) });
+  const escolhido = (...c: Candidato[]) => escolherCandidato(NOME, CEP, c, true);
+
+  it.each([
+    [0, 0, true],
+    [145, 0, true],
+    [-145, 0, true],
+    [0, 145, true],
+    [100, 100, true],
+    [155, 0, false],
+    [0, 155, false],
+    [0, -155, false],
+    [115, 115, false],
+  ])('C39: dois iguais, o segundo a %i m ao norte e %i m a leste: serve o primeiro: %s', (norte, leste, serve) => {
+    const [a, b] = [em(0, 0), em(norte, leste, '1000-003')];
+    expect(escolhido(a, b)).toEqual(serve ? a : null);
+    expect(escolhido(b, a), 'na ordem inversa').toEqual(serve ? b : null);
+  });
+
+  it('C39: a distância conta do primeiro da lista, e basta um longe para recusar', () => {
+    const [a, b, c] = [em(0, 0), em(100, 0), em(200, 0)];
+    expect(escolhido(a, b, c)).toBeNull();
+    expect(escolhido(b, a, c)).toEqual(b);
+  });
+
+  it('C39: serve o primeiro, mesmo que o repetido perto dele tenha o CEP certo; outro nome não atrapalha', () => {
+    const [a, certo] = [em(0, 0), em(100, 0, CEP)];
+    expect(escolhido(a, certo)).toEqual(a);
+    expect(escolhido(em(5000, 0, '1000-009', 'Teatro'), a, em(50, 0, null))).toEqual(a);
   });
 });
 
@@ -502,5 +643,42 @@ describe('C32: nenhum teste chama a Geoapify', () => {
     const config = ler('wrangler.jsonc');
     expect(config.match(/"GEOAPIFY_URL":\s*"https:\/\/api-eu\.geoapify\.com"/g)).toHaveLength(2);
     expect(config).not.toMatch(/"GEOAPIFY_KEY"\s*:/);
+  });
+
+  // P281: o rastro grava o endereço completo de cada `fetch`, com a chave da Geoapify.
+  type Observabilidade = { traces?: { enabled?: boolean } };
+  type Config = { observability?: Observabilidade; env: Record<string, { observability?: Observabilidade }> };
+  /** JSONC em objeto: tira comentário e vírgula final, sem tocar no que está entre aspas ("https://", "/api/*"). */
+  const lerConfig = () =>
+    JSON.parse(
+      ler('wrangler.jsonc')
+        .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1')
+        .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, '$1'),
+    ) as Config;
+  /** Os ambientes sem rastro desligado às claras. A seção própria de um ambiente substitui a da raiz inteira. */
+  const comRastro = (c: Config) =>
+    [
+      ['producao', c.observability] as const,
+      ...Object.entries(c.env).map(([n, e]) => [n, e.observability ?? c.observability] as const),
+    ]
+      .filter(([, o]) => o?.traces?.enabled !== false)
+      .map(([nome]) => nome);
+
+  it('C32 (P281): os rastros estão desligados na produção e no ambiente de teste', () => {
+    expect(Object.keys(lerConfig().env)).toContain('teste');
+    expect(comRastro(lerConfig())).toEqual([]);
+  });
+
+  it('C32 (P281): a verificação acusa a linha que sai, a que liga e a seção própria do teste sem ela', () => {
+    const mudar = (f: (c: Config) => void) => {
+      const c = lerConfig();
+      f(c);
+      return comRastro(c);
+    };
+    expect(mudar((c) => delete c.observability!.traces)).toEqual(['producao', 'teste']);
+    expect(mudar((c) => (c.observability!.traces = { enabled: true }))).toEqual(['producao', 'teste']);
+    expect(mudar((c) => delete c.observability)).toEqual(['producao', 'teste']);
+    expect(mudar((c) => (c.env.teste!.observability = {}))).toEqual(['teste']);
+    expect(mudar((c) => (c.env.teste!.observability = { traces: { enabled: false } }))).toEqual([]);
   });
 });

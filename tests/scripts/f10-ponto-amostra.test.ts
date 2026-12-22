@@ -11,6 +11,7 @@ import {
 
 // F10, PR 3, C28, C33 e C35: as funções puras contra a amostra gravada: 56 lugares públicos e 12 filiais de rede, escritos
 // à mão. A ficha foi ligada à busca no raio pelo identificador do objeto no OpenStreetMap, que vem dentro do `place_id`.
+// C39: mais 31 lugares públicos, em f10-geoapify-paises.jsonl.
 // Dados: tests/scripts/dados/f10-geoapify.jsonl. © OpenStreetMap contributors, ODbL. Powered by Geoapify.
 // O esperado vem do pino posto à mão, do que o lugar é e das regras da spec; nunca do que o código devolve.
 
@@ -116,7 +117,7 @@ const TIPOS = {
 };
 const tipoCerto = (nome: string) => Object.entries(TIPOS).find(([, nomes]) => nomes.includes(nome))?.[0];
 
-/** Sem número fora do CEP, ou (Anne Frank) com um CEP que a regra não lê. */
+/** Sem número fora do CEP. */
 const SEM_ENDERECO = [
   'Museu Britânico',
   'Torre de Londres',
@@ -141,10 +142,15 @@ const SEM_ENDERECO = [
   'Castelo de São Jorge',
   'Elevador de Santa Justa',
   'Oceanário de Lisboa',
-  'Casa de Anne Frank',
 ];
 /** O serviço respondeu com outro CEP: a busca segue pelo nome. */
-const ENDERECO_RECUSADO = ['Fortnum & Mason', 'Livraria Bertrand', 'Museu do Amanhã', 'Cervejaria Ramiro'];
+const ENDERECO_RECUSADO = [
+  'Fortnum & Mason',
+  'Livraria Bertrand',
+  'Museu do Amanhã',
+  'Cervejaria Ramiro',
+  'Casa de Anne Frank',
+];
 /** Nenhum resultado tem o nome, nem as palavras com o CEP, nem o CEP com um tipo que combine. */
 const SEM_PONTO = ['Jardim de Luxemburgo', 'Catedral de São Paulo', 'Ponte da Torre', 'Panteão'];
 /** Os que só o endereço salva: pelo nome, ficam sem ponto. */
@@ -175,6 +181,12 @@ const SEM_TIPO_SO_COM_A_RESERVA = [
   'Premier Inn London County Hall',
   'Flat Iron Covent Garden',
 ];
+const MAIS_DE_UM_PERTO: [nome: string, lat: number, lng: number][] = [
+  ['Borough Market', 51.50558, -0.0902],
+  ['The Savoy', 51.5103, -0.1209],
+  ['Mosteiro dos Jerónimos', 38.69801, -9.20574],
+  ['Castelo de São Jorge', 38.71393, -9.13348],
+];
 /** Metros até o pino. O endereço do Coliseu é a praça, a 166 m. */
 const limite = (nome: string) => (nome === 'Coliseu' ? 170 : 150);
 
@@ -196,7 +208,7 @@ const REDES: [texto: string, rede: string | null, tipo: string | null][] = [
 ];
 
 // ---------- Da resposta do serviço para as funções, como a Interface descreve ----------
-const pelaBusca = (a: Amostra) => {
+const pelaBusca = (a: Pick<Amostra, 'texto' | 'busca' | 'buscaEndereco'>) => {
   const { nome, cep, endereco } = partesDoTexto(a.texto);
   return escolherCandidato(
     nome,
@@ -212,7 +224,7 @@ const pelaBusca = (a: Amostra) => {
     endereco !== null && !peloEndereco(a),
   );
 };
-const peloEndereco = (a: Amostra) => {
+const peloEndereco = (a: Pick<Amostra, 'texto' | 'buscaEndereco'>) => {
   const { cep, endereco } = partesDoTexto(a.texto);
   if (!endereco || !a.buscaEndereco) return null;
   return escolherEndereco(
@@ -301,6 +313,15 @@ describe('C28: amostra gravada, os 56 lugares', () => {
     for (const a of semIbis) {
       const p = pelaBusca(a);
       if (p) expect(metros(a.pino!, p), a.texto).toBeLessThanOrEqual(150);
+    }
+  });
+
+  // Os outros têm um candidato só a até 150 m do pino, ou o único do pedido do endereço: o teste acima já fixa qual é.
+  it('C39: os 4 com mais de um candidato perto do pino continuam no mesmo ponto: o primeiro da lista perto dele', () => {
+    for (const [nome, lat, lng] of MAIS_DE_UM_PERTO) {
+      const a = lugares.find((x) => nomeDe(x) === nome)!;
+      expect(peloEndereco(a), nome).toBeNull();
+      expect(pelaBusca(a), nome).toMatchObject({ lat, lng });
     }
   });
 
@@ -396,4 +417,99 @@ describe('C35: amostra gravada, a busca pelo nome depois do endereço recusado (
       expect(escolherCandidato(nome, cep, outras)).toEqual(outras[0]);
     },
   );
+});
+
+// ---------- C39: os países em que o CEP tem outro formato ----------
+interface AmostraPaises {
+  texto: string;
+  /** O ponto posto à mão; nas redes, o do prédio que a Geoapify dá para o endereço. */
+  pino: [number, number];
+  rede: boolean;
+  /** Os textos pedidos ao serviço, e as respostas; null no que a busca não chega a pedir. */
+  textoEndereco: string | null;
+  buscaEndereco: Resultado[] | null;
+  textoBusca: string;
+  busca: Resultado[] | null;
+}
+const arquivoPaises = readFileSync('tests/scripts/dados/f10-geoapify-paises.jsonl', 'utf8').trim().split('\n');
+const paises = arquivoPaises.slice(1).map((linha) => JSON.parse(linha) as AmostraPaises);
+
+/** Nome e começo do endereço → de onde vem o ponto; no nome, a posição do candidato certo na lista. */
+const PAISES: [inicio: string, via: 'endereço' | 'nome' | null, posicao?: number][] = [
+  ['Rijksmuseum,', 'endereço'],
+  ['Casa de Anne Frank,', 'nome', 1],
+  ['Museu Van Gogh,', 'endereço'],
+  // As ruas de mesmo nome vêm antes; o parque é o terceiro.
+  ['Vondelpark,', 'nome', 2],
+  ['Mauritshuis,', 'endereço'],
+  ['Atomium,', 'endereço'],
+  ['Manneken Pis,', 'nome', 0],
+  ['Grand-Place,', 'nome', 0],
+  ['Campanário de Bruges,', 'endereço'],
+  ['Palácio de Schönbrunn,', 'endereço'],
+  ['Catedral de Santo Estêvão,', 'endereço'],
+  ['Café Central,', 'endereço'],
+  ['Palácio Belvedere,', 'endereço'],
+  // Dois iguais a mais de 150 m um do outro, com outro CEP.
+  ['Guinness Storehouse,', null],
+  ['Trinity College Dublin,', 'nome', 0],
+  ['The Temple Bar Pub,', 'endereço'],
+  ['Castelo de Dublin,', 'nome', 0],
+  // Só o CEP bate, e a categoria veio vazia: a trava de tipo recusa.
+  ['Catedral de Notre-Dame,', null],
+  ['Kunsthaus Zürich,', 'endereço'],
+  // Nada com o nome; "Castelo", a 1.859 km, é uma palavra genérica do pedido.
+  ['Castelo de Praga,', null],
+  ['Museu Vasa,', 'endereço'],
+  ['Castelo de Wawel,', 'endereço'],
+  ['Museu da Acrópole,', 'nome', 0],
+  ['HEMA,', 'endereço'],
+  ['Albert Heijn,', 'endereço'],
+  ["McDonald's,", 'endereço'],
+  ['Starbucks, Kärntner', 'endereço'],
+  ['Zara,', 'endereço'],
+  ['H&M,', 'endereço'],
+  ['Five Guys,', 'nome', 0],
+  // Cinco filiais, nenhuma com o CEP pedido.
+  ['Starbucks, 1 College Green', null],
+];
+
+describe('C39: amostra gravada, 31 lugares públicos de 10 países', () => {
+  const pontoDe = (a: AmostraPaises) => {
+    const pelo = peloEndereco(a);
+    if (pelo) return { via: 'endereço', ponto: pelo };
+    if (!a.busca) throw new Error(`${a.texto}: a amostra não tem a busca pelo nome`);
+    const ponto = pelaBusca({ ...a, busca: a.busca });
+    return { via: ponto && 'nome', ponto };
+  };
+
+  it('C39: a amostra está inteira, com o mesmo crédito da outra', () => {
+    expect(arquivoPaises[0]).toBe(readFileSync('tests/scripts/dados/f10-geoapify.jsonl', 'utf8').split('\n')[0]);
+    expect(paises).toHaveLength(31);
+    expect(paises.map((a, i) => a.texto.startsWith(PAISES[i]![0]))).toEqual(paises.map(() => true));
+  });
+
+  it.each(PAISES)('C39: %s ponto por: %s', (inicio, via, posicao) => {
+    const a = paises.find((x) => x.texto.startsWith(inicio))!;
+    // O que a busca pede é o que foi gravado; na Irlanda, sem o código.
+    const { nome, cidade, endereco } = partesDoTexto(a.texto);
+    expect(endereco).toBe(a.textoEndereco);
+    expect(`${nome}, ${cidade}`).toBe(a.textoBusca);
+
+    const r = pontoDe(a);
+    expect(r.via).toBe(via);
+    if (!r.ponto) return;
+    const certo = via === 'endereço' ? a.buscaEndereco![0]! : a.busca![posicao!]!;
+    expect(r.ponto).toMatchObject({ lat: certo.lat, lng: certo.lon });
+    const d = metros(a.pino, r.ponto);
+    if (inicio === 'Vondelpark,') expect(Math.round(d)).toBe(317);
+    else expect(d).toBeLessThanOrEqual(300);
+  });
+
+  it('C39: 26 a até 300 m, só o Vondelpark além disso, e 4 sem ponto', () => {
+    const r = paises.map((a) => ({ nome: a.texto.split(',')[0]!, pino: a.pino, ponto: pontoDe(a).ponto }));
+    expect(r.filter((x) => x.ponto && metros(x.pino, x.ponto) <= 300)).toHaveLength(26);
+    expect(r.filter((x) => x.ponto && metros(x.pino, x.ponto) > 300).map((x) => x.nome)).toEqual(['Vondelpark']);
+    expect(r.filter((x) => !x.ponto)).toHaveLength(4);
+  });
 });
