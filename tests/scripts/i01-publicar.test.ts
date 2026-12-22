@@ -325,8 +325,8 @@ describe('C17: testes.yml', () => {
     ['|| true no job `tela`', '= success', '= success || true', ['tela: || true']],
     [
       'continue-on-error no job das partes',
-      '    timeout-minutes: 20\n',
-      '    timeout-minutes: 20\n    continue-on-error: true\n',
+      '    timeout-minutes: 30\n',
+      '    timeout-minutes: 30\n    continue-on-error: true\n',
       ['tela-partes: continue-on-error'],
     ],
     [
