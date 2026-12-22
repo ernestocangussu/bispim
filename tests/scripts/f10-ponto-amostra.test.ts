@@ -550,3 +550,42 @@ describe('C39: amostra gravada, 31 lugares públicos de 10 países', () => {
     expect(r.filter((x) => !x.ponto)).toHaveLength(4);
   });
 });
+
+describe('C41 e C42: respostas gravadas, com CEP de 4 dígitos e com a parada de nome igual', () => {
+  const candidatos = (busca: Resultado[]) =>
+    busca.map((r) => ({
+      nomes: r.nomes,
+      estabelecimento: r.result_type === 'amenity',
+      categoria: r.category ?? '',
+      cep: r.postcode,
+      lat: r.lat,
+      lng: r.lon,
+    }));
+
+  it('C41: "Bistrô Inventado, 1000 Bruxelles, Bélgica": as lojas H&M do mesmo CEP não servem', () => {
+    const lista = candidatos(paises.find((a) => a.texto.startsWith('H&M,'))!.busca!);
+    // A premissa, conferida nos dados.
+    expect(lista.map((c) => c.cep)).toEqual(['1000', '1000']);
+    const { nome, cep } = partesDoTexto('Bistrô Inventado, 1000 Bruxelles, Bélgica');
+    expect([nome, cep]).toEqual(['Bistrô Inventado', '1000']);
+    expect(escolherCandidato(nome, cep, lista)).toBeNull();
+    expect(escolherCandidato(nome, cep, lista, true)).toBeNull();
+  });
+
+  it('C42: Oceanário de Lisboa, com a recusa simulada: ponto a até 300 m do pino, nas duas ordens', () => {
+    const a = lugares.find((x) => nomeDe(x) === 'Oceanário de Lisboa')!;
+    const lista = candidatos(a.busca);
+    const { nome, cep } = partesDoTexto(a.texto);
+    // A premissa: a parada de ônibus tem o mesmo nome e o mesmo CEP, a mais de 150 m do aquário.
+    const parada = lista.find((c) => c.categoria.startsWith('public_transport'))!;
+    const aquario = lista.find((c) => c !== parada)!;
+    expect(parada).toMatchObject({ nomes: expect.arrayContaining([nome]), cep });
+    expect(metros([aquario.lat, aquario.lng], parada)).toBeGreaterThan(150);
+
+    for (const ordem of [lista, lista.toReversed()]) {
+      const p = escolherCandidato(nome, cep, ordem, true);
+      expect(p).toEqual(aquario);
+      expect(metros(a.pino!, p!)).toBeLessThanOrEqual(300);
+    }
+  });
+});

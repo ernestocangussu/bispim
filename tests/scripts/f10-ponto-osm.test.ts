@@ -626,6 +626,113 @@ describe('C40 (P284): filiais de nome igual depois do endereço recusado', () =>
   });
 });
 
+describe('C41 (P296): CEP de 4 dígitos não basta sozinho', () => {
+  const PEDIDO = 'Bistrô Inventado Central';
+  const loja = (nome: string, cep: string | null, lat = 1.5) => cand(nome, { cep, categoria: 'commercial', lat });
+
+  it.each([false, true])('C41: outro nome com o mesmo CEP: null (endereço recusado: %s)', (recusado) => {
+    const { nome, cep } = partesDoTexto(`${PEDIDO}, 1000 Bruxelles, Bélgica`);
+    expect(cep).toBe('1000');
+    expect(escolherCandidato(nome, cep, [loja('Coisa', '1000')], recusado)).toBeNull();
+    expect(escolherCandidato(nome, cep, [loja('Coisa', '1000'), loja('Outra', '1000', 1.6)], recusado)).toBeNull();
+    // O tipo combinar não basta: o CEP continua sendo o único sinal.
+    const museu = cand('Museu Fictício', { cep: '1000', categoria: 'entertainment.museum' });
+    expect(escolherCandidato('Museu Inventado', cep, [museu], recusado)).toBeNull();
+  });
+
+  it.each([false, true])('C41: nome igual serve, mesmo depois de outro lugar do CEP (recusado: %s)', (recusado) => {
+    const igual = loja('BISTRO inventado central', '1000', 1.6);
+    expect(escolherCandidato(PEDIDO, '1000', [igual], recusado)).toEqual(igual);
+    expect(escolherCandidato(PEDIDO, '1000', [loja('Coisa', '1000'), igual], recusado)).toEqual(igual);
+  });
+
+  it.each([false, true])('C41: nome contido no pedido serve só com o CEP batendo (recusado: %s)', (recusado) => {
+    const contido = loja('Bistrô Inventado', '1000', 1.6);
+    expect(escolherCandidato(PEDIDO, '1000', [contido], recusado)).toEqual(contido);
+    expect(escolherCandidato(PEDIDO, '1000', [loja('Coisa', '1000'), contido], recusado)).toEqual(contido);
+    for (const cep of ['1001', null])
+      expect(escolherCandidato(PEDIDO, '1000', [loja('Bistrô Inventado', cep)], recusado), `${cep}`).toBeNull();
+  });
+
+  it.each(['1012 JS', '1990-005', '75009'])('C41: controle: "%s" continua servindo só pelo CEP', (cep) => {
+    const outro = loja('Coisa', cep);
+    for (const recusado of [false, true])
+      expect(escolherCandidato(PEDIDO, cep, [outro], recusado), `recusado: ${recusado}`).toEqual(outro);
+  });
+});
+
+describe('C42 (P297): rua ou parada de nome igual não é filial', () => {
+  const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
+  /** Um lugar de nome igual a tantos metros da origem. */
+  const filial = (metros: number, cep: string | null, extra: Partial<Candidato> = {}) =>
+    cand(NOME, { cep, lat: 1.5 + metros / 111_195, categoria: 'commercial', ...extra });
+  const nasDuasOrdens = (a: Candidato, b: Candidato) =>
+    [
+      [a, b],
+      [b, a],
+    ].map((lista) => escolherCandidato(NOME, CEP, lista, true));
+
+  const VIAS: [string, Partial<Candidato>][] = [
+    ['parada cadastrada como estabelecimento', { categoria: 'public_transport.bus' }],
+    ['rua', { estabelecimento: false, categoria: 'highway' }],
+    ['bairro', { estabelecimento: false, categoria: 'populated_place.neighbourhood' }],
+  ];
+
+  describe.each(VIAS)('%s', (_, via) => {
+    it('C42: o estabelecimento tem o CEP pedido: serve ele, com a via no mesmo CEP, em outro ou sem CEP', () => {
+      const certo = filial(0, CEP);
+      for (const cep of [CEP, '1000-002', null])
+        expect(nasDuasOrdens(certo, filial(1000, cep, via)), `via: ${cep}`).toEqual([certo, certo]);
+    });
+
+    it('C42: nenhum tem o CEP pedido: serve o estabelecimento', () => {
+      for (const cep of ['1000-002', null]) {
+        const certo = filial(0, cep);
+        expect(nasDuasOrdens(certo, filial(1000, '1000-003', via)), `${cep}`).toEqual([certo, certo]);
+      }
+    });
+
+    it('C42: só a via tem o CEP pedido: serve ela', () => {
+      const certa = filial(1000, CEP, via);
+      expect(nasDuasOrdens(filial(0, '1000-002'), certa)).toEqual([certa, certa]);
+    });
+
+    it('C42: só vias de nome igual, como antes: duas no CEP pedido ou nenhuma, null; uma só, serve', () => {
+      const certa = filial(0, CEP, via);
+      expect(nasDuasOrdens(certa, filial(1000, CEP, via))).toEqual([null, null]);
+      expect(nasDuasOrdens(filial(0, '1000-002', via), filial(1000, '1000-003', via))).toEqual([null, null]);
+      expect(nasDuasOrdens(certa, filial(1000, '1000-002', via))).toEqual([certa, certa]);
+    });
+  });
+
+  it('C42: só o prédio tem o CEP pedido: serve ele, e não a filial de outro CEP', () => {
+    const predio = filial(1000, CEP, { estabelecimento: false, categoria: 'building' });
+    expect(nasDuasOrdens(filial(0, '1000-002'), predio)).toEqual([predio, predio]);
+  });
+
+  it('C42: dois estabelecimentos distantes continuam filiais (C40), com ou sem a parada na lista', () => {
+    const parada = filial(5000, '1000-004', { categoria: 'public_transport.bus' });
+    for (const [cepA, cepB] of [
+      [CEP, CEP],
+      ['1000-002', '1000-003'],
+    ] as const) {
+      const [a, b] = [filial(0, cepA), filial(1000, cepB)];
+      expect(nasDuasOrdens(a, b), cepA).toEqual([null, null]);
+      expect(escolherCandidato(NOME, CEP, [parada, a, b], true), `${cepA}, com a parada`).toBeNull();
+    }
+  });
+
+  it('C42: duas filiais e a parada no CEP de uma delas: serve a filial do CEP pedido', () => {
+    const [parada, outra, certa] = [
+      filial(5000, CEP, { categoria: 'public_transport.bus' }),
+      filial(0, '1000-002'),
+      filial(1000, CEP),
+    ];
+    expect(escolherCandidato(NOME, CEP, [parada, outra, certa], true)).toEqual(certa);
+    expect(escolherCandidato(NOME, CEP, [certa, outra, parada], true)).toEqual(certa);
+  });
+});
+
 describe('C28: tipoDoLugar', () => {
   it.each([
     ['museu', { tourism: ['museum', 'gallery'] }],
