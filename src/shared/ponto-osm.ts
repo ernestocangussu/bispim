@@ -187,8 +187,9 @@ const perto = (a: Candidato, b: Candidato) =>
  * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida; sem CEP no texto, o nome igual
  * vem antes do que é só o começo do pedido. Com `enderecoRecusado` (a busca pelo endereço não achou o prédio), o de
  * outro CEP só serve se for o único com o nome igual, sem contar os repetidos: vários são filiais de uma rede. Com
- * filiais, só serve a do CEP pedido, se for uma só; outro lugar do mesmo CEP não serve. Rua, parada ou prédio de nome
- * igual a um estabelecimento não é filial, a não ser que só ele tenha o CEP pedido.
+ * filiais, só serve a do CEP pedido, se for uma só. Rua, parada ou prédio de nome igual a um estabelecimento não é
+ * filial, a não ser que só ele tenha o CEP pedido. Havendo filiais ou um estabelecimento de nome igual, outro lugar do
+ * mesmo CEP não serve.
  */
 export function escolherCandidato(
   nome: string,
@@ -215,6 +216,8 @@ export function escolherCandidato(
     const doCep = iguais.filter(temCepPedido);
     if (!doCep.length || !doCep.every((c) => perto(doCep[0]!, c))) return null;
     servem = doCep;
+  } else if (enderecoRecusado && lugaresIguais.length) {
+    servem = iguais;
   }
   let comeco: Candidato | null = null;
   let reserva: Candidato | null = null;
