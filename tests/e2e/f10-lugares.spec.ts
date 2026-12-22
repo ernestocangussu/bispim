@@ -226,6 +226,44 @@ test.describe('Adicionar', () => {
   });
 });
 
+test.describe('P257: adicionar vários seguidos', () => {
+  for (const falha of [false, true])
+    test(`P257: o formulário limpa logo depois do 201, sem esperar a releitura; o que é digitado durante ela fica, ${falha ? 'mesmo se ela falhar' : 'com o foco'}`, async ({
+      page,
+    }) => {
+      const { m } = await abrirLugares(page);
+      await esperarLeitura(page);
+      await novo(page);
+      await campoLink(page).fill(barra('0xb7:0x1', 'Mirante'));
+      await expect(campoNome(page)).toHaveValue('Mirante');
+      const liberar = m.segurar(LER);
+      if (falha) m.regra(LER, null);
+      const lidas = m.contarEnviados(LER);
+      await salvarLugar(page).click();
+      await expect.poll(() => m.contarEnviados(LER), 'a releitura saiu').toBe(lidas + 1);
+      // A releitura está parada: o formulário já está pronto para o próximo.
+      await expect(campoLink(page)).toHaveValue('');
+      await expect(campoNome(page)).toHaveValue('');
+      await expect(campoLink(page)).toBeFocused();
+      const link = barra('0xb8:0x1', 'Torre');
+      await campoLink(page).fill(link);
+      await expect(campoNome(page)).toHaveValue('Torre');
+      await caixa(form(page), D(8)).check();
+      await campoNome(page).fill('Minha torre');
+      liberar();
+      if (falha) await expect(page.getByTestId('carregar-lugares').or(page.getByTestId('erro')).first()).toBeVisible();
+      else await expect(cartao(page, m.lugares.at(-1)!.id, VISITAR)).toBeVisible();
+      await page.waitForTimeout(300);
+      await expect(campoLink(page)).toHaveValue(link);
+      await expect(campoNome(page)).toHaveValue('Minha torre');
+      await expect(caixa(form(page), D(8))).toBeChecked();
+      await expect(campoNome(page), 'a releitura não tira o foco de onde a pessoa digita').toBeFocused();
+      await salvarLugar(page).click();
+      await expect.poll(() => m.lugares.at(-1)).toMatchObject({ nome: 'Minha torre', mapsLink: link, dias: [D(8)] });
+      expect(m.corpos(ADICIONAR)).toHaveLength(2);
+    });
+});
+
 test.describe('Escolher os dias', () => {
   test('C3: o diálogo abre com os dias marcados; nada é gravado antes de Salvar; Cancelar e Esc não mudam nada', async ({
     page,

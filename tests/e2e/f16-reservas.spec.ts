@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { LISTA, simularF03, TIPOS_RESERVA, type MundoF03, type Ponta } from './f03-tela-apoio';
+import { LER } from './f10-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
@@ -600,7 +601,7 @@ test.describe('C38, C37: releitura com as telas novas', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem e reservas, uma vez cada; convites, só no Grupo', async ({
+test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas e lugares, uma vez cada; convites, só no Grupo', async ({
   page,
 }) => {
   const pedidos: string[] = [];
@@ -613,16 +614,23 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem e rese
   await expect(cartao(page, 'voo')).toBeVisible();
   await page.waitForTimeout(500);
   expect([...pedidos].sort()).toEqual(
-    ['/api/me', '/api/recuperacao', '/api/viagens', '/api/viagens/praia', '/api/viagens/praia/reservas']
+    [
+      '/api/me',
+      '/api/recuperacao',
+      '/api/viagens',
+      '/api/viagens/praia',
+      '/api/viagens/praia/lugares',
+      '/api/viagens/praia/reservas',
+    ]
       .map((c) => `GET ${c}`)
       .sort(),
   );
   await irParaGrupo(page);
   await expect.poll(() => m.contar(/^GET .*\/convites$/)).toBe(1);
   expect(
-    [await m.contarEnviadosDepois(VIAGENS), m.contarEnviados(LISTA)],
-    'trocar de aba não relê a lista nem as reservas',
-  ).toEqual([1, 1]);
+    [await m.contarEnviadosDepois(VIAGENS), m.contarEnviados(LISTA), m.contarEnviados(LER)],
+    'trocar de aba não relê a lista, as reservas nem os lugares',
+  ).toEqual([1, 1, 1]);
 });
 
 test('Esclarecimento 4: no computador, a seção Reservas não muda: por dia, com editar e excluir, sem filtros nem detalhe', async ({

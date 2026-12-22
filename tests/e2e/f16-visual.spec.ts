@@ -38,7 +38,7 @@ test.describe('C9: contraste', () => {
         await page.emulateMedia({ colorScheme: tema });
         await ESTADOS_F16.find((e) => e.nome.startsWith(`iPhone, ${aba} `))!.abrir(page);
         const doVidro =
-          /^(Roteiro|Reservas|Grupo|W+|A|M|ícone em (Roteiro|Reservas|Grupo|Trocar de viagem.*|Sua conta.*))$/;
+          /^(Roteiro|Reservas|Lugares|Grupo|W+|A|M|ícone em (Roteiro|Reservas|Lugares|Grupo|Trocar de viagem.*|Sua conta.*))$/;
         const ruins = new Map<string, number>();
         let medidos = 0;
         for (let y = 0; y <= 1500; y += 100) {

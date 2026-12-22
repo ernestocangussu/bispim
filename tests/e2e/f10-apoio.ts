@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page, Request } from '@playwright/test';
 import { linkDoLugar, lidoDe, MundoF03, type LidoDoLink } from './f03-tela-apoio';
-import { ERRO_404, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
+import { ERRO_404, SEM_REDE, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
 import type { Estado } from './f14-estados';
-import { recuperacaoSimulada } from './f16-apoio';
-import { esperarParada } from './f16-navegar';
+import { AGORA, recuperacaoSimulada } from './f16-apoio';
+import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect } from './helpers';
 
 // F10, telas: a API de lugares simulada com estado, por cima da da F03. Segue a seção "API (PR 1)" da spec, sem usar o
@@ -440,6 +440,114 @@ export const ESTADOS_F10: Estado[] = [
       await expect(page.getByTestId('erro-lugar-dia')).toBeVisible();
       // O foco sai do campo de data: nele, o WebKit pinta a parte ativa com cores próprias, que a medida não sabe ler.
       await page.getByTestId('acrescentar-dia').focus();
+    },
+  },
+];
+
+// ---------- iPhone (PR 2) ----------
+
+export const J = (n: number) => `2027-06-${String(n).padStart(2, '0')}`;
+export const IPHONE = '/viagens/v1';
+export const IPHONE_LUGARES = `${IPHONE}/lugares`;
+
+/**
+ * "Hoje" é ter, 15/06/2027, 12:00. A viagem v1 é da Ana, de 12 a 21/06, com a Bia. Reservas: `museu` (15/06) e `jantar`
+ * (16/06). Lugares: `farol` (sem dia, com o ponto), `cafe` (15 e 17/06, só com nome e endereço), `bar` (da Bia, 17/06) e
+ * `bar2` (outra unidade, com o mesmo nome, em 23/06, fora da viagem).
+ */
+export async function abrirIphone(
+  page: Page,
+  o: {
+    eu?: 'ana' | 'bia';
+    caminho?: string;
+    mais?: (m: MundoF10, v: ViagemSim) => void;
+    /** Com a API simulada pronta e antes de abrir a página. */
+    antes?: (m: MundoF10) => Promise<void>;
+  } = {},
+) {
+  await page.clock.install({ time: AGORA });
+  const m = await simularF10(page, (m) => {
+    const ana = m.pessoa('Ana', 'ana');
+    const bia = m.pessoa('Bia', 'bia');
+    const v = m.viagem({
+      id: 'v1',
+      nome: 'Praia',
+      criador: ana,
+      outros: [bia],
+      dataInicio: J(12),
+      dataFim: J(21),
+    });
+    const r = (id: string, tipo: string, titulo: string, local: string) =>
+      m.reserva(v, ana, { id, tipo, titulo, inicio: { local, fuso: 'America/Sao_Paulo' } });
+    r('museu', 'atracao', 'Museu', `${J(15)}T14:15`);
+    r('jantar', 'restaurante', 'Jantar', `${J(16)}T19:00`);
+    m.lugar(v, ana, { id: 'farol', nome: 'Farol Velho', mapsLink: barra('0xa1:0x1', 'Farol Velho') });
+    m.lugar(v, ana, {
+      id: 'cafe',
+      nome: 'Café & Pão',
+      mapsLink: compartilhar('0xa2:0x1', 'Café & Pão, Rua Exemplo 1'),
+      dias: [J(15), J(17)],
+    });
+    m.lugar(v, bia, {
+      id: 'bar',
+      nome: 'Bar da Praia',
+      mapsLink: barra('0xa3:0x1', 'Bar da Praia', 1.5, 2.5),
+      dias: [J(17)],
+    });
+    m.lugar(v, bia, {
+      id: 'bar2',
+      nome: 'Bar da Praia',
+      mapsLink: barra('0xa4:0x1', 'Bar da Praia', 3.5, 4.5),
+      dias: [J(23)],
+    });
+    o.mais?.(m, v);
+    m.entrarComo(m.pessoas.get(o.eu ?? 'ana')!);
+  });
+  await recuperacaoSimulada(page, true);
+  await o.antes?.(m);
+  await page.goto(o.caminho ?? IPHONE);
+  await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+  await esperarLeitura(page);
+  return { m, v: m.viagemPorId('v1')! };
+}
+
+/** Nomes no limite (120), com e sem espaços, no dia de hoje, sem dia e fora da viagem. */
+const nomesLongos = (m: MundoF10, v: ViagemSim) => {
+  const ana = m.pessoas.get('ana')!;
+  const dias = [J(15), J(23)];
+  m.lugar(v, ana, { id: 'longo', nome: LONGO.padEnd(120, 'x').slice(0, 120), mapsLink: barra('0xe9:0x1'), dias });
+  m.lugar(v, ana, { id: 'largo', nome: 'W'.repeat(120), mapsLink: barra('0xe9:0x2'), dias });
+  m.lugar(v, ana, { id: 'solto', nome: LONGO.slice(0, 118), mapsLink: barra('0xe9:0x3') });
+};
+
+/** As telas de lugares do iPhone, medidas em f16-visual.spec.ts. */
+export const ESTADOS_F10_IPHONE: Estado[] = [
+  {
+    nome: 'iPhone, Lugares com nomes longos e dia fora da viagem',
+    async abrir(page) {
+      await abrirIphone(page, { caminho: IPHONE_LUGARES, mais: nomesLongos });
+      await expect(cartao(page, 'largo', J(15))).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Roteiro com lugares de nomes longos',
+    async abrir(page) {
+      await abrirIphone(page, { mais: nomesLongos });
+      await expect(cartao(page, 'largo', J(15))).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Lugares sem nenhum lugar',
+    async abrir(page) {
+      await abrirIphone(page, { caminho: IPHONE_LUGARES, mais: (m) => void (m.lugares = []) });
+      await expect(page.getByTestId('sem-lugares')).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Roteiro com a leitura dos lugares falhando',
+    async abrir(page) {
+      await abrirIphone(page, { mais: (m) => m.regra(LER, SEM_REDE, 'resposta', 99) });
+      await expect(page.getByTestId('carregar-lugares')).toBeVisible();
     },
   },
 ];
