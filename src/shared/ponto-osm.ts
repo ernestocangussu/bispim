@@ -49,14 +49,35 @@ export interface NoRaio {
   id: string;
 }
 
-// Reino Unido, Brasil, Portugal ou 5 dígitos.
-const CEP = '[A-Z]{1,2}\\d[A-Z\\d]? \\d[A-Z]{2}|\\d{5}-\\d{3}|\\d{4}-\\d{3}|\\d{5}';
+const CEP_IRLANDA = '[A-Z]\\d[\\dW] ?[A-Z\\d]{4}';
+const CEP = [
+  '[A-Z]{1,2}\\d[A-Z\\d]? \\d[A-Z]{2}', // Reino Unido
+  '\\d{5}-\\d{3}', // Brasil
+  '\\d{4}-\\d{3}', // Portugal
+  '\\d{5}',
+  '\\d{4} ?[A-Z]{2}', // Holanda
+  CEP_IRLANDA,
+  '\\d{3} \\d{2}', // Suécia, Tchéquia e Grécia
+  '\\d{2}-\\d{3}', // Polônia
+].join('|');
 const TEM_CEP = new RegExp(`\\b(?:${CEP})\\b`);
 const SO_CEP = new RegExp(`^(?:${CEP})$`);
+const E_DA_IRLANDA = new RegExp(`^${CEP_IRLANDA}$`);
+/** Bélgica, Áustria, Suíça e Luxemburgo: "1234 Cidade". Em outro lugar do texto, 4 dígitos podem ser outra coisa. */
+const CEP_DE_4 = /^\d{4}(?= [^\d\s])/;
+
+/** O texto sem o código, e sem a vírgula e os espaços que sobram. */
+const semCodigo = (texto: string, codigo: string) =>
+  texto
+    .split(',')
+    .map((parte) => parte.replace(codigo, ' ').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(', ');
 
 /**
  * Nome, cidade, CEP e endereço do texto do Compartilhar: "Nome, rua, cidade com CEP, país". O endereço leva o país e só
- * vem quando há CEP e outro número, que pode ser o da rua.
+ * vem quando há CEP e outro número, que pode ser o da rua. O código da Irlanda ("D02 X123") só vem em `cep`: no texto
+ * buscado, ele leva a uma cidade de mesmo nome em outro país.
  */
 export function partesDoTexto(lugarMaps: string): {
   nome: string;
@@ -73,9 +94,10 @@ export function partesDoTexto(lugarMaps: string): {
   if (resto.length > 1) resto.pop();
   const ultimo = resto.at(-1) ?? '';
   const cidade = SO_CEP.test(ultimo) ? resto.slice(-2).join(' ') : ultimo;
-  const cep = TEM_CEP.exec(cidade)?.[0] ?? null;
+  const cep = (TEM_CEP.exec(cidade) ?? CEP_DE_4.exec(cidade))?.[0] ?? null;
   const temNumero = cep !== null && /\d/.test(resto.join(', ').replaceAll(cep, ' '));
-  return { nome, cidade, cep, endereco: temNumero ? endereco : null };
+  const paraBuscar = (texto: string) => (cep && E_DA_IRLANDA.test(cep) ? semCodigo(texto, cep) : texto);
+  return { nome, cidade: paraBuscar(cidade), cep, endereco: temNumero ? paraBuscar(endereco) : null };
 }
 
 /** Sem acento, maiúscula nem pontuação, com um espaço entre as palavras. */
@@ -106,16 +128,20 @@ const GENERICAS = new Set(
 );
 
 /**
- * O primeiro com um dos nomes igual a um dos `pedidos` e, sem nenhum, o primeiro cujo nome inteiro é o começo de um
- * deles: "Dishoom" em "Dishoom Covent Garden", mas não "Museu Britânico" em "Café do Museu Britânico".
+ * Um dos nomes, inteiro, é o começo do pedido: "Dishoom" em "Dishoom Covent Garden", mas não "Museu Britânico" em "Café
+ * do Museu Britânico".
  */
+const comecaCom = (pedido: string, nomes: string[]) =>
+  nomes.some((n) => !GENERICAS.has(n) && pedido.startsWith(`${n} `));
+
+/** O primeiro com um dos nomes igual a um dos `pedidos` e, sem nenhum, o primeiro cujo nome é o começo de um deles. */
 function escolherPeloNome<T extends { nomes: string[] }>(pedidos: string[], achados: T[]): T | null {
   const inteiros = normais(pedidos);
   let comeco: T | null = null;
   for (const achado of achados) {
     const dele = normais(achado.nomes);
     if (dele.some((n) => inteiros.includes(n))) return achado;
-    if (!comeco && dele.some((n) => !GENERICAS.has(n) && inteiros.some((p) => p.startsWith(`${n} `)))) comeco = achado;
+    if (!comeco && inteiros.some((p) => comecaCom(p, dele))) comeco = achado;
   }
   return comeco;
 }
@@ -147,10 +173,17 @@ const combina = (categoria: string, grupo: Grupo) =>
 const VIA_OU_LIMITE =
   /^(?:highway|railway|public_transport|administrative|political|populated_place|postal_code)(?:\.|$)/;
 
+const REPETIDO_M = 150;
+const METROS_POR_GRAU = 111_195;
+
+/** A até 150 m, dois de nome igual são o mesmo lugar, cadastrado mais de uma vez. */
+const perto = (a: Candidato, b: Candidato) =>
+  Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos((a.lat * Math.PI) / 180)) * METROS_POR_GRAU <= REPETIDO_M;
+
 /**
- * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida. Com `enderecoRecusado` (a busca
- * pelo endereço não achou o prédio), o de outro CEP só serve se for o único com o nome igual: vários são filiais de uma
- * rede.
+ * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida; sem CEP no texto, o nome igual
+ * vem antes do que é só o começo do pedido. Com `enderecoRecusado` (a busca pelo endereço não achou o prédio), o de
+ * outro CEP só serve se for o único com o nome igual, sem contar os repetidos: vários são filiais de uma rede.
  */
 export function escolherCandidato(
   nome: string,
@@ -163,7 +196,9 @@ export function escolherCandidato(
   const grupo = GRUPO_DO_COMECO.get(pedido.split(' ')[0]!);
   const cepPedido = cep && cepJunto(cep);
   const temNomeIgual = (c: Candidato) => normais(c.nomes).includes(pedido);
-  const unico = enderecoRecusado && candidatos.filter(temNomeIgual).length === 1;
+  const iguais = candidatos.filter(temNomeIgual);
+  const unico = iguais.every((c) => perto(iguais[0]!, c));
+  let comeco: Candidato | null = null;
   let reserva: Candidato | null = null;
   for (const c of candidatos) {
     const nomes = normais(c.nomes);
@@ -177,12 +212,13 @@ export function escolherCandidato(
       continue;
     }
     if (igual) return c;
-    // "Galerias" está em "Galerias Exemplo", mas pode ser de outro país: com CEP no texto, ele também tem de bater.
-    if (contido(nomes, palavras) && (mesmoCep || !cepPedido)) return c;
+    // "Galerias" está em "Galerias Exemplo", mas pode ser de outro país: o CEP também tem de bater.
+    if (contido(nomes, palavras) && mesmoCep) return c;
+    if (!cepPedido && comecaCom(pedido, nomes)) comeco ??= c;
     // Só o CEP bate: um museu não serve para um jardim.
     if (mesmoCep && (!grupo || combina(c.categoria, grupo))) return c;
   }
-  return reserva;
+  return comeco ?? reserva;
 }
 
 /** Os números do texto como intervalos: `49-51` é [49, 51], `12A` é [12, 12]. */
