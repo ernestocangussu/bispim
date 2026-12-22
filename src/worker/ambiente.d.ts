@@ -3,4 +3,6 @@ interface __BaseEnv_Env {
   DONO_ID?: string;
   // Chave da AeroDataBox (F17): sem ela, a busca de voo responde 503.
   AERODATABOX_KEY?: string;
+  // Chave da Geoapify (F10, PR 3): sem ela, os lugares ficam sem tipo e sem ponto aproximado.
+  GEOAPIFY_KEY?: string;
 }

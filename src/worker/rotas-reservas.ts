@@ -21,7 +21,8 @@ import {
 import { lerLinkDoMaps, regraDoLink, type ErroDoLink } from '../shared/rota-maps';
 import { CAMPOS_TRANSPORTE, camposDoTipo, LIMITES_TRANSPORTE, linkDeTelefone } from '../shared/transporte';
 import { apagar, guardar, ler } from './arquivos';
-import { lerCampos, type ComSessao } from './pedido';
+import { depois, lerCampos, type ComSessao } from './pedido';
+import { buscarPontos } from './pontos';
 import {
   abrirAnexo,
   conferirAnexo,
@@ -54,15 +55,6 @@ const STATUS = {
 type C = Context<ComSessao>;
 
 const recusar = (c: C, erro: RecusaReserva) => c.json({ erro }, STATUS[erro]);
-
-/** Roda a tarefa depois da resposta. Sem contexto de execução (chamada direta ao app), roda sem esperar. */
-function depois(c: C, tarefa: Promise<unknown>): void {
-  try {
-    c.executionCtx.waitUntil(tarefa);
-  } catch {
-    void tarefa;
-  }
-}
 
 /** Apaga as chaves no KV depois da resposta; as falhas vão para o log (arquivos.ts). */
 export const apagarDepois = (c: C, chaves: string[]) => {
@@ -240,7 +232,9 @@ export function registrarRotasReservas(rotas: Hono<ComSessao>) {
 
   rotas.get('/:id/reservas', async (c) => {
     const lista = await listarReservas(c.env.DB, ...ids(c));
-    return lista ? c.json(lista) : recusar(c, 'nao_encontrado');
+    if (!lista) return recusar(c, 'nao_encontrado');
+    depois(c, buscarPontos(c.env, c.req.param('id')));
+    return c.json(lista);
   });
 
   rotas.post('/:id/reservas', async (c) => {

@@ -6,7 +6,8 @@ import { conferirNome } from '../shared/nome';
 import { chaveDoLugar, lerLinkDoMaps, type ErroDoLink } from '../shared/rota-maps';
 import { dataValida } from '../shared/viagem';
 import { criarLugar, editarLugar, excluirLugar, listarLugares, type NovoLugar, type RecusaLugar } from './lugares';
-import { lerCampos, type ComSessao } from './pedido';
+import { depois, lerCampos, type ComSessao } from './pedido';
+import { buscarPontos } from './pontos';
 
 const STATUS = {
   nao_encontrado: 404,
@@ -79,7 +80,9 @@ export function registrarRotasLugares(rotas: Hono<ComSessao>) {
 
   rotas.get('/:id/lugares', async (c) => {
     const lista = await listarLugares(c.env.DB, ...ids(c));
-    return lista ? c.json(lista) : recusar(c, 'nao_encontrado');
+    if (!lista) return recusar(c, 'nao_encontrado');
+    depois(c, buscarPontos(c.env, c.req.param('id')));
+    return c.json(lista);
   });
 
   rotas.post('/:id/lugares', async (c) => {

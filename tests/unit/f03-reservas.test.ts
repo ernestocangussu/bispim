@@ -115,6 +115,8 @@ describe('C1: criar reserva', () => {
       ponto: null,
       // F08, PR 2: o GET devolve também o lugar da busca do Google Maps.
       lugarMaps: null,
+      // F10, PR 3: o ponto aproximado, nulo até a busca achar.
+      pontoAproximado: null,
       // F17, PR 1: o GET devolve os campos de transporte, nulos quando não preenchidos.
       empresa: null,
       numero: null,

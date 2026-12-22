@@ -2,6 +2,7 @@
 // do batch só explica a recusa; quem decide é a condição de cada comando.
 // Parâmetros fixos em todos os comandos: ?1 viagem, ?2 quem pede, ?3 lugar, ?4 dias (JSON).
 import { LUGARES_POR_VIAGEM_MAX } from '../shared/lugar';
+import type { TipoLugar } from '../shared/ponto-osm';
 import { AGORA } from './convite';
 import { ATIVO, comando } from './reservas';
 import { ACESSO, EU, mudou, primeira } from './viagens';
@@ -33,6 +34,9 @@ interface LinhaLugar {
   lat: number | null;
   lng: number | null;
   mapsLugar: string | null;
+  osmLat: number | null;
+  osmLng: number | null;
+  osmTipo: TipoLugar | null;
   dias: string | null;
   autorId: string;
   autorNome: string;
@@ -48,6 +52,7 @@ export async function listarLugares(db: D1Database, viagemId: string, userId: st
     comando(
       db,
       `SELECT l.id, l.nome, l.maps_link AS mapsLink, l.lat, l.lng, l.maps_lugar AS mapsLugar,
+         l.osm_lat AS osmLat, l.osm_lng AS osmLng, l.osm_tipo AS osmTipo,
          (SELECT group_concat(dia) FROM (SELECT d.dia FROM lugar_dia d WHERE d.lugar_id = l.id ORDER BY d.dia)) AS dias,
          l.criado_por AS autorId, u.name AS autorNome, ${ATIVO('l.criado_por')} AS autorAtivo
        FROM lugar l JOIN "user" u ON u.id = l.criado_por
@@ -66,6 +71,8 @@ export async function listarLugares(db: D1Database, viagemId: string, userId: st
       mapsLink: l.mapsLink,
       ponto: l.lat !== null && l.lng !== null ? { lat: l.lat, lng: l.lng } : null,
       lugarMaps: l.mapsLugar,
+      pontoAproximado: l.osmLat !== null && l.osmLng !== null ? { lat: l.osmLat, lng: l.osmLng } : null,
+      tipoLugar: l.osmTipo,
       dias,
       criadoPor: { id: l.autorId, nome: l.autorNome, ativo: !!l.autorAtivo },
       podeEditar: !!eu.criador,

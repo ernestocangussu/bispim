@@ -21,7 +21,12 @@ export interface LugarSim {
   lugarMaps: string | null;
   chave: string;
   dias: string[];
+  /** PR 3: o que a busca achou; nulos até ela achar. */
+  pontoAproximado: { lat: number; lng: number } | null;
+  tipoLugar: TipoSim | null;
 }
+export type TipoSim = 'museu' | 'restaurante' | 'cafe' | 'loja' | 'hotel' | 'parque' | 'atracao';
+export const TIPOS_LUGAR: TipoSim[] = ['museu', 'restaurante', 'cafe', 'loja', 'hotel', 'parque', 'atracao'];
 
 export const LUGARES_MAX = 300;
 const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
@@ -51,7 +56,11 @@ export class MundoF10 extends MundoF03 {
   links: Record<string, string> = {};
 
   /** Lugar pronto no estado (sem passar pela API). */
-  lugar(v: ViagemSim, autor: Pessoa, o: { id?: string; nome?: string; mapsLink?: string; dias?: string[] } = {}) {
+  lugar(
+    v: ViagemSim,
+    autor: Pessoa,
+    o: { id?: string; nome?: string; mapsLink?: string; dias?: string[]; tipoLugar?: TipoSim } = {},
+  ) {
     const mapsLink = o.mapsLink ?? barra(`0x${(this.lugares.length + 0x100).toString(16)}:0x9`);
     const lido = lidoDe(aberto(mapsLink)) as LidoDoLink;
     const l: LugarSim = {
@@ -63,6 +72,8 @@ export class MundoF10 extends MundoF03 {
       ...lido,
       chave: chaveSim(mapsLink, lido),
       dias: [...(o.dias ?? [])].sort(),
+      pontoAproximado: null,
+      tipoLugar: o.tipoLugar ?? null,
     };
     this.lugares.push(l);
     return l;
@@ -126,6 +137,8 @@ export class MundoF10 extends MundoF03 {
             mapsLink: l.mapsLink,
             ponto: l.ponto,
             lugarMaps: l.lugarMaps,
+            pontoAproximado: l.pontoAproximado,
+            tipoLugar: l.tipoLugar,
             dias: l.dias,
             criadoPor: {
               id: l.criadoPor,
@@ -404,12 +417,32 @@ const comNomeLongo = (m: MundoF10, v: ViagemSim) => {
   });
 };
 
+/** Um lugar de cada tipo e um sem tipo (`t-{tipo}`, `t-nenhum`), todos nestes dias; o primeiro com o nome longo. */
+export const umDeCada = (dias: string[]) => (m: MundoF10, v: ViagemSim) => {
+  m.lugares = [];
+  for (const [i, tipo] of [...TIPOS_LUGAR, null].entries())
+    m.lugar(v, m.pessoas.get('ana')!, {
+      id: `t-${tipo ?? 'nenhum'}`,
+      nome: i === 0 ? LONGO : tipo ? `Lugar Inventado ${i}` : 'Café Exemplo',
+      mapsLink: barra(`0xb${i}:0x5`),
+      dias,
+      ...(tipo ? { tipoLugar: tipo } : {}),
+    });
+};
+
 /** As telas de Lugares medidas em contraste, toque, largura e letra grande (f16-visual.spec.ts e f10-largura.spec.ts). */
 export const ESTADOS_F10: Estado[] = [
   {
     nome: '/admin, Lugares com nome longo e dia fora da viagem',
     async abrir(page) {
       await abrirLugares(page, { mais: comNomeLongo });
+    },
+  },
+  {
+    nome: '/admin, Lugares com um de cada tipo e o crédito',
+    async abrir(page) {
+      await abrirLugares(page, { vazia: true, mais: umDeCada([D(8)]) });
+      await expect(page.getByTestId('credito-osm')).toBeVisible();
     },
   },
   {
@@ -534,6 +567,20 @@ export const ESTADOS_F10_IPHONE: Estado[] = [
     async abrir(page) {
       await abrirIphone(page, { mais: nomesLongos });
       await expect(cartao(page, 'largo', J(15))).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Lugares com um de cada tipo e o crédito',
+    async abrir(page) {
+      await abrirIphone(page, { caminho: IPHONE_LUGARES, mais: umDeCada([J(15)]) });
+      await expect(page.getByTestId('credito-osm').filter({ visible: true })).toBeVisible();
+    },
+  },
+  {
+    nome: 'iPhone, Roteiro com lugares de cada tipo e o crédito',
+    async abrir(page) {
+      await abrirIphone(page, { mais: umDeCada([J(15)]) });
+      await expect(page.getByTestId('credito-osm').filter({ visible: true })).toBeVisible();
     },
   },
   {

@@ -509,6 +509,17 @@ export const textos = {
     // "8/2", "8/2 e 9/2", "8/2, 9/2 e 10/2".
     dias: (dias: string[]) => (dias.length < 2 ? dias.join('') : `${dias.slice(0, -1).join(', ')} e ${dias.at(-1)}`),
     tambemEm: (dias: string) => `Também em ${dias}`,
+    tipos: {
+      museu: 'Museu',
+      restaurante: 'Restaurante',
+      cafe: 'Café',
+      loja: 'Loja',
+      hotel: 'Hotel',
+      parque: 'Parque',
+      atracao: 'Atração',
+    },
+    // "Tipo e localização: Geoapify, © OpenStreetMap", com os dois nomes em links.
+    credito: { antes: 'Tipo e localização:', geoapify: 'Geoapify', osm: 'OpenStreetMap' },
     verNoMaps: 'Ver no Google Maps',
     verNoMapsO: (nome: string) => `Ver no Google Maps: ${nome}`,
     escolherDias: 'Escolher dias',

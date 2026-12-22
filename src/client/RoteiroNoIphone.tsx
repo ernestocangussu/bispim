@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { diasEntre, diaTodo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import type { Lugar, Reserva } from './api';
+import { CreditoOsm } from './CreditoOsm';
 import { diaCurto, diaPorExtenso, hojeLocal, semanaCurta, tempoAte } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { horaComSigla, horarioDaReserva } from './horarioReserva';
@@ -343,6 +344,7 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, memor
           <Dia key={d.dia} dia={d} total={total} hoje={hoje} lugaresLidos={lugares !== null} />
         ))}
       </div>
+      <CreditoOsm lugares={naTela.flatMap((d) => d.lugares)} />
     </>
   );
 }

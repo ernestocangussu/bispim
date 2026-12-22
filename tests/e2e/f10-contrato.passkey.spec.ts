@@ -192,6 +192,11 @@ const PASSOS: Passo[] = [
   post('campo desconhecido', 'ana', { ...X, cor: 'azul' }, [400, 'corpo_invalido']),
   post('ponto no corpo', 'ana', { ...X, ponto: { lat: 1, lng: 1 } }, [400, 'corpo_invalido']),
   post('lugarMaps no corpo', 'ana', { ...X, lugarMaps: 'x' }, [400, 'corpo_invalido']),
+  // PR 3: os campos que só a busca preenche.
+  post('pontoAproximado no corpo', 'ana', { ...X, pontoAproximado: { lat: 1, lng: 1 } }, [400, 'corpo_invalido']),
+  post('tipoLugar no corpo', 'ana', { ...X, tipoLugar: 'museu' }, [400, 'corpo_invalido']),
+  patch('PATCH com tipoLugar', 'ana', 'a', { nome: 'X', tipoLugar: 'museu' }, [400, 'corpo_invalido']),
+  patch('PATCH com pontoAproximado', 'ana', 'a', { nome: 'X', pontoAproximado: null }, [400, 'corpo_invalido']),
   post('dias que não é lista', 'ana', { ...X, dias: D(8) }, [400, 'corpo_invalido']),
   post('sem link', 'ana', { nome: 'X' }, [400, 'link_obrigatorio']),
   post('link vazio', 'ana', { mapsLink: '', nome: '' }, [400, 'link_obrigatorio']),

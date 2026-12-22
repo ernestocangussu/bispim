@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { rolagem } from './f16-apoio';
 import { esperarParada } from './f16-navegar';
 
 // F16: medida de contraste pelos pixels, usada em f16-visual.spec.ts (C9) e em f16-roteiro.spec.ts (C34).
@@ -11,6 +12,11 @@ export interface Medida {
   minimo: number;
   cor: string;
   fundo: string;
+  /** Topo e fim na tela, em px. */
+  y: number;
+  fim: number;
+  /** Está dentro da barra de abas do iPhone. */
+  daBarra: boolean;
 }
 
 /**
@@ -37,6 +43,7 @@ export async function contrastes(page: Page): Promise<Medida[]> {
       cor: string;
       op: number;
       minimo: number;
+      daBarra: boolean;
       x: number;
       y: number;
       w: number;
@@ -49,7 +56,8 @@ export async function contrastes(page: Page): Promise<Medida[]> {
         return;
       if (!noTopo(e, x, y)) return;
       const dono = e.closest<HTMLElement>('[data-testid]')?.dataset.testid ?? '';
-      itens.push({ o, dono, cor, op: opacidade(e), minimo, x: r.left, y: r.top, w: r.width, h: r.height });
+      const daBarra = !!e.closest('nav')?.querySelector('[data-testid="aba-roteiro"]');
+      itens.push({ o, dono, cor, op: opacidade(e), minimo, daBarra, x: r.left, y: r.top, w: r.width, h: r.height });
     };
     const minimoDoTexto = (c: CSSStyleDeclaration) =>
       Number(c.fontWeight) >= 600 || parseFloat(c.fontSize) >= 24 ? 3 : 4.5;
@@ -152,6 +160,9 @@ export async function contrastes(page: Page): Promise<Medida[]> {
             cor: i.cor,
             ratio: Math.round(pior.ratio * 100) / 100,
             fundo: pior.fundo,
+            y: i.y,
+            fim: i.y + i.h,
+            daBarra: i.daBarra,
           };
         });
       },
@@ -160,4 +171,37 @@ export async function contrastes(page: Page): Promise<Medida[]> {
   } finally {
     await limpa.close();
   }
+}
+
+/**
+ * O mesmo que `contrastes`, sem medir o texto da página no lugar em que ele passa por trás da barra de abas do iPhone
+ * (P269): ali o fundo é o vidro da barra, e a posição muda com a fonte e o conteúdo. A página rola um pouco mais do que a
+ * altura da barra, e tudo o que estava dela para baixo é medido acima dela, com o mesmo limite. No fim da página não há
+ * como rolar: o que ainda estiver atrás da barra é medido ali mesmo. A barra em si é medida na posição inicial.
+ */
+export async function contrastesForaDaBarra(page: Page): Promise<Medida[]> {
+  const antes = await contrastes(page);
+  // Sem a barra medida (outra tela, ou camada aberta por cima), não há o que mudar.
+  if (!antes.some((m) => m.daBarra)) return antes;
+  const barra = await page.getByTestId('aba-roteiro').evaluate((e) => {
+    const r = e.closest('nav')!.getBoundingClientRect();
+    return { topo: r.top, altura: innerHeight - r.top };
+  });
+  const y = await rolagem(page).catch(() => null);
+  if (y === null) return antes;
+  const rolou = (await rolagem(page, y + Math.ceil(barra.altura) + 40)) - y;
+  if (rolou === 0) return antes;
+  const depois = await contrastes(page);
+  await rolagem(page, y);
+  const acima = antes.filter((m) => m.daBarra || m.fim <= barra.topo);
+  const altura = page.viewportSize()!.height;
+  // Do que estava da barra para baixo. O que só entrou na tela ao rolar não conta: a medida é a da tela inicial.
+  const descobertos = depois.filter((m) => !m.daBarra && m.fim + rolou > barra.topo && m.y + rolou < altura);
+  const atras = antes.filter((m) => !m.daBarra && m.fim > barra.topo);
+  const sumidos = atras.filter(
+    (a) => !descobertos.some((d) => d.o === a.o && d.dono === a.dono && Math.abs(d.y + rolou - a.y) < 2),
+  );
+  if (sumidos.length > 0)
+    throw new Error(`atrás da barra e não medidos depois de rolar: ${sumidos.map((m) => m.o).join(', ')}`);
+  return [...acima, ...descobertos];
 }

@@ -523,6 +523,9 @@
   .linhas:has(.ladrilho) > li + li::before {
     left: 4.3125rem;
   }
+  .linhas > .linha-lugar + .linha-lugar::before {
+    left: 2.875rem;
+  }
   .linha {
     display: flex;
     align-items: center;
@@ -743,6 +746,26 @@
     display: flex;
     gap: 0.8125rem;
     align-items: flex-start;
+  }
+  /* Do tamanho de uma linha do nome do lugar, que fica ao lado. */
+  .tipo-lugar {
+    flex: none;
+    color: var(--ink2);
+    font-size: 1rem;
+  }
+  .reserva > .tipo-lugar {
+    font-size: 1.125rem;
+  }
+  .reserva:has(> .tipo-lugar) {
+    position: relative;
+  }
+  .credito-osm a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: max(44px, 2.75rem);
+    color: var(--azul);
   }
   .reserva > :last-child {
     flex: 1;
@@ -1408,17 +1431,29 @@
 
   .linha-lugar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-start;
     padding-inline: 1rem 0.75rem;
   }
+  /* Na altura da primeira linha do nome. Fica por cima do link, que vai até a borda, e deixa o toque passar. */
+  .linha-lugar > .tipo-lugar {
+    z-index: 1;
+    margin: 0.6875rem 0.625rem 0 0;
+    pointer-events: none;
+  }
+  .lugar-e-rota {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+  }
   /* Quando "Ver no Google Maps" não cabe numa linha (letra grande), o botão da rota desce, alinhado ao nome. */
-  .linha-lugar > .linha {
-    flex: 1 1 10rem;
+  .lugar-e-rota > .linha {
+    flex: 1 1 11.875rem;
     width: auto;
     min-width: 0;
-    margin-inline-start: -1rem;
-    padding-inline-end: 0.25rem;
+    margin-inline-start: -2.875rem;
+    padding-inline: 2.875rem 0.25rem;
     border-radius: 1.375rem;
   }
   .linha-lugar .linha-titulo {
@@ -1433,7 +1468,7 @@
     color: var(--azul);
     font-size: 0.8125rem;
   }
-  .linha-lugar > .acoes {
+  .lugar-e-rota > .acoes {
     padding-block: 0.4375rem;
   }
   .linha-lugar .bt {
