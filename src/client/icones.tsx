@@ -27,7 +27,9 @@
  * SOFTWARE.
  */
 import type { ReactNode } from 'react';
+import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoReserva } from '../shared/reserva';
+import { textos } from '../shared/textos';
 
 /** Pontas e junções retas, para os poucos desenhos do Iconoir que não as arredondam. */
 const RETO = { strokeLinecap: 'butt', strokeLinejoin: 'miter' } as const;
@@ -280,6 +282,38 @@ const DESENHOS = {
       <path d="M8 12C10.2091 12 12 10.2091 12 8C12 5.79086 10.2091 4 8 4C5.79086 4 4 5.79086 4 8C4 10.2091 5.79086 12 8 12Z" />
     </>
   ),
+  // coffee-cup
+  'coffee-cup': (
+    <>
+      <path d="M17 11.6V15C17 18.3137 14.3137 21 11 21H9C5.68629 21 3 18.3137 3 15V11.6C3 11.2686 3.26863 11 3.6 11H16.4C16.7314 11 17 11.2686 17 11.6Z" />
+      <path d="M12 9C12 8 12.7143 7 14.1429 7V7C15.7208 7 17 5.72081 17 4.14286V3.5" />
+      <path d="M8 9V8.5C8 6.84315 9.34315 5.5 11 5.5V5.5C12.1046 5.5 13 4.60457 13 3.5V3" />
+      <path d="M16 11H18.5C19.8807 11 21 12.1193 21 13.5C21 14.8807 19.8807 16 18.5 16H17" />
+    </>
+  ),
+  // shopping-bag
+  'shopping-bag': (
+    <>
+      <path d="M19.2609 9.69589L20.6455 18.6959C20.8319 19.9074 19.8945 21 18.6688 21H5.33122C4.10545 21 3.16809 19.9074 3.35448 18.6959L4.73909 9.69589C4.8892 8.72022 5.7287 8 6.71584 8H17.2842C18.2713 8 19.1108 8.72022 19.2609 9.69589Z" />
+      <path d="M14 5C14 3.89543 13.1046 3 12 3C10.8954 3 10 3.89543 10 5" />
+    </>
+  ),
+  // tree
+  tree: (
+    <>
+      <path d="M12 22L12 14M12 10L12 14M12 14L16 12" />
+      <path d="M17 7C17 4.23858 14.7614 2 12 2C9.23858 2 7 4.23858 7 7" />
+      <path d="M12 18H7.5C4.46243 18 2 15.5376 2 12.5C2 9.46243 4.46243 7 7.5 7H9" />
+      <path d="M12 18H16.5C19.5376 18 22 15.5376 22 12.5C22 9.63102 19.8033 7.27508 17 7.02246" />
+    </>
+  ),
+  // camera
+  camera: (
+    <>
+      <path d="M2 19V9C2 7.89543 2.89543 7 4 7H4.5C5.12951 7 5.72229 6.70361 6.1 6.2L8.32 3.24C8.43331 3.08892 8.61115 3 8.8 3H15.2C15.3889 3 15.5667 3.08892 15.68 3.24L17.9 6.2C18.2777 6.70361 18.8705 7 19.5 7H20C21.1046 7 22 7.89543 22 9V19C22 20.1046 21.1046 21 20 21H4C2.89543 21 2 20.1046 2 19Z" />
+      <path d="M12 17C14.2091 17 16 15.2091 16 13C16 10.7909 14.2091 9 12 9C9.79086 9 8 10.7909 8 13C8 15.2091 9.79086 17 12 17Z" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type NomeIcone = keyof typeof DESENHOS;
@@ -319,6 +353,26 @@ export function IconeDoTipo({ tipo }: { tipo: TipoReserva }) {
   return (
     <span className={`ladrilho tipo-${tipo}`}>
       <Icone nome={DO_TIPO[tipo]} />
+    </span>
+  );
+}
+
+const DO_LUGAR: Record<TipoLugar, NomeIcone> = {
+  museu: 'landmark',
+  restaurante: 'utensils',
+  cafe: 'coffee-cup',
+  loja: 'shopping-bag',
+  hotel: 'bed-double',
+  parque: 'tree',
+  atracao: 'camera',
+};
+
+/** Ícone do tipo do lugar, com o nome do tipo para o leitor de tela; sem tipo, o alfinete, que ele ignora. */
+export function IconeDoLugar({ tipo, testid }: { tipo: TipoLugar | null | undefined; testid: string }) {
+  return (
+    <span data-testid={testid} className="tipo-lugar">
+      <Icone nome={tipo ? DO_LUGAR[tipo] : 'map-pin'} />
+      {tipo && <span className="so-leitor">{textos.lugares.tipos[tipo]}</span>}
     </span>
   );
 }

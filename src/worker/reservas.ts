@@ -117,6 +117,8 @@ interface LinhaReserva {
   lat: number | null;
   lng: number | null;
   mapsLugar: string | null;
+  osmLat: number | null;
+  osmLng: number | null;
   empresa: string | null;
   numero: string | null;
   telefone: string | null;
@@ -151,7 +153,7 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
       `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
          r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
          r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.maps_lugar AS mapsLugar,
-         r.empresa, r.numero, r.telefone, r.atualizado_em AS versao, r.criado_por AS autorId,
+         r.osm_lat AS osmLat, r.osm_lng AS osmLng, r.empresa, r.numero, r.telefone, r.atualizado_em AS versao, r.criado_por AS autorId,
          u.name AS autorNome,
          ${ATIVO('r.criado_por')} AS autorAtivo
        FROM reserva r JOIN "user" u ON u.id = r.criado_por
@@ -204,6 +206,7 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
     mapsLink: r.mapsLink,
     ponto: r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null,
     lugarMaps: r.mapsLugar,
+    pontoAproximado: r.osmLat !== null && r.osmLng !== null ? { lat: r.osmLat, lng: r.osmLng } : null,
     empresa: r.empresa,
     numero: r.numero,
     telefone: r.telefone,
@@ -286,6 +289,9 @@ const COLUNAS = {
   detalhes: 'detalhes',
 } as const;
 
+/** O que a busca de pontos gravou (pontos.ts), menos as tentativas, que não ficam nulas. */
+const COLUNAS_OSM = ['osm_lat', 'osm_lng', 'osm_ref', 'osm_wikidata', 'osm_estado', 'osm_em'];
+
 /** Tipos com esta regra do link, para um `IN` (constantes, sem nada do pedido). */
 const tiposCom = (regra: ReturnType<typeof regraDoLink>) =>
   `(${TIPOS_RESERVA.filter((t) => regraDoLink(t) === regra)
@@ -341,10 +347,24 @@ export async function editarReserva(
   }
   // Trocar para um tipo que não usa link apaga o link, o ponto e o lugar, mesmo que o pedido não os cite.
   const lugar = edicao.tipo && regraDoLink(edicao.tipo) === 'nao_usa' ? null : edicao.lugar;
-  if (lugar === null) sets.push('maps_link = NULL', 'lat = NULL', 'lng = NULL', 'maps_lugar = NULL');
-  else if (lugar) {
+  if (lugar === null) {
     sets.push(
-      `maps_link = ${valor(lugar.link)}`,
+      'maps_link = NULL',
+      'lat = NULL',
+      'lng = NULL',
+      'maps_lugar = NULL',
+      ...COLUNAS_OSM.map((c) => `${c} = NULL`),
+    );
+    sets.push('osm_tentativas = 0');
+  } else if (lugar) {
+    const link = valor(lugar.link);
+    // O ponto aproximado (F10, PR 3) é do link gravado: com outro link, busca de novo. À direita do `=`, o SQLite vê a
+    // linha de antes do UPDATE.
+    const MESMO_LINK = `r.maps_link IS ${link}`;
+    sets.push(
+      ...COLUNAS_OSM.map((c) => `${c} = CASE WHEN ${MESMO_LINK} THEN r.${c} END`),
+      `osm_tentativas = CASE WHEN ${MESMO_LINK} THEN r.osm_tentativas ELSE 0 END`,
+      `maps_link = ${link}`,
       `lat = ${valor(lugar.lat)}`,
       `lng = ${valor(lugar.lng)}`,
       `maps_lugar = ${valor(lugar.lugar)}`,

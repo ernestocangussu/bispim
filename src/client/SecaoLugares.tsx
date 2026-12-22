@@ -14,11 +14,12 @@ import {
 } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { ComoChegar } from './ComoChegar';
+import { CreditoOsm } from './CreditoOsm';
 import { diaEMesCurto } from './datas';
 import { EscolhaDeDias, type AcoesDosDias } from './EscolhaDeDias';
 import { conferirNomeDoLugar, FormLugar } from './FormLugar';
 import { tituloDoDia } from './horarioReserva';
-import { Icone } from './icones';
+import { Icone, IconeDoLugar } from './icones';
 import { blocoDe, foraDaViagem, lugaresPorDia, ondeEsta } from './lugares';
 import {
   Botao,
@@ -356,6 +357,7 @@ export function SecaoLugares(props: Props) {
     const { criadoPor } = l;
     return (
       <li key={l.id} data-testid={`lugar-${l.id}-${bloco}`} className="cartao reserva">
+        <IconeDoLugar tipo={l.tipoLugar} testid={`tipo-lugar-${l.id}-${bloco}`} />
         <div className="pilha-curta">
           <div>
             <h4>{l.nome}</h4>
@@ -481,6 +483,7 @@ export function SecaoLugares(props: Props) {
             );
           })
         )}
+        <CreditoOsm lugares={lista} />
       </>
     );
   }

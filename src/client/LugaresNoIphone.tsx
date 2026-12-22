@@ -1,37 +1,42 @@
 import { textos } from '../shared/textos';
 import type { Lugar } from './api';
 import { ComoChegar } from './ComoChegar';
+import { CreditoOsm } from './CreditoOsm';
 import { diaPorExtenso } from './datas';
-import { Icone } from './icones';
+import { Icone, IconeDoLugar } from './icones';
 import { blocoDe, foraDaViagem, lugaresPorDia, type Periodo } from './lugares';
 
 const t = textos.lugares;
 
 /** Um lugar numa lista: o nome abre o lugar no Google Maps; ao lado, a rota até ele. `dia` null: "Para visitar". */
 export function LinhaDoLugar({ lugar: l, dia }: { lugar: Lugar; dia: string | null }) {
+  const bloco = blocoDe(dia);
   return (
-    <li data-testid={`lugar-${l.id}-${blocoDe(dia)}`} className="linha-lugar">
-      <a
-        href={l.mapsLink}
-        target="_blank"
-        rel="noopener noreferrer"
-        // O Safari do Mac não leva o Tab a links por padrão.
-        tabIndex={0}
-        data-testid="ver-no-maps"
-        aria-label={t.verNoMapsO(l.nome)}
-        className="linha"
-      >
-        <span className="linha-texto">
-          <span className="linha-titulo">{l.nome}</span>
-          <span className="linha-sub">
-            <Icone nome="map-pin" />
-            {t.verNoMaps}
+    <li data-testid={`lugar-${l.id}-${bloco}`} className="linha-lugar">
+      <IconeDoLugar tipo={l.tipoLugar} testid={`tipo-lugar-${l.id}-${bloco}`} />
+      <div className="lugar-e-rota">
+        <a
+          href={l.mapsLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          // O Safari do Mac não leva o Tab a links por padrão.
+          tabIndex={0}
+          data-testid="ver-no-maps"
+          aria-label={t.verNoMapsO(l.nome)}
+          className="linha"
+        >
+          <span className="linha-texto">
+            <span className="linha-titulo">{l.nome}</span>
+            <span className="linha-sub">
+              <Icone nome="map-pin" />
+              {t.verNoMaps}
+            </span>
           </span>
-        </span>
-      </a>
-      <ComoChegar
-        reserva={{ tipo: 'atracao', titulo: l.nome, origem: l.nome, ponto: l.ponto, lugarMaps: l.lugarMaps }}
-      />
+        </a>
+        <ComoChegar
+          reserva={{ tipo: 'atracao', titulo: l.nome, origem: l.nome, ponto: l.ponto, lugarMaps: l.lugarMaps }}
+        />
+      </div>
     </li>
   );
 }
@@ -47,7 +52,7 @@ export function LugaresNoIphone({ viagem, lugares }: { viagem: Periodo; lugares:
       </div>
     );
   }
-  return lugaresPorDia(lugares).map(({ dia, lugares: doBloco }) => {
+  const blocos = lugaresPorDia(lugares).map(({ dia, lugares: doBloco }) => {
     const bloco = blocoDe(dia);
     const id = `titulo-lugares-${bloco}`;
     return (
@@ -68,4 +73,10 @@ export function LugaresNoIphone({ viagem, lugares }: { viagem: Periodo; lugares:
       </section>
     );
   });
+  return (
+    <>
+      {blocos}
+      <CreditoOsm lugares={lugares} />
+    </>
+  );
 }

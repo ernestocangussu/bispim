@@ -168,6 +168,20 @@ export const recuperacao = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.tipo] })],
 );
 
+// O que a busca de pontos achou no OpenStreetMap, pela Geoapify (F10, PR 3; worker/pontos.ts). É do link gravado: trocar o
+// link zera tudo. Gravar aqui não muda `atualizado_em`.
+const colunasOsm = {
+  // Ponto aproximado, só de quem não tem lat e lng. Os dois nulos ou os dois preenchidos.
+  osmLat: real('osm_lat'),
+  osmLng: real('osm_lng'),
+  // Tipo e número no OpenStreetMap (W123) e o item do Wikidata (Q123).
+  osmRef: text('osm_ref'),
+  osmWikidata: text('osm_wikidata'),
+  osmEstado: text('osm_estado', { enum: ['achou', 'nao_achou'] }), // null = a buscar
+  osmEm: integer('osm_em'), // última tentativa
+  osmTentativas: integer('osm_tentativas').notNull().default(0),
+};
+
 // Reserva (F03): voo, hotel, passeio... Horários guardados como digitados (hora local + fuso IANA) e em UTC (ms),
 // calculado no servidor; dia todo = 00:00 local.
 export const reserva = sqliteTable(
@@ -203,6 +217,7 @@ export const reserva = sqliteTable(
     empresa: text('empresa'),
     numero: text('numero'),
     telefone: text('telefone'),
+    ...colunasOsm,
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },
@@ -230,6 +245,8 @@ export const lugar = sqliteTable(
     lng: real('lng'),
     mapsLugar: text('maps_lugar'),
     chaveMaps: text('chave_maps').notNull(),
+    ...colunasOsm,
+    osmTipo: text('osm_tipo'), // um TipoLugar (shared/ponto-osm.ts)
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },
@@ -309,6 +326,13 @@ export const vooBusca = sqliteTable(
 export const vooCota = sqliteTable('voo_cota', {
   mes: text('mes').primaryKey(),
   usadas: integer('usadas').notNull().default(0),
+});
+
+// Trava da fila de pedidos à Geoapify (F10, PR 3): uma linha só, com `id` 1, criada na migração 0010. `ate` diz até quando
+// (ms) a busca em curso tem a vez.
+export const buscaOsm = sqliteTable('busca_osm', {
+  id: integer('id').primaryKey(),
+  ate: integer('ate').notNull(),
 });
 
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.

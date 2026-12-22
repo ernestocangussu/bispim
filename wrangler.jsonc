@@ -50,11 +50,14 @@
   // Sem ela, a busca responde 503 e a pessoa preenche à mão.
   // Link curto do Google Maps (F08, PR 2): encurtador seguido por POST /api/maps/link-longo. Testes e CI trocam o
   // endereço por um servidor falso.
+  // Ponto e tipo dos lugares (F10, PR 3): endereço da Geoapify, o que processa só na União Europeia. A chave GEOAPIFY_KEY é
+  // segredo opcional, como a de voo: `wrangler secret put GEOAPIFY_KEY`, um por ambiente. Sem ela, a busca fica desligada.
   "vars": {
     "ANEXOS_MAX_MB": 600,
     "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
     "VOO_BUSCAS_MES": 180,
     "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
+    "GEOAPIFY_URL": "https://api-eu.geoapify.com",
   },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
@@ -108,6 +111,7 @@
         "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
         "VOO_BUSCAS_MES": 15,
         "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
+        "GEOAPIFY_URL": "https://api-eu.geoapify.com",
       },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [

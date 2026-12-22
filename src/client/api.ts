@@ -2,6 +2,7 @@
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
+import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
 import type { Ponto } from '../shared/rota-maps';
 import type { RespostaDaBuscaDeVoo } from '../shared/transporte';
@@ -309,6 +310,8 @@ export interface Reserva {
   /** Lugar escolhido na busca do Google Maps, sem ponto (F08, PR 2). Opcional: logo depois de uma publicação, a lista
    * pode vir de um servidor sem ele. */
   lugarMaps?: string | null;
+  /** Achado pelo nome e endereço (F10, PR 3), para estimativas; a rota não o usa. Opcional, como o de cima. */
+  pontoAproximado?: Ponto | null;
   // Transporte (F17). Opcionais no tipo: logo depois de uma publicação, a lista pode vir de um servidor sem eles.
   empresa?: string | null;
   numero?: string | null;
@@ -368,6 +371,10 @@ export interface Lugar {
   ponto: Ponto | null;
   /** Lugar escolhido na busca do Google Maps (nome e endereço), sem ponto. */
   lugarMaps: string | null;
+  // Achados depois, pelo servidor (F10, PR 3). Opcionais: logo depois de uma publicação, a lista pode vir sem eles.
+  /** Ponto achado pelo nome e endereço, para estimativas; a rota não o usa. */
+  pontoAproximado?: Ponto | null;
+  tipoLugar?: TipoLugar | null;
   /** AAAA-MM-DD, em ordem. Vazio: "Para visitar". */
   dias: string[];
   criadoPor: PessoaReserva;

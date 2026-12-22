@@ -1,5 +1,5 @@
 // Parte comum das rotas do app: sessão, origem, cache e corpo do pedido.
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { Auth } from './auth';
 import { lerSessao } from './sessao';
 
@@ -35,6 +35,15 @@ export const semCache: MiddlewareHandler = async (c, next) => {
   await next();
   if (!/\bno-store\b/.test(c.res.headers.get('cache-control') ?? '')) c.header('cache-control', 'no-store');
 };
+
+/** Roda a tarefa depois da resposta. Sem contexto de execução (chamada direta ao app), roda sem esperar. */
+export function depois(c: Context<ComSessao>, tarefa: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(tarefa);
+  } catch {
+    void tarefa;
+  }
+}
 
 /** Corpo JSON, se for um objeto e couber no limite (em caracteres); null se não. */
 export async function lerCorpo(req: Request, max = 1000): Promise<Record<string, unknown> | null> {

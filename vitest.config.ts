@@ -12,6 +12,7 @@ const SEGREDO_TESTE = 'segredo-de-teste-com-mais-de-32-caracteres-0123456789';
 const AERODATABOX_FALSO = 'http://aerodatabox.falso.test';
 const CHAVE_FALSA = 'chave-falsa-aerodatabox-vitest';
 const ENCURTADOR_FALSO = 'http://encurtador.falso.test';
+const GEOAPIFY_FALSO = 'http://geoapify.falso.test';
 
 function projeto(nome: string, rpId: string, origin: string) {
   return {
@@ -30,6 +31,9 @@ function projeto(nome: string, rpId: string, origin: string) {
             AERODATABOX_KEY: CHAVE_FALSA,
             // Link curto do Google Maps (F08, PR 2): nunca o encurtador do Google; os testes respondem por este endereço.
             ENCURTADOR_MAPS_URL: ENCURTADOR_FALSO,
+            // Ponto e tipo dos lugares (F10, PR 3): nunca a Geoapify real. Sem GEOAPIFY_KEY, a busca fica desligada; o teste
+            // que precisa dela põe a chave falsa no `env` do pedido.
+            GEOAPIFY_URL: GEOAPIFY_FALSO,
           },
         },
       }),
