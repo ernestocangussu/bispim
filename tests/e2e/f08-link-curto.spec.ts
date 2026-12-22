@@ -6,7 +6,7 @@ import { contrastes } from './f16-contraste';
 import { expect, test } from './helpers';
 
 // F08, PR 2, telas com a API simulada (WebKit): o link do botão Compartilhar no formulário do computador (C11 a C14, C19
-// a C21) e "Como chegar" de um lugar da busca no iPhone (C12). POST /api/maps/link-longo é respondido aqui, no formato da
+// a C23) e "Como chegar" de um lugar da busca no iPhone (C12). POST /api/maps/link-longo é respondido aqui, no formato da
 // spec. Regra e cálculo: tests/scripts/f08-rota-maps.test.ts e tests/unit/f08-link-curto.test.ts; de ponta a ponta, com o
 // encurtador falso: f08-link-curto.passkey.spec.ts. Lugares públicos.
 
@@ -23,6 +23,8 @@ const ROTA = 'https://maps.google.com/?saddr=Porto,+Portugal&daddr=Madrid,+Spain
 const BARRA = linkDoLugar('Museu do Farol', 12.3456, -45.6789);
 const INDISPONIVEL =
   'Não deu para ler este link agora. Abra o lugar no Google Maps pelo navegador e copie o endereço da barra.';
+const INCOMPLETO = 'O link está incompleto. Copie-o de novo no botão Compartilhar.';
+const SEM_ID = ['https://maps.app.goo.gl', 'https://maps.app.goo.gl/', 'https://goo.gl/maps', 'https://goo.gl/maps/'];
 
 /** Resposta de cada link curto: o link longo, 'indisponivel' (503) ou 'sem-rede'. Link fora da lista: 503. */
 type Respostas = Record<string, string>;
@@ -96,6 +98,13 @@ const local = (page: Page) => page.getByTestId('campo-origem');
 const lendo = (page: Page) => page.getByTestId('lendo-link');
 const erro = (page: Page) => page.getByTestId('erro-maps-link');
 const salvar = (page: Page) => page.getByTestId('salvar-reserva');
+const trocarTipo = (page: Page, tipo: string) => page.getByTestId('campo-tipo').selectOption(tipo);
+/** O valor de todos os campos do formulário à vista (C22: a leitura não mexe em nenhum). */
+const valores = (page: Page) =>
+  page
+    .getByTestId('form-reserva')
+    .locator('input, select, textarea')
+    .evaluateAll((es) => es.map((e) => [e.getAttribute('data-testid'), (e as HTMLInputElement).value]));
 const destino = async (page: Page, id: string) =>
   new URL((await page.getByTestId(`reserva-${id}`).getByTestId('como-chegar').getAttribute('href'))!).searchParams.get(
     'destination',
@@ -372,6 +381,175 @@ test.describe('Computador: colar o link do botão Compartilhar', () => {
     await page.clock.runFor(2_000);
     await assentar(page);
     expect(pedidos.map((p) => p.link)).toEqual([curto('pino')]);
+  });
+
+  test('C22: trocar para voo com a leitura em curso: a resposta não preenche a partida nem prende o Salvar; na volta, o link longo e o local', async ({
+    page,
+  }) => {
+    const { m, pedidos, segurar } = await abrir(page, { [curto('torre')]: LUGAR });
+    await nova(page);
+    const soltar = segurar(curto('torre'));
+    await campo(page).fill(curto('torre'));
+    await expect(lendo(page)).toBeVisible();
+    await trocarTipo(page, 'voo');
+    await expect(campo(page)).toHaveCount(0);
+    await expect(lendo(page)).toHaveCount(0);
+    await expect(salvar(page)).toBeEnabled();
+    const antes = await valores(page);
+    await soltar();
+    await expect(local(page)).toHaveValue('');
+    expect(await valores(page)).toEqual(antes);
+    await expect(salvar(page)).toBeEnabled();
+
+    await trocarTipo(page, 'atracao');
+    await expect(campo(page)).toHaveValue(LUGAR);
+    await expect(local(page)).toHaveValue('Torre de Belém');
+    await expect(page.getByTestId('lugar-lido')).toContainText('Torre de Belém');
+    await expect(lendo(page)).toHaveCount(0);
+    await expect(erro(page)).toHaveCount(0);
+    await salvar(page).click();
+    await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+    expect(m.corpos(CRIAR)).toHaveLength(1);
+    expect(m.corpos(CRIAR)[0]).toMatchObject({ tipo: 'atracao', mapsLink: LUGAR, origem: 'Torre de Belém' });
+    expect(pedidos.map((p) => p.link)).toEqual([curto('torre')]);
+  });
+
+  test('C22: trocar para voo durante a espera de 400 ms: a partida continua vazia; na volta, o link longo e o local', async ({
+    page,
+  }) => {
+    const { pedidos } = await abrir(page, { [curto('torre')]: LUGAR });
+    await nova(page);
+    await pararRelogio(page);
+    await campo(page).pressSequentially(curto('torre'));
+    await page.clock.runFor(200);
+    expect(pedidos).toEqual([]);
+    await trocarTipo(page, 'voo');
+    await expect(salvar(page)).toBeEnabled();
+    const antes = await valores(page);
+    const resposta = page.waitForResponse('**/api/maps/link-longo');
+    await page.clock.runFor(400);
+    await (await resposta).finished();
+    await assentar(page);
+    await expect(local(page)).toHaveValue('');
+    expect(await valores(page)).toEqual(antes);
+    await expect(salvar(page)).toBeEnabled();
+
+    await trocarTipo(page, 'atracao');
+    await page.clock.runFor(2_000);
+    await expect(campo(page)).toHaveValue(LUGAR);
+    await expect(local(page)).toHaveValue('Torre de Belém');
+    await expect(salvar(page)).toBeEnabled();
+    expect(pedidos.map((p) => p.link)).toEqual([curto('torre')]);
+  });
+
+  test('C22: salvar um trem com a leitura ainda em curso: gravado sem link e sem partida', async ({ page }) => {
+    const { m, segurar } = await abrir(page, { [curto('torre')]: LUGAR });
+    await nova(page);
+    const soltar = segurar(curto('torre'));
+    await campo(page).fill(curto('torre'));
+    await expect(lendo(page)).toBeVisible();
+    await trocarTipo(page, 'trem');
+    await salvar(page).click();
+    await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+    await soltar();
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(1);
+    const r = m.reservas.find((r) => r.titulo === 'Nova')!;
+    expect(r).toMatchObject({ tipo: 'trem', mapsLink: null, lugarMaps: null, ponto: null });
+    expect(r.origem ?? '').toBe('');
+  });
+
+  test('C22: voltar para atração antes da resposta: "Lendo o link…" e Salvar desativado; depois, o fluxo do C12', async ({
+    page,
+  }) => {
+    const { segurar, pedidos } = await abrir(page, { [curto('torre')]: LUGAR });
+    await nova(page);
+    const soltar = segurar(curto('torre'));
+    await campo(page).fill(curto('torre'));
+    await expect(lendo(page)).toBeVisible();
+    await trocarTipo(page, 'voo');
+    await expect(salvar(page)).toBeEnabled();
+    await trocarTipo(page, 'atracao');
+    await expect(lendo(page)).toHaveText('Lendo o link…');
+    await expect(salvar(page)).toBeDisabled();
+    await soltar();
+    await expect(campo(page)).toHaveValue(LUGAR);
+    await expect(lendo(page)).toHaveCount(0);
+    await expect(page.getByTestId('lugar-lido')).toContainText('Torre de Belém');
+    await expect(local(page)).toHaveValue('Torre de Belém');
+    await expect(salvar(page)).toBeEnabled();
+    expect(pedidos.map((p) => p.link)).toEqual([curto('torre')]);
+  });
+
+  test('C22: a leitura falha durante o voo: nada aparece nem puxa o foco; na volta, a mensagem do C13', async ({
+    page,
+  }) => {
+    const { m, segurar } = await abrir(page, { [curto('falha')]: 'indisponivel' });
+    await nova(page);
+    const soltar = segurar(curto('falha'));
+    await campo(page).fill(curto('falha'));
+    await expect(lendo(page)).toBeVisible();
+    await trocarTipo(page, 'voo');
+    await page.getByTestId('campo-titulo').focus();
+    const antes = await valores(page);
+    await soltar();
+    await expect(erro(page)).toHaveCount(0);
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+    await expect(page.getByText(INDISPONIVEL)).toHaveCount(0);
+    await expect(page.getByTestId('campo-titulo')).toBeFocused();
+    expect(await valores(page)).toEqual(antes);
+    await expect(salvar(page)).toBeEnabled();
+
+    await trocarTipo(page, 'atracao');
+    await expect(erro(page)).toHaveText(INDISPONIVEL);
+    await expect(campo(page)).toHaveValue(curto('falha'));
+    await expect(lendo(page)).toHaveCount(0);
+    await expect(local(page)).toHaveValue('');
+    await salvar(page).click();
+    await expect(erro(page)).toHaveText(INDISPONIVEL);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(0);
+  });
+
+  test('C22: a partida digitada no voo durante a leitura não muda, nem com a resposta nem na volta', async ({
+    page,
+  }) => {
+    const { segurar } = await abrir(page, { [curto('torre')]: LUGAR });
+    await nova(page);
+    const soltar = segurar(curto('torre'));
+    await campo(page).fill(curto('torre'));
+    await expect(lendo(page)).toBeVisible();
+    await trocarTipo(page, 'voo');
+    await local(page).fill('Porto');
+    await soltar();
+    await expect(local(page)).toHaveValue('Porto');
+    await trocarTipo(page, 'atracao');
+    await expect(campo(page)).toHaveValue(LUGAR);
+    await expect(local(page)).toHaveValue('Porto');
+  });
+
+  test('C23: link curto sem id: "O link está incompleto…" no campo, nada é gravado; com id e leitura falha, a do C13', async ({
+    page,
+  }) => {
+    const { m, pedidos } = await abrir(page, { [curto('falha')]: 'indisponivel' });
+    await nova(page);
+    for (const link of SEM_ID) {
+      await campo(page).fill(link);
+      await expect(erro(page), link).toHaveText(INCOMPLETO);
+      await salvar(page).click();
+      await expect(erro(page), link).toHaveText(INCOMPLETO);
+      await expect(campo(page), link).toBeFocused();
+      // Um link completo tira a mensagem: o próximo caso começa limpo. (Vazio, o campo pediria o link obrigatório.)
+      await campo(page).fill(BARRA);
+      await expect(erro(page), link).toHaveCount(0);
+    }
+    expect(pedidos).toEqual([]);
+
+    await campo(page).fill(curto('falha'));
+    await expect(erro(page)).toHaveText(INDISPONIVEL);
+    await page.getByTestId('campo-titulo').focus();
+    await salvar(page).click();
+    await expect(campo(page)).toBeFocused();
+    await expect(erro(page)).toHaveText(INDISPONIVEL);
+    expect(await m.contarEnviadosDepois(CRIAR)).toBe(0);
   });
 
   test('C20: durante a leitura e com o erro: toque de 44 px e contraste', async ({ page }) => {
