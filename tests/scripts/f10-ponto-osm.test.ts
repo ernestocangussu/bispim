@@ -572,6 +572,60 @@ describe('C39 (P289): repetidos depois do endereço recusado', () => {
   });
 });
 
+describe('C40 (P284): filiais de nome igual depois do endereço recusado', () => {
+  const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
+  /** Uma filial a tantos metros da origem. */
+  const filial = (metros: number, cep: string | null, extra: Partial<Candidato> = {}) =>
+    cand(NOME, { cep, lat: 1.5 + metros / 111_195, ...extra });
+  const escolhido = (...c: Candidato[]) => escolherCandidato(NOME, CEP, c, true);
+  const OUTRAS = [filial(0, '1000-002'), filial(3000, '1000-003'), filial(6000, null)];
+  /** Outro lugar, no CEP pedido: sozinho, serviria pelo CEP. */
+  const vizinho = cand('Coisa', { cep: CEP, categoria: 'commercial', lat: 1.6 });
+
+  it('C40: duas com o CEP pedido, distantes: nenhuma, sozinhas ou entre outras', () => {
+    const [a, b] = [filial(1000, CEP), filial(2000, CEP)];
+    expect(escolhido(a, b)).toBeNull();
+    expect(escolhido(b, a)).toBeNull();
+    expect(escolhido(OUTRAS[0]!, a, OUTRAS[1]!, b)).toBeNull();
+    expect(escolhido(vizinho, a, b), 'nem outro lugar do mesmo CEP').toBeNull();
+  });
+
+  it.each([0, 1, 2, 3])('C40: uma só com o CEP pedido, na posição %i: serve ela', (posicao) => {
+    const certa = filial(1000, CEP);
+    expect(escolhido(...OUTRAS.toSpliced(posicao, 0, certa))).toEqual(certa);
+  });
+
+  it('C40: outro lugar do mesmo CEP não passa na frente da filial', () => {
+    expect(escolhido(vizinho), 'controle: sozinho, ele serve').toEqual(vizinho);
+    const certa = filial(1000, CEP);
+    expect(escolhido(vizinho, OUTRAS[0]!, certa)).toEqual(certa);
+    expect(escolhido(OUTRAS[0]!, vizinho, certa)).toEqual(certa);
+    const semEstabelecimento = filial(1000, CEP, { estabelecimento: false });
+    expect(escolhido(OUTRAS[0]!, semEstabelecimento, vizinho)).toEqual(semEstabelecimento);
+  });
+
+  it('C40: duas com o CEP pedido a até 150 m: serve a primeira delas; a mais de 150 m, nenhuma', () => {
+    const [a, perto, longe] = [filial(1000, CEP), filial(1145, CEP), filial(1155, CEP)];
+    expect(escolhido(OUTRAS[0]!, a, perto)).toEqual(a);
+    expect(escolhido(OUTRAS[0]!, perto, a)).toEqual(perto);
+    expect(escolhido(OUTRAS[0]!, a, longe)).toBeNull();
+  });
+
+  it('C40: nenhuma com o CEP pedido: null, mesmo com outro lugar do CEP pedido na lista', () => {
+    expect(escolhido(...OUTRAS)).toBeNull();
+    expect(escolhido(vizinho, ...OUTRAS)).toBeNull();
+    expect(escolhido(...OUTRAS, vizinho)).toBeNull();
+  });
+
+  it('C40: sem o endereço recusado, nada muda: serve o primeiro da lista', () => {
+    const [a, b] = [filial(1000, CEP), filial(2000, CEP)];
+    for (const lista of [[a, b], [OUTRAS[0]!, a], OUTRAS, [vizinho, OUTRAS[0]!, a]]) {
+      expect(escolherCandidato(NOME, CEP, lista)).toEqual(lista[0]);
+      expect(escolherCandidato(NOME, CEP, lista, false)).toEqual(lista[0]);
+    }
+  });
+});
+
 describe('C28: tipoDoLugar', () => {
   it.each([
     ['museu', { tourism: ['museum', 'gallery'] }],

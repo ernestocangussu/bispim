@@ -400,9 +400,33 @@ describe('C35: amostra gravada, a busca pelo nome depois do endereço recusado (
       lng: r.lon,
     }));
 
-  it.each(filiais.map((a) => [a.texto, a] as const))('C35: %s: só serve a filial do CEP pedido', (_, a) => {
+  /** P284: mais de uma filial de nome igual no CEP pedido, a mais de 150 m: não dá para saber qual é. */
+  const VARIAS_NO_CEP = [
+    'Starbucks, 32 Rue Saint-Lazare, 75009 Paris, França',
+    'Paul, 77 Rue de Seine, 75006 Paris, França',
+    'Pret A Manger, 40 Bernard St, London WC1N 1LE, Reino Unido',
+    'Waterstones, 203-206 Piccadilly, London W1J 9HD, Reino Unido',
+    "McDonald's, 119 Rue Saint-Lazare, 75008 Paris, França",
+    'Zara, 2 Rue Halévy, 75009 Paris, França',
+    "Monoprix, 21 Av. de l'Opéra, 75001 Paris, França",
+  ];
+  const umaSo = filiais.filter((a) => !VARIAS_NO_CEP.includes(a.texto));
+
+  it.each(umaSo.map((a) => [a.texto, a] as const))('C35: %s: só serve a filial do CEP pedido', (_, a) => {
     const { nome, cep } = partesDoTexto(a.texto);
     expect(escolherCandidato(nome, cep, candidatos(a), true)?.cep).toBe(cep);
+  });
+
+  it.each(VARIAS_NO_CEP)('C40: %s: várias filiais no CEP pedido: nenhuma serve', (texto) => {
+    const a = filiais.find((x) => x.texto === texto)!;
+    const { nome, cep } = partesDoTexto(texto);
+    // A premissa, conferida nos dados.
+    const [primeira, ...outras] = a.busca.filter((r) => r.nomes.includes(nome) && r.postcode === cep);
+    const longe = outras.filter((r) => metros([primeira!.lat, primeira!.lon], { lat: r.lat, lng: r.lon }) > 150);
+    expect(longe.length).toBeGreaterThan(0);
+    expect(escolherCandidato(nome, cep, candidatos(a), true)).toBeNull();
+    // Controle: sem o endereço recusado, serve a primeira da lista.
+    expect(escolherCandidato(nome, cep, candidatos(a))).toEqual(candidatos(a)[0]);
   });
 
   it.each(['Pret A Manger', 'Franco Manca', 'Five Guys', 'Waterstones'])(
@@ -425,7 +449,7 @@ interface AmostraPaises {
   /** O ponto posto à mão; nas redes, o do prédio que a Geoapify dá para o endereço. */
   pino: [number, number];
   rede: boolean;
-  /** Os textos pedidos ao serviço, e as respostas; null no que a busca não chega a pedir. */
+  /** Os textos pedidos ao serviço, e as respostas; null no que a busca não chega a pedir (menos nas duas filiais do C40). */
   textoEndereco: string | null;
   buscaEndereco: Resultado[] | null;
   textoBusca: string;
@@ -505,6 +529,19 @@ describe('C39: amostra gravada, 31 lugares públicos de 10 países', () => {
     if (inicio === 'Vondelpark,') expect(Math.round(d)).toBe(317);
     else expect(d).toBeLessThanOrEqual(300);
   });
+
+  it.each(['H&M, Rue Neuve 17', 'Starbucks, Kärntner Straße 34'])(
+    'C40: %s: se o endereço fosse recusado, as outras filiais do mesmo CEP não serviriam',
+    (inicio) => {
+      const a = paises.find((x) => x.texto.startsWith(inicio))!;
+      const candidatos = { texto: a.texto, busca: a.busca! };
+      expect(pelaBusca({ ...candidatos, buscaEndereco: [] })).toBeNull();
+      // Controle: com o endereço aceito, `enderecoRecusado` é falso, e o nome daria a primeira, longe do prédio.
+      const primeira = pelaBusca({ ...candidatos, buscaEndereco: a.buscaEndereco });
+      expect(primeira).toMatchObject({ lat: a.busca![0]!.lat, lng: a.busca![0]!.lon });
+      expect(metros(a.pino, primeira!)).toBeGreaterThan(300);
+    },
+  );
 
   it('C39: 26 a até 300 m, só o Vondelpark além disso, e 4 sem ponto', () => {
     const r = paises.map((a) => ({ nome: a.texto.split(',')[0]!, pino: a.pino, ponto: pontoDe(a).ponto }));
