@@ -78,6 +78,8 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
+    // Desligados: gravariam o endereço completo de cada `fetch`, com a chave da Geoapify.
+    "traces": { "enabled": false },
   },
   "dev": {
     "port": 8787,

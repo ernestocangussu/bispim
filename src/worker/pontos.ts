@@ -3,10 +3,12 @@
 // A chave vai no endereço do pedido: nem ele nem o erro do `fetch` entram em log, resposta ou exceção.
 import {
   escolherCandidato,
+  escolherEndereco,
   escolherVizinho,
   partesDoTexto,
   tipoDoLugar,
   type Candidato,
+  type CandidatoEndereco,
   type TipoLugar,
   type Vizinho,
 } from '../shared/ponto-osm';
@@ -17,8 +19,8 @@ import { mudou } from './viagens';
 
 const TENTATIVAS_MAX = 5;
 const ENTRE_TENTATIVAS_MS = 60 * 60 * 1000;
-/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: um item que começa aos 8 s e usa dois pedidos de 5 s. */
-const TRAVA_MS = 20_000;
+/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: um item que começa aos 8 s e usa três pedidos de 5 s. */
+const TRAVA_MS = 25_000;
 const ITEM_NOVO_ATE_MS = 8_000;
 const ESPERA_MS = 5_000;
 /** Entre o começo de dois pedidos: 0,5 s e uma folga para o relógio. O plano grátis aceita 5 por segundo. */
@@ -77,18 +79,34 @@ function lerResultados(corpo: string): Objeto[] | null {
   return Array.isArray(json.features) ? json.features.map((f) => objeto(objeto(f).properties)) : null;
 }
 
+function lerPonto({ lat, lon: lng }: Objeto): Ponto | null {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
 export function lerCandidatos(resultados: Objeto[]): Candidato[] {
   return resultados.flatMap((r) => {
-    const { lat, lon: lng } = r;
-    if (typeof lat !== 'number' || typeof lng !== 'number' || !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return [];
-    if (r.result_type === 'postcode') return [];
+    const ponto = lerPonto(r);
+    if (!ponto || r.result_type === 'postcode') return [];
     return {
       nomes: [r.name, ...Object.values(objeto(r.other_names))].map(texto).filter(Boolean),
       estabelecimento: r.result_type === 'amenity',
       categoria: texto(r.category),
       cep: texto(r.postcode) || null,
-      lat,
-      lng,
+      ...ponto,
+    };
+  });
+}
+
+function lerCandidatosEndereco(resultados: Objeto[]): CandidatoEndereco[] {
+  return resultados.flatMap((r) => {
+    const ponto = lerPonto(r);
+    if (!ponto) return [];
+    return {
+      edificio: r.result_type === 'building' || r.result_type === 'amenity',
+      numero: texto(r.housenumber) || null,
+      cep: texto(r.postcode) || null,
+      ...ponto,
     };
   });
 }
@@ -181,9 +199,16 @@ function nomeDe(item: Item): string {
 async function buscar(item: Item, nome: string, consultar: Consulta): Promise<Achado | 'nao_achou' | 'falhou'> {
   const nomes = [nome];
   const pino = item.lat !== null && item.lng !== null ? { lat: item.lat, lng: item.lng } : null;
+  const { cidade, cep, endereco } = partesDoTexto(item.mapsLugar ?? '');
   let ponto = pino;
+  // O endereço primeiro: o nome de uma rede acha outra filial. O nome do resultado, que é o do prédio, não conta.
+  if (!ponto && endereco) {
+    const resultados = await consultar('/v1/geocode/search', { text: endereco, limit: '1', format: 'json' });
+    if (!resultados) return 'falhou';
+    const predio = escolherEndereco(endereco, cep, lerCandidatosEndereco(resultados));
+    if (predio) ponto = { lat: predio.lat, lng: predio.lng };
+  }
   if (!ponto) {
-    const { cidade, cep } = partesDoTexto(item.mapsLugar ?? '');
     const resultados = await consultar('/v1/geocode/search', {
       text: cidade ? `${nome}, ${cidade}` : nome,
       limit: '5',

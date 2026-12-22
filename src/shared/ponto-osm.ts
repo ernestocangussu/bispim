@@ -18,6 +18,18 @@ export interface Candidato {
   lng: number;
 }
 
+/** Um resultado da busca pelo endereço. */
+export interface CandidatoEndereco {
+  /** `result_type` igual a `building` ou `amenity`. */
+  edificio: boolean;
+  /** `housenumber`, que pode ser uma faixa (`49-51`). */
+  numero: string | null;
+  /** `postcode`. */
+  cep: string | null;
+  lat: number;
+  lng: number;
+}
+
 /** Um lugar perto do ponto, com as marcas do OpenStreetMap. */
 export interface Vizinho {
   nomes: string[];
@@ -32,17 +44,28 @@ const CEP = '[A-Z]{1,2}\\d[A-Z\\d]? \\d[A-Z]{2}|\\d{5}-\\d{3}|\\d{4}-\\d{3}|\\d{
 const TEM_CEP = new RegExp(`\\b(?:${CEP})\\b`);
 const SO_CEP = new RegExp(`^(?:${CEP})$`);
 
-/** Nome, cidade e CEP do texto do Compartilhar: "Nome, rua, cidade com CEP, país". */
-export function partesDoTexto(lugarMaps: string): { nome: string; cidade: string; cep: string | null } {
+/**
+ * Nome, cidade, CEP e endereço do texto do Compartilhar: "Nome, rua, cidade com CEP, país". O endereço leva o país e só
+ * vem quando há CEP e outro número, que pode ser o da rua.
+ */
+export function partesDoTexto(lugarMaps: string): {
+  nome: string;
+  cidade: string;
+  cep: string | null;
+  endereco: string | null;
+} {
   const [nome = '', ...resto] = lugarMaps
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
+  const endereco = resto.join(', ');
   // O último é o país.
   if (resto.length > 1) resto.pop();
   const ultimo = resto.at(-1) ?? '';
   const cidade = SO_CEP.test(ultimo) ? resto.slice(-2).join(' ') : ultimo;
-  return { nome, cidade, cep: TEM_CEP.exec(cidade)?.[0] ?? null };
+  const cep = TEM_CEP.exec(cidade)?.[0] ?? null;
+  const temNumero = cep !== null && /\d/.test(resto.join(', ').replaceAll(cep, ' '));
+  return { nome, cidade, cep, endereco: temNumero ? endereco : null };
 }
 
 /** Sem acento, maiúscula nem pontuação, com um espaço entre as palavras. */
@@ -53,6 +76,9 @@ const normal = (texto: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+
+/** O CEP para comparar: sem espaço, hífen nem maiúscula. */
+const cepJunto = (cep: string) => normal(cep).replaceAll(' ', '');
 
 const normais = (nomes: string[]) => nomes.map(normal).filter(Boolean);
 
@@ -92,13 +118,12 @@ export function escolherCandidato(nome: string, cep: string | null, candidatos: 
   const pedido = normal(nome);
   const palavras = new Set(pedido.split(' '));
   const grupo = GRUPO_DO_COMECO.get(pedido.split(' ')[0]!);
-  const semEspaco = (c: string) => normal(c).replaceAll(' ', '');
-  const cepPedido = cep && semEspaco(cep);
+  const cepPedido = cep && cepJunto(cep);
   let reserva: Candidato | null = null;
   for (const c of candidatos) {
     const nomes = normais(c.nomes);
     const igual = nomes.includes(pedido);
-    const cepDele = c.cep && semEspaco(c.cep);
+    const cepDele = c.cep && cepJunto(c.cep);
     if (!c.estabelecimento || VIA_OU_LIMITE.test(c.categoria)) {
       // Um CEP sozinho nunca serve, nem quando o nome pedido é o próprio CEP.
       if (igual && pedido.replaceAll(' ', '') !== cepDele) reserva ??= c;
@@ -112,6 +137,36 @@ export function escolherCandidato(nome: string, cep: string | null, candidatos: 
     if (mesmoCep && (!grupo || combina(c.categoria, grupo))) return c;
   }
   return reserva;
+}
+
+/** Os números do texto como intervalos: `49-51` é [49, 51], `12A` é [12, 12]. */
+function intervalos(texto: string): [number, number][] {
+  return [...texto.matchAll(/(\d+)(?:\p{L}?\s*[-–]\s*(\d+))?/gu)].flatMap(([, a, b]): [number, number][] => {
+    const de = Number(a);
+    const ate = Number(b ?? a);
+    // "100 - 3º andar" não é uma faixa: são dois números.
+    return de <= ate ? [[de, ate]] : [de, ate].map((n) => [n, n]);
+  });
+}
+
+/** O candidato que é o prédio do endereço pedido, com o mesmo CEP e um número de rua em comum, ou null. */
+export function escolherEndereco(
+  endereco: string,
+  cep: string | null,
+  candidatos: CandidatoEndereco[],
+): CandidatoEndereco | null {
+  const cepPedido = cep && cepJunto(cep);
+  if (!cepPedido) return null;
+  // O CEP sai do texto para não valer como número da rua.
+  const cepNoTexto = new RegExp([...cepPedido].join('[\\s-]*'), 'gi');
+  const pedidos = intervalos(endereco.replace(cepNoTexto, ' , '));
+  const emComum = (numero: string) =>
+    intervalos(numero).some(([de, ate]) => pedidos.some(([outroDe, outroAte]) => de <= outroAte && outroDe <= ate));
+  return (
+    candidatos.find(
+      (c) => c.edificio && c.numero !== null && c.cep !== null && cepJunto(c.cep) === cepPedido && emComum(c.numero),
+    ) ?? null
+  );
 }
 
 /**
