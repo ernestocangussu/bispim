@@ -15,7 +15,7 @@ import {
 import { Camada, Confirmacao } from './camadas';
 import { ComoChegar } from './ComoChegar';
 import { diaEMesCurto } from './datas';
-import { EscolhaDeDias } from './EscolhaDeDias';
+import { EscolhaDeDias, type AcoesDosDias } from './EscolhaDeDias';
 import { conferirNomeDoLugar, FormLugar } from './FormLugar';
 import { tituloDoDia } from './horarioReserva';
 import { Icone } from './icones';
@@ -78,6 +78,7 @@ export function SecaoLugares(props: Props) {
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);
   const [diasDoForm, setDiasDoForm] = useState<string[]>([]);
   const [pedido, setPedido] = useState<Pedido>(null);
+  const diasDoDialogo = useRef<AcoesDosDias>(null);
 
   // ---- Escritas ----
 
@@ -213,6 +214,12 @@ export function SecaoLugares(props: Props) {
   }
 
   function salvarDias({ lugar, bloco, dias }: Extract<Pedido, { tipo: 'dias' }>) {
+    if (ocupado) return;
+    if (diasDoDialogo.current && !diasDoDialogo.current.conferir()) {
+      // A mensagem fica no campo.
+      erro(null);
+      return;
+    }
     void rodar(async () => {
       erro(null);
       aviso(null);
@@ -571,6 +578,7 @@ export function SecaoLugares(props: Props) {
         pe={pe({ testid: 'salvar-dias', rotulo: t.salvarDias, acao: () => salvarDias(p) })}
       >
         <EscolhaDeDias
+          ref={diasDoDialogo}
           viagem={viagem}
           escolhidos={p.dias}
           doLugar={(lista?.find((l) => l.id === lugar.id) ?? lugar).dias}

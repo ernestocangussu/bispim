@@ -4,7 +4,7 @@ import { conferirNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import type { DadosLugar } from './api';
 import { CampoLinkMaps, useLinkMaps } from './CampoLinkMaps';
-import { EscolhaDeDias } from './EscolhaDeDias';
+import { EscolhaDeDias, type AcoesDosDias } from './EscolhaDeDias';
 import type { Periodo } from './lugares';
 import { Botao, Campo } from './ui';
 
@@ -57,6 +57,7 @@ export function FormLugar({
   // Salvar com o nome errado cobra o campo; enquanto a pessoa digita, ele não reclama.
   const [erroDoNome, setErroDoNome] = useState<string | null>(null);
   const campoNome = useRef<HTMLDivElement>(null);
+  const escolha = useRef<AcoesDosDias>(null);
   const mudarNome = (novo: string) => {
     setNome(novo);
     setErroDoNome(null);
@@ -80,11 +81,13 @@ export function FormLugar({
     linkMaps.cobrar();
     const conferido = conferirNomeDoLugar(nome);
     setErroDoNome('erro' in conferido ? conferido.erro : null);
-    if (linkMaps.temProblema || !linkMaps.link || 'erro' in conferido) {
+    // Antes do link e do nome: com mais de um erro, o foco fica no primeiro campo.
+    const diasProntos = escolha.current?.conferir() ?? true;
+    if (linkMaps.temProblema || !linkMaps.link || 'erro' in conferido || !diasProntos) {
       // As mensagens ficam nos campos.
       aoLimparErro();
       if (linkMaps.temProblema) linkMaps.focar();
-      else focarNome();
+      else if ('erro' in conferido) focarNome();
       return;
     }
     const envio = linkMaps.registrarEnvio();
@@ -135,7 +138,7 @@ export function FormLugar({
         )}
       </div>
       {souCriador ? (
-        <EscolhaDeDias testid="lugar-dias" viagem={viagem} escolhidos={dias} aoMudar={aoMudarDias} />
+        <EscolhaDeDias ref={escolha} testid="lugar-dias" viagem={viagem} escolhidos={dias} aoMudar={aoMudarDias} />
       ) : (
         <p data-testid="lugar-sem-dias" className="leve">
           {t.soParaVisitar}

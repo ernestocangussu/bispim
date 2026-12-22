@@ -548,6 +548,7 @@ export const textos = {
       semData: 'Escolha um dia da viagem.',
       foraDasDatas: (inicio: string, fim: string) => `Escolha um dia de ${inicio} a ${fim}.`,
       jaEscolhido: 'Este dia já foi escolhido.',
+      pendente: 'Este dia ainda não entrou na lista. Toque em Acrescentar ou apague a data.',
     },
     dialogoDias: (nome: string) => `Dias de ${nome}`,
     salvarDias: 'Salvar dias',

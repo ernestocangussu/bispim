@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
 import { textos } from '../shared/textos';
 import { diaPorExtenso, diaPorExtensoComAno, formatarData } from './datas';
@@ -7,7 +7,14 @@ import { Botao, Campo, seletorDe, useFoco } from './ui';
 
 const t = textos.lugares.escolha;
 
+/** O que o formulário ou o diálogo pede ao salvar. */
+export interface AcoesDosDias {
+  /** false: há uma data digitada e não acrescentada; a mensagem e o foco já estão no campo. */
+  conferir: () => boolean;
+}
+
 interface Props {
+  ref?: Ref<AcoesDosDias>;
   viagem: Periodo;
   escolhidos: string[];
   /** Dias que o lugar já tem: continuam na lista mesmo fora das datas da viagem. */
@@ -20,7 +27,8 @@ interface Props {
 /**
  * Os dias de um lugar: uma caixa por dia da viagem ou, numa viagem longa, um campo de data com a lista dos escolhidos.
  */
-export function EscolhaDeDias({ viagem, escolhidos, doLugar = [], testid, aoMudar }: Props) {
+export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, aoMudar }: Props) {
+  const id = useId();
   const raiz = useRef<HTMLFieldSetElement>(null);
   const pedirFoco = useFoco(raiz);
   const [data, setData] = useState('');
@@ -30,6 +38,16 @@ export function EscolhaDeDias({ viagem, escolhidos, doLugar = [], testid, aoMuda
   const por = (dia: string) => aoMudar([...new Set([...escolhidos, dia])].sort());
   const tirar = (dia: string) => aoMudar(escolhidos.filter((d) => d !== dia));
   const nomeDo = (dia: string, nome: string) => (foraDaViagem(dia, viagem) ? t.foraDaViagem(nome) : nome);
+
+  useImperativeHandle(ref, () => ({
+    conferir: () => {
+      // Sem o campo na tela, não há data pendente.
+      if (!data || daViagem || cheio) return true;
+      setErro(t.pendente);
+      raiz.current?.querySelector<HTMLElement>(seletorDe('lugar-novo-dia'))?.focus();
+      return false;
+    },
+  }));
 
   function acrescentar() {
     const problema = !data
@@ -97,7 +115,12 @@ export function EscolhaDeDias({ viagem, escolhidos, doLugar = [], testid, aoMuda
                     e.preventDefault();
                     acrescentar();
                   }}
-                  extras={{ min: viagem.dataInicio, max: viagem.dataFim, 'aria-invalid': erro !== null }}
+                  extras={{
+                    min: viagem.dataInicio,
+                    max: viagem.dataFim,
+                    'aria-invalid': erro !== null,
+                    'aria-describedby': erro ? `${id}-erro` : undefined,
+                  }}
                 />
                 <Botao tipo="suave" curto data-testid="acrescentar-dia" onClick={acrescentar}>
                   {t.acrescentar}
@@ -105,7 +128,7 @@ export function EscolhaDeDias({ viagem, escolhidos, doLugar = [], testid, aoMuda
               </div>
               {erro && (
                 <div className="notas-do-campo">
-                  <p role="alert" data-testid="erro-lugar-dia" className="erro-do-campo">
+                  <p id={`${id}-erro`} role="alert" data-testid="erro-lugar-dia" className="erro-do-campo">
                     {erro}
                   </p>
                 </div>
