@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   escolherCandidato,
   escolherEndereco,
+  escolherNoRaio,
   escolherVizinho,
   partesDoTexto,
   tipoDoLugar,
 } from '../../src/shared/ponto-osm';
 
-// F10, PR 3, C28: as funções puras contra a amostra gravada: 56 lugares públicos e 12 filiais de rede, escritos à mão.
+// F10, PR 3, C28, C33 e C35: as funções puras contra a amostra gravada: 56 lugares públicos e 12 filiais de rede, escritos
+// à mão. A ficha foi ligada à busca no raio pelo identificador do objeto no OpenStreetMap, que vem dentro do `place_id`.
 // Dados: tests/scripts/dados/f10-geoapify.jsonl. © OpenStreetMap contributors, ODbL. Powered by Geoapify.
 // O esperado vem do pino posto à mão, do que o lugar é e das regras da spec; nunca do que o código devolve.
 
@@ -27,10 +29,15 @@ interface Amostra {
   pino: [number, number] | null;
   busca: Resultado[];
   buscaEndereco: Resultado[] | null;
-  /** Posições em `vizinhos`, do mais perto ao mais longe, em volta de cada ponto. */
-  perto: Record<'endereco' | 'ponto' | 'pino', number[] | null>;
-  vizinhos: [nomes: string[], marcas: Record<string, string>][];
+  /** Posições em `vizinhos`, do mais perto ao mais longe: 20 em volta do pino; em volta do endereço, só filiais e ibis. */
+  perto: Record<'endereco' | 'pino', number[] | null>;
+  vizinhos: Vizinhos;
+  /** Etapa do tipo (P282), em volta do pino ou, nas filiais, do endereço: o nome no raio, a ficha e a reserva pedidas. */
+  noRaio: { nomes: string[]; result_type: string; id: string }[];
+  ficha: { id: string; ref: string | null; wikidata: string | null; marcas: Record<string, string> } | null;
+  vizinhos20: Vizinhos | null;
 }
+type Vizinhos = [nomes: string[], marcas: Record<string, string>][];
 
 const amostras = readFileSync('tests/scripts/dados/f10-geoapify.jsonl', 'utf8')
   .trim()
@@ -142,24 +149,32 @@ const ENDERECO_RECUSADO = ['Fortnum & Mason', 'Livraria Bertrand', 'Museu do Ama
 const SEM_PONTO = ['Jardim de Luxemburgo', 'Catedral de São Paulo', 'Ponte da Torre', 'Panteão'];
 /** Os que só o endereço salva: pelo nome, ficam sem ponto. */
 const SEM_PONTO_PELO_NOME = [...SEM_PONTO, 'Galerias Lafayette Haussmann', 'Basílica de Sacré-Cœur'];
-/** Têm ponto, mas nenhum vizinho com tipo tem o nome pedido (nem o do candidato), igual ou contido nele. */
+/**
+ * Sem tipo: nenhum estabelecimento no raio, nem vizinho com tipo, com nome igual ao do link ou que seja o começo dele.
+ * O ibis: "Hôtel Ibis Paris Montmartre" e "Paris Montmartre 18ème" não são o começo de "ibis Paris Montmartre 18ème".
+ */
 const SEM_TIPO = [
-  'Galerias Lafayette Haussmann',
-  'The Savoy',
-  'Sagrada Família',
-  'Museu Rodin',
-  'Basílica de Sacré-Cœur',
-];
-/** O mesmo, em volta do pino, só com o nome do link: 45 de 56 com tipo, como na Etapa 0. */
-const SEM_TIPO_PELO_PINO = [
-  ...SEM_TIPO,
-  ...SEM_PONTO,
   'Torre de Londres',
-  'Livraria Bertrand', // o ponto do OpenStreetMap fica a 100 m do pino
+  'Galerias Lafayette Haussmann',
+  'Jardim de Luxemburgo',
+  'The Savoy',
+  'Catedral de São Paulo',
+  'Sagrada Família',
+  'Ponte da Torre',
+  'Museu Rodin',
+  'Panteão',
+  'Basílica de Sacré-Cœur',
+  'ibis Paris Montmartre 18ème',
 ];
-/** Tipo errado conhecido (Etapa 0): um memorial com o mesmo nome, e o museu que há dentro do mosteiro. */
-const TIPO_CONHECIDO: Record<string, string> = { 'Borough Market': 'atracao', 'Mosteiro dos Jerónimos': 'museu' };
-const TIPO_CONHECIDO_PELO_PINO: Record<string, string> = { 'Borough Market': 'atracao' };
+/** Os que a busca no raio não acha e a reserva de 20 vizinhos acha. */
+const PELA_RESERVA = ['Coliseu', 'Padella', 'Le Bon Marché Rive Gauche'];
+/** Só com a reserva, faltariam também estes, longe do pino ou depois do 20º vizinho. */
+const SEM_TIPO_SO_COM_A_RESERVA = [
+  ...SEM_TIPO,
+  'Livraria Bertrand',
+  'Premier Inn London County Hall',
+  'Flat Iron Covent Garden',
+];
 /** Metros até o pino. O endereço do Coliseu é a praça, a 166 m. */
 const limite = (nome: string) => (nome === 'Coliseu' ? 170 : 150);
 
@@ -182,7 +197,7 @@ const REDES: [texto: string, rede: string | null, tipo: string | null][] = [
 
 // ---------- Da resposta do serviço para as funções, como a Interface descreve ----------
 const pelaBusca = (a: Amostra) => {
-  const { nome, cep } = partesDoTexto(a.texto);
+  const { nome, cep, endereco } = partesDoTexto(a.texto);
   return escolherCandidato(
     nome,
     cep,
@@ -194,6 +209,7 @@ const pelaBusca = (a: Amostra) => {
       lat: r.lat,
       lng: r.lon,
     })),
+    endereco !== null && !peloEndereco(a),
   );
 };
 const peloEndereco = (a: Amostra) => {
@@ -218,6 +234,26 @@ const vizinho = (a: Amostra, onde: keyof Amostra['perto'], nomes: string[]) => {
     nomes,
     perto.map((i) => ({ nomes: a.vizinhos[i]![0], marcas: a.vizinhos[i]![1], ref: `W${i}`, wikidata: null })),
   );
+};
+/** A etapa do tipo, como a Interface descreve: nome no raio, ficha e, sem tipo, os 20 vizinhos. */
+const etapaDoTipo = (a: Amostra): { via: 'ficha' | 'reserva'; tipo: string | null } => {
+  const nome = nomeDe(a);
+  const achado = escolherNoRaio(
+    nome,
+    a.noRaio.map((r) => ({ nomes: r.nomes, estabelecimento: r.result_type === 'amenity', id: r.id })),
+  );
+  if (achado) {
+    // Outra escolha pediria uma ficha que a medição não pediu.
+    if (a.ficha?.id !== achado.id) throw new Error(`${a.texto}: escolheu ${achado.id}, sem ficha na amostra`);
+    const tipo = tipoDoLugar(a.ficha.marcas);
+    if (tipo) return { via: 'ficha', tipo };
+  }
+  if (!a.vizinhos20) throw new Error(`${a.texto}: a amostra não tem a reserva`);
+  const v = escolherVizinho(
+    [nome],
+    a.vizinhos20.map(([nomes, marcas], i) => ({ nomes, marcas, ref: `W${i}`, wikidata: null })),
+  );
+  return { via: 'reserva', tipo: v && tipoDoLugar(v.marcas) };
 };
 const metros = ([lat, lng]: [number, number], p: { lat: number; lng: number }) =>
   Math.hypot(p.lat - lat, (p.lng - lng) * Math.cos((lat * Math.PI) / 180)) * 111_195;
@@ -268,32 +304,38 @@ describe('C28: amostra gravada, os 56 lugares', () => {
     }
   });
 
-  it('C28: P277: o ibis Montmartre dá certo pelo endereço, no ponto e no tipo', () => {
+  it('C28: P277 e P283: o ibis Montmartre dá certo pelo endereço no ponto, e fica sem tipo: nenhum vizinho começa o nome', () => {
     const ibis = lugares.find((a) => nomeDe(a) === 'ibis Paris Montmartre 18ème')!;
     const p = peloEndereco(ibis);
     expect(p).not.toBeNull();
     expect(metros(ibis.pino!, p!)).toBeLessThanOrEqual(150);
-    expect(tipoDoLugar(vizinho(ibis, 'endereco', [nomeDe(ibis)])!.marcas)).toBe('hotel');
+    // Os dois hotéis parecidos estão na lista, e são recusados pelo nome.
+    const nomes = ibis.perto.endereco!.flatMap((i) => ibis.vizinhos[i]![0]);
+    expect(nomes).toEqual(expect.arrayContaining(['Hôtel Ibis Paris Montmartre', 'Paris Montmartre 18ème']));
+    expect(vizinho(ibis, 'endereco', [nomeDe(ibis)])).toBeNull();
   });
 
-  it.each(lugares.filter((a) => !SEM_PONTO.includes(nomeDe(a))).map((a) => [nomeDe(a), a] as const))(
-    'C28: tipo pelo ponto achado: %s',
-    (nome, a) => {
-      // Endereço aceito: só o nome pedido. Pelo nome: também os do candidato.
-      const v = peloEndereco(a) ? vizinho(a, 'endereco', [nome]) : vizinho(a, 'ponto', [nome, ...pelaBusca(a)!.nomes]);
-      expect(v && tipoDoLugar(v.marcas)).toBe(
-        SEM_TIPO.includes(nome) ? null : (TIPO_CONHECIDO[nome] ?? tipoCerto(nome)),
-      );
-    },
-  );
+  it.each(lugares.map((a) => [nomeDe(a), a] as const))('C28 e C33: etapa do tipo, com a ficha: %s', (nome, a) => {
+    expect(etapaDoTipo(a)).toEqual({
+      via: SEM_TIPO.includes(nome) || PELA_RESERVA.includes(nome) ? 'reserva' : 'ficha',
+      tipo: SEM_TIPO.includes(nome) ? null : tipoCerto(nome),
+    });
+  });
 
-  it('C28: tipo pelo pino, só com o nome do link: 45 de 56, e só o Borough Market errado', () => {
+  it('C33: 45 dos 56 com o tipo certo e nenhum errado, com a ficha em 42', () => {
+    const r = lugares.map((a) => ({ nome: nomeDe(a), ...etapaDoTipo(a) }));
+    expect(r.filter((x) => x.tipo && x.tipo !== tipoCerto(x.nome))).toEqual([]);
+    expect(r.filter((x) => x.tipo)).toHaveLength(45);
+    expect(r.filter((x) => x.via === 'ficha')).toHaveLength(42);
+  });
+
+  it('C28: a reserva sozinha, 20 vizinhos do pino e só o nome do link: 42 de 56, e só o Borough Market errado', () => {
     for (const a of lugares) {
       const nome = nomeDe(a);
       const v = vizinho(a, 'pino', [nome]);
-      expect(v && tipoDoLugar(v.marcas), nome).toBe(
-        SEM_TIPO_PELO_PINO.includes(nome) ? null : (TIPO_CONHECIDO_PELO_PINO[nome] ?? tipoCerto(nome)),
-      );
+      // Borough Market: um memorial com o mesmo nome, mais perto. A ficha acerta.
+      const esperado = nome === 'Borough Market' ? 'atracao' : tipoCerto(nome);
+      expect(v && tipoDoLugar(v.marcas), nome).toBe(SEM_TIPO_SO_COM_A_RESERVA.includes(nome) ? null : esperado);
     }
   });
 });
@@ -317,4 +359,41 @@ describe('C28: amostra gravada, as 12 filiais de rede (P277)', () => {
     expect(v!.nomes.some((n) => n.toLowerCase().includes(rede.toLowerCase()))).toBe(true);
     expect(tipoDoLugar(v!.marcas)).toBe(tipo);
   });
+
+  it.each(REDES)('C33: %s: etapa do tipo em volta do endereço; rede: %s', (inicio, rede, tipo) => {
+    const a = filiais.find((x) => x.texto.startsWith(`${inicio},`))!;
+    // O ibis: a ficha vem de outra base, sem as marcas do OpenStreetMap.
+    const pelaReserva = !rede || rede === 'ibis';
+    expect(etapaDoTipo(a)).toEqual({ via: pelaReserva ? 'reserva' : 'ficha', tipo });
+  });
+});
+
+describe('C35: amostra gravada, a busca pelo nome depois do endereço recusado (P283)', () => {
+  const candidatos = (a: Amostra) =>
+    a.busca.map((r) => ({
+      nomes: r.nomes,
+      estabelecimento: r.result_type === 'amenity',
+      categoria: r.category ?? '',
+      cep: r.postcode,
+      lat: r.lat,
+      lng: r.lon,
+    }));
+
+  it.each(filiais.map((a) => [a.texto, a] as const))('C35: %s: só serve a filial do CEP pedido', (_, a) => {
+    const { nome, cep } = partesDoTexto(a.texto);
+    expect(escolherCandidato(nome, cep, candidatos(a), true)?.cep).toBe(cep);
+  });
+
+  it.each(['Pret A Manger', 'Franco Manca', 'Five Guys', 'Waterstones'])(
+    'C35: %s: sem a do CEP pedido, sobram filiais de outros bairros: nenhuma serve',
+    (rede) => {
+      const a = filiais.find((x) => nomeDe(x) === rede)!;
+      const { nome, cep } = partesDoTexto(a.texto);
+      const outras = candidatos(a).filter((c) => c.cep !== cep);
+      expect(outras.length).toBeGreaterThan(1);
+      expect(escolherCandidato(nome, cep, outras, true)).toBeNull();
+      // Controle: sem o endereço recusado, o nome igual basta.
+      expect(escolherCandidato(nome, cep, outras)).toEqual(outras[0]);
+    },
+  );
 });

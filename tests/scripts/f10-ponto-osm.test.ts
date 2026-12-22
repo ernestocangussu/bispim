@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   escolherCandidato,
   escolherEndereco,
+  escolherNoRaio,
   escolherVizinho,
   partesDoTexto,
   tipoDoLugar,
 } from '../../src/shared/ponto-osm';
 
-// F10, PR 3, C28: as cinco funções puras da Interface, e a configuração que mantém os testes longe da Geoapify (C32).
+// F10, PR 3, C28 e C35: as seis funções puras da Interface, e a configuração que mantém os testes longe da Geoapify (C32).
 // A amostra gravada (56 lugares e 12 filiais) está em tests/scripts/f10-ponto-amostra.test.ts.
 // Só pontos turísticos famosos e nomes inventados; coordenadas aproximadas. Busca e API: tests/unit/f10-pontos.test.ts.
 
@@ -332,6 +333,101 @@ describe('C28: escolherVizinho', () => {
     expect(escolherVizinho(['Museu Britânico', 'British Museum'], [v])).toEqual(v);
     expect(escolherVizinho(['Museu Britânico'], [viz('Museu Britânico', { amenity: 'bench' }), v])).toBeNull();
     expect(escolherVizinho(['Museu Britânico'], [])).toBeNull();
+  });
+});
+
+/** As palavras que, sozinhas, não valem como começo do pedido (Interface, P283). */
+const GENERICAS =
+  'torre museu hotel cafe restaurante igreja catedral parque jardim mercado loja bar casa palacio basilica estacao ponte praca galeria livraria tower museum park garden market church house palace station bridge square gallery bookshop cathedral restaurant shop the';
+
+/** [pedido, nome do achado, serve?]: vale igual para o nome no raio e para os vizinhos. */
+const NOMES: [string, string, boolean][] = [
+  ['Dishoom Covent Garden', 'Dishoom', true],
+  ['Dishoom Covent Garden', 'DISHOOM Covent', true],
+  ['Museu Inventado', 'museu inventado', true],
+  ['Café do Museu Britânico', 'Museu Britânico', false],
+  ['Torre de Londres', 'Torre', false],
+  ['Casa de Anne Frank', 'Casa', false],
+  // Duas palavras genéricas não são "uma só palavra".
+  ['Museu Casa Inventada', 'Museu Casa', true],
+  // Palavra inteira: "Merc" não começa "Merci Paris", nem "Merci" começa "Mercinor".
+  ['Merci Paris', 'Merc', false],
+  ['Mercinor', 'Merci', false],
+  // O achado mais comprido que o pedido não é o começo dele.
+  ['Dishoom', 'Dishoom Covent Garden', false],
+  // O nome igual serve mesmo quando é genérico.
+  ['Torre', 'Torre', true],
+  ['Dishoom Covent Garden', '', false],
+  ['Dishoom Covent Garden', '---', false],
+];
+
+describe('C35 (P283): o nome do achado no raio e do vizinho', () => {
+  type NoRaio = Parameters<typeof escolherNoRaio>[1][number];
+  const raio = (nomes: string | string[], id = 'a', estabelecimento = true): NoRaio => ({
+    nomes: [nomes].flat(),
+    estabelecimento,
+    id,
+  });
+  const BAR = { amenity: 'bar' };
+
+  it.each(NOMES)('C35: pedido "%s", achado "%s": %s', (pedido, achado, serve) => {
+    const [r, v] = [raio(achado), viz(achado, BAR)];
+    expect(escolherNoRaio(pedido, [r]), 'no raio').toEqual(serve ? r : null);
+    expect(escolherVizinho([pedido], [v]), 'vizinho').toEqual(serve ? v : null);
+  });
+
+  it('C35: nenhuma palavra genérica sozinha vale como começo, nem com acento ou maiúscula', () => {
+    for (const p of [...GENERICAS.split(' '), 'Café', 'PALÁCIO', 'Praça', 'Estação', 'Basílica']) {
+      expect(escolherNoRaio(`${p} Inventado`, [raio(p)]), p).toBeNull();
+      expect(escolherVizinho([`${p} Inventado`], [viz(p, BAR)]), p).toBeNull();
+    }
+  });
+
+  it('C35: escolherNoRaio: o nome igual, em qualquer idioma, ganha do começo; depois, a ordem recebida', () => {
+    const [comeco, igual, outroIgual] = [
+      raio('Museu Britânico', 'a'),
+      raio(['British Museum Shop', 'Museu Britânico de Londres'], 'b'),
+      raio('Museu Britânico de Londres', 'c'),
+    ];
+    const pedido = 'Museu Britânico de Londres';
+    expect(escolherNoRaio(pedido, [comeco, igual, outroIgual])).toEqual(igual);
+    expect(escolherNoRaio(pedido, [raio('Outro', 'x'), comeco, raio('Museu Britânico de', 'y')])).toEqual(comeco);
+  });
+
+  it('C35: escolherNoRaio: só estabelecimento conta, mesmo com o nome igual; lista vazia: null', () => {
+    const bairro = raio('Dishoom Covent Garden', 'a', false);
+    const certo = raio('Dishoom', 'b');
+    expect(escolherNoRaio('Dishoom Covent Garden', [bairro])).toBeNull();
+    expect(escolherNoRaio('Dishoom Covent Garden', [bairro, certo])).toEqual(certo);
+    expect(escolherNoRaio('Dishoom Covent Garden', [])).toBeNull();
+  });
+});
+
+describe('C35 (P283): escolherCandidato depois do endereço recusado', () => {
+  const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
+  const outro = (cep: string | null, nome = NOME) => cand(nome, { cep });
+  it('C35: vários com o nome igual e outro CEP: nenhum serve; sem o endereço recusado, serve o primeiro', () => {
+    const [a, b] = [outro('1000-002'), outro('1000-003')];
+    expect(escolherCandidato(NOME, CEP, [a, b], true)).toBeNull();
+    expect(escolherCandidato(NOME, CEP, [a, b], false)).toEqual(a);
+    expect(escolherCandidato(NOME, CEP, [a, b])).toEqual(a);
+    expect(escolherCandidato(NOME, CEP, [a, outro(null)], true), 'um deles sem CEP').toBeNull();
+  });
+
+  it('C35: o único com o nome igual serve, com outro CEP ou sem CEP, em qualquer idioma', () => {
+    for (const unico of [outro('1000-002'), outro(null), cand(['Example Shop', 'LOJA exemplo'], { cep: '1000-002' })])
+      expect(escolherCandidato(NOME, CEP, [outro('1000-009', 'Teatro'), unico], true)).toEqual(unico);
+  });
+
+  it('C35: com o mesmo CEP, nada muda: serve mesmo havendo outros com o nome igual', () => {
+    const certo = outro('1000-001');
+    expect(escolherCandidato(NOME, CEP, [outro('1000-002'), certo, outro('1000-003')], true)).toEqual(certo);
+    const soCep = cand('Coisa', { cep: CEP, categoria: 'commercial' });
+    expect(escolherCandidato(NOME, CEP, [soCep], true)).toEqual(soCep);
+  });
+
+  it('C35: outro CEP e nome só contido no pedido: recusado', () => {
+    expect(escolherCandidato(NOME, CEP, [cand('Exemplo', { cep: '1000-002' })], true)).toBeNull();
   });
 });
 
