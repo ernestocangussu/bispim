@@ -49,7 +49,7 @@ jobs:
   tela-partes:
     name: tela ${{ matrix.parte }}/8
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +70,11 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.versao }}
+      # Só baixa, com prazo e troca de espelho; quem instala são os passos seguintes. Uma falha aqui não derruba o CI.
+      - name: Baixar dependências do sistema
+        env:
+          PRAZO_PRIMEIRA_S: '1' # Segundos. Normal: 90. Com 1, força a troca de espelho.
+        run: bash scripts/baixar-dependencias-ci.sh || echo "::warning::O preparo das dependências falhou; a instalação segue."
       - name: Instalar navegadores
         if: steps.cache-pw.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium webkit
