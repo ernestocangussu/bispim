@@ -206,10 +206,11 @@ export function SecaoLugares(props: Props) {
         } else if (!recusarNoCampo(codigo)) erro(mensagemDe(resultado));
         return;
       }
-      await terminar(t.adicionado(dados.nome, ondeEsta(dados.dias)));
       if (!vivo.current) return;
+      // Antes de reler: a pessoa já cola o próximo link enquanto a lista chega.
       setDiasDoForm([]);
       setGeracaoDoForm((g) => g + 1);
+      await terminar(t.adicionado(dados.nome, ondeEsta(dados.dias)));
     });
   }
 
