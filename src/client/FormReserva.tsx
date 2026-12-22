@@ -236,6 +236,9 @@ export function FormReserva({
 }: Props) {
   const id = useId();
   const [tipo, setTipo] = useState<TipoReserva>(reserva?.tipo ?? TIPOS_RESERVA[0]);
+  // O tipo de agora, para a resposta do link curto, que chega depois deste desenho.
+  const tipoAtual = useRef(tipo);
+  tipoAtual.current = tipo;
   const [titulo, setTitulo] = useState(reserva?.titulo ?? '');
   const [inicioData, setInicioData] = useState(reserva?.inicio.local.slice(0, 10) ?? '');
   const [inicioHora, setInicioHora] = useState(reserva?.inicio.local.slice(11, 16) ?? '');
@@ -262,6 +265,8 @@ export function FormReserva({
   const campoLink = useRef<HTMLInputElement>(null);
   // Nome que o link pôs no local: trocar o link o troca também, se a pessoa não mexeu nele.
   const localDoLink = useRef(localNoLink(mapsLink));
+  // Link curto lido com um tipo que não usa link na tela (C22): o local só é preenchido na volta a um tipo que usa.
+  const localPendente = useRef(false);
   // Link curto (F08, PR 2): o servidor o troca pelo link longo. Só a resposta do texto atual do campo vale.
   // 'esperando': a pessoa ainda pode estar digitando, e o pedido não saiu.
   const [leituraAberta, setLeituraAberta] = useState<'esperando' | 'lendo' | null>(null);
@@ -383,8 +388,13 @@ export function FormReserva({
         if (leitura !== leituraDoLink.current) return;
         setLeituraAberta(null);
         // O campo passa a mostrar o link longo, lido como um colado da barra do navegador.
-        esquecerRecusa();
         setMapsLink(link);
+        if (regraDoLink(tipoAtual.current) === 'nao_usa') {
+          // C22: a pessoa trocou para um voo, por exemplo: o nome do lugar não é a partida dele.
+          localPendente.current = true;
+          return;
+        }
+        esquecerRecusa();
         preencherLocal(link);
       },
       () => {
@@ -394,6 +404,17 @@ export function FormReserva({
         campoLink.current?.focus();
       },
     );
+  }
+
+  function mudarTipo(novo: TipoReserva) {
+    esquecerRecusa();
+    setCobrarTelefone(false);
+    setRecusaTelefone(false);
+    setTipo(novo);
+    if (localPendente.current && regraDoLink(novo) !== 'nao_usa') {
+      localPendente.current = false;
+      preencherLocal(mapsLink);
+    }
   }
 
   /** Dados conferidos, ou a mensagem do que está errado. */
@@ -561,16 +582,7 @@ export function FormReserva({
       </h3>
       <div className="dois-campos">
         <Rotulado rotulo={t.tipo}>
-          <select
-            data-testid="campo-tipo"
-            value={tipo}
-            onChange={(e) => {
-              esquecerRecusa();
-              setCobrarTelefone(false);
-              setRecusaTelefone(false);
-              setTipo(e.target.value as TipoReserva);
-            }}
-          >
+          <select data-testid="campo-tipo" value={tipo} onChange={(e) => mudarTipo(e.target.value as TipoReserva)}>
             {TIPOS_RESERVA.map((x) => (
               <option key={x} value={x}>
                 {textos.reservas.tipos[x]}

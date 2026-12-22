@@ -150,8 +150,8 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
       db,
       `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
          r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
-         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.maps_lugar AS mapsLugar, r.empresa, r.numero,
-         r.telefone,         r.atualizado_em AS versao, r.criado_por AS autorId,
+         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.maps_lugar AS mapsLugar,
+         r.empresa, r.numero, r.telefone, r.atualizado_em AS versao, r.criado_por AS autorId,
          u.name AS autorNome,
          ${ATIVO('r.criado_por')} AS autorAtivo
        FROM reserva r JOIN "user" u ON u.id = r.criado_por

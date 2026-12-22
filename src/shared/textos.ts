@@ -116,8 +116,8 @@ export const textos = {
     link_obrigatorio: 'Cole o link do lugar no Google Maps. Este tipo de reserva precisa dele.',
     link_invalido:
       'Este não é um link de lugar do Google Maps. Abra o lugar no Google Maps e copie o endereço da barra do navegador.',
-    link_curto:
-      'Este é o link curto do botão Compartilhar. Abra-o no navegador do computador e copie o endereço da barra.',
+    // Link curto sem id (C23): com id, o formulário o lê, e a falha é `link_curto_indisponivel`.
+    link_curto: 'O link está incompleto. Copie-o de novo no botão Compartilhar.',
     link_sem_lugar:
       'Este link não aponta para um lugar só. No Google Maps, clique no lugar e copie o endereço da barra do navegador.',
     link_nao_usado: 'Este tipo de reserva não usa o link do Google Maps. Atualize a página e tente de novo.',
