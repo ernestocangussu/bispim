@@ -70,6 +70,7 @@ export function FormLugar({
     nome,
     nomeMax: NOME_LUGAR_MAX,
     aoLerNome: mudarNome,
+    avisoSemLink: t.semLink,
   });
 
   const focarLink = useRef(linkMaps.focar);

@@ -527,6 +527,7 @@ export const textos = {
     gravouSemAtualizar: (feito: string) =>
       `${feito} Não foi possível atualizar os lugares: toque em Carregar lugares de novo.`,
     form: {
+      semLink: 'Cole o link do lugar no Google Maps.',
       titulo: 'Novo lugar',
       nome: 'Nome',
       salvar: 'Salvar lugar',

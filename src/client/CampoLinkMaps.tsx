@@ -42,6 +42,8 @@ interface Opcoes {
   nome: string;
   nomeMax: number;
   aoLerNome: (nome: string) => void;
+  /** Mensagem do campo obrigatório vazio, se a das reservas não serve. */
+  avisoSemLink?: string;
 }
 
 /** O que valia no campo quando o formulário foi enviado, para tratar a resposta da API. */
@@ -77,7 +79,7 @@ export interface LinkMaps {
   };
 }
 
-export function useLinkMaps({ conta, inicial, regra, nome, nomeMax, aoLerNome }: Opcoes): LinkMaps {
+export function useLinkMaps({ conta, inicial, regra, nome, nomeMax, aoLerNome, avisoSemLink }: Opcoes): LinkMaps {
   // A regra e o nome de agora, para a resposta do link curto, que chega depois deste desenho.
   const regraAtual = useRef(regra);
   regraAtual.current = regra;
@@ -222,7 +224,10 @@ export function useLinkMaps({ conta, inicial, regra, nome, nomeMax, aoLerNome }:
       texto,
       regra,
       lido,
-      erro: codigoDoErro && textos.errosApi[codigoDoErro],
+      erro:
+        codigoDoErro === 'link_obrigatorio' && avisoSemLink
+          ? avisoSemLink
+          : codigoDoErro && textos.errosApi[codigoDoErro],
       lendo: faltaLer && leituraAberta === 'lendo',
       mudar,
     },
