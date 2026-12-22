@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { textos } from '../shared/textos';
 import type { Reserva } from './api';
 import { DetalheReserva, nomeNaReserva, trajetoDe } from './DetalheReserva';
@@ -6,12 +6,14 @@ import { FILTROS, reservasPorTipo, type FiltroReservas } from './filtros';
 import { diaCurto } from './datas';
 import { horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
+import { LugaresNoIphone } from './LugaresNoIphone';
 import { abrirReserva, fecharReserva, useLocal } from './rota';
 import { RoteiroNoIphone, type MemoriaDoRoteiro } from './RoteiroNoIphone';
 import { Botao, seletorDe, useFoco, useTrava } from './ui';
-import { useReservas, type LeituraReservas } from './useReservas';
+import { useLugares, useReservas, type LeituraReservas } from './useReservas';
 
 const tr = textos.reservas;
+const tl = textos.lugares;
 
 function Linha({ reserva: r }: { reserva: Reserva }) {
   const trajeto = trajetoDe(r);
@@ -59,21 +61,26 @@ function Linha({ reserva: r }: { reserva: Reserva }) {
 
 interface Props extends LeituraReservas {
   /** A aba à vista. No Grupo, nada da lista aparece, mas ela e o que a pessoa escolheu nas outras continuam guardados. */
-  aba: 'roteiro' | 'reservas' | 'grupo';
+  aba: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
   viagem: { dataInicio: string; dataFim: string };
+  /** O que é só da leitura dos lugares; o resto é igual ao das reservas. */
+  leituraDosLugares: Pick<LeituraReservas, 'ref' | 'aoLer'>;
   /** A viagem está sendo lida: a aba à vista também a mostra. */
   lendoViagem: boolean;
 }
 
 /**
- * As reservas no iPhone, lidas uma vez para as duas abas: o Roteiro, dia a dia, e Reservas, por tipo e com filtros. O
- * detalhe abre pelo `?reserva=` do endereço. Só para ler: criar, editar, anexar e excluir são do computador.
+ * As reservas e os lugares no iPhone, lidos uma vez para as três abas: o Roteiro, dia a dia, Reservas, por tipo e com
+ * filtros, e Lugares. O detalhe da reserva abre pelo `?reserva=` do endereço. Só para ler: criar, editar, anexar e
+ * excluir são do computador.
  */
-export function ReservasNoIphone({ aba, viagem, lendoViagem, ...leitura }: Props) {
+export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, ...leitura }: Props) {
   const raiz = useRef<HTMLElement>(null);
   const pedirFoco = useFoco(raiz);
   const { ocupado, rodar } = useTrava();
   const { lista, falhou, desatualizada, lendo, reler } = useReservas(leitura);
+  const lugares = useLugares({ ...leitura, ...leituraDosLugares });
+  const lugaresVelhos = lugares.falhou || lugares.desatualizada;
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
   const [anterioresAbertos, setAnterioresAbertos] = useState(false);
   const tocado = useRef<MemoriaDoRoteiro['tocado']['current']>(null);
@@ -97,52 +104,71 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, ...leitura }: Props
       pedirFoco([seletorDe(`abrir-reserva-${de}`), seletorDe('titulo-viagem'), 'main']);
   }, [aberta, pedirFoco]);
 
-  const carregarDeNovo = (
+  /** Só as leituras que falharam. */
+  const carregarDeNovo = (reservas: boolean, osLugares: boolean) => (
     <Botao
       tipo="suave"
-      data-testid="carregar-reservas"
+      data-testid={reservas ? 'carregar-reservas' : 'carregar-lugares'}
       ocupado={ocupado}
       onClick={() =>
         void rodar(async () => {
-          await reler();
+          await Promise.all([reservas && reler(), osLugares && lugares.reler()]);
         })
       }
     >
-      {tr.carregarDeNovo}
+      {reservas ? tr.carregarDeNovo : tl.carregarDeNovo}
     </Botao>
   );
 
+  const avisoDeVelha = (reservas: boolean, osLugares: boolean) =>
+    (reservas || osLugares) && (
+      <div role="status" className="cartao pilha-curta">
+        <p>{textos.viagem.desatualizada}</p>
+        {carregarDeNovo(reservas, osLugares)}
+      </div>
+    );
+
+  /** A lista ainda não está na tela: a caminho, ou a primeira leitura falhou. */
+  const semLista = (falha: boolean, t: { naoCarregou: string; carregando: string }, botao: ReactNode) =>
+    falha ? (
+      <div className="pilha-curta">
+        <p>{t.naoCarregou}</p>
+        {botao}
+      </div>
+    ) : (
+      <p className="leve">{t.carregando}</p>
+    );
+
   function conteudo() {
-    if (!lista) {
-      return falhou ? (
-        <div className="pilha-curta">
-          <p>{tr.naoCarregou}</p>
-          {carregarDeNovo}
-        </div>
-      ) : (
-        <p className="leve">{tr.carregando}</p>
+    if (aba === 'lugares') {
+      if (!lugares.lista) return semLista(lugares.falhou, tl, carregarDeNovo(false, true));
+      return (
+        <>
+          {avisoDeVelha(false, lugaresVelhos)}
+          <LugaresNoIphone viagem={viagem} lugares={lugares.lista} />
+        </>
       );
     }
+    const noRoteiro = aba === 'roteiro';
+    if (!lista) return semLista(falhou, tr, carregarDeNovo(true, noRoteiro && lugaresVelhos));
+    // Sem reservas, só os lugares dizem se a viagem está vazia.
+    if (noRoteiro && lista.length === 0 && !lugares.lista && !lugares.falhou) return semLista(false, tl, null);
     const grupos = aba === 'reservas' ? reservasPorTipo(lista, filtro) : [];
     return (
       <>
-        {desatualizada && (
-          <div role="status" className="cartao pilha-curta">
-            <p>{textos.viagem.desatualizada}</p>
-            {carregarDeNovo}
-          </div>
-        )}
-        {lista.length === 0 ? (
+        {avisoDeVelha(desatualizada, noRoteiro && lugaresVelhos)}
+        {lista.length === 0 && !(noRoteiro && lugares.lista?.length) ? (
           <div className="nada">
             <Icone nome="tickets" />
             <p className="nada-titulo">{tr.nenhuma}</p>
             <p>{tr.criadasNoComputador}</p>
           </div>
-        ) : aba === 'roteiro' ? (
+        ) : noRoteiro ? (
           <RoteiroNoIphone
             viagem={viagem}
             usuarioId={leitura.conta}
             reservas={lista}
+            lugares={lugares.lista}
             memoria={{ anterioresAbertos, abrirAnteriores: () => setAnterioresAbertos(true), tocado }}
           />
         ) : (
@@ -187,14 +213,14 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, ...leitura }: Props
 
   return (
     <>
-      {/* Só a aba à vista existe na página: as duas mostram as mesmas reservas. */}
+      {/* Só a aba à vista existe na página: elas mostram as mesmas reservas e os mesmos lugares. */}
       {aba !== 'grupo' && (
         <section
           key={aba}
           ref={raiz}
           data-testid={aba}
           aria-label={textos.viagem.secoes[aba]}
-          aria-busy={lendoViagem || lendo || undefined}
+          aria-busy={lendoViagem || (aba !== 'lugares' && lendo) || (aba !== 'reservas' && lugares.lendo) || undefined}
           className={aba === 'roteiro' ? 'roteiro' : 'pilha lista-reservas'}
         >
           {conteudo()}

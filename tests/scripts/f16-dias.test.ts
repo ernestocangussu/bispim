@@ -24,11 +24,25 @@ interface Dia {
   numero: number | null;
   reservas: Reserva[];
   hospedagens: Reserva[];
+  /** F10, PR 2: os lugares do dia. */
+  lugares: Lugar[];
+}
+/** F10: um lugar como a API o devolve. */
+interface Lugar {
+  id: string;
+  nome: string;
+  mapsLink: string;
+  ponto: { lat: number; lng: number } | null;
+  lugarMaps: string | null;
+  dias: string[];
+  criadoPor: { id: string; nome: string; ativo: boolean };
+  podeEditar: boolean;
+  podeExcluir: boolean;
 }
 // Caminho numa variável: o tsconfig dos testes de scripts não aceita o código da tela, e o TypeScript não o segue assim.
 const CAMINHO = new URL('../../src/client/roteiro.ts', import.meta.url).href;
 const { diasDoRoteiro, contagem, aSeguir } = (await import(CAMINHO)) as {
-  diasDoRoteiro(viagem: Viagem, reservas: Reserva[], hoje: string): Dia[];
+  diasDoRoteiro(viagem: Viagem, reservas: Reserva[], hoje: string, lugares?: Lugar[]): Dia[];
   contagem(viagem: Viagem, hoje: string): unknown;
   aSeguir(viagem: Viagem, reservas: Reserva[], usuarioId: string, agora: number, hoje: string): Reserva | null;
 };
@@ -66,6 +80,20 @@ const seguidas = (de: string, n: number) =>
   Array.from({ length: n }, (_, i) => new Date(Date.parse(`${de}T00:00Z`) + i * 864e5).toISOString().slice(0, 10));
 
 const JAN = v('2027-01-07', '2027-01-11');
+const lugar = (id: string, ...dias: string[]): Lugar => ({
+  id,
+  nome: id,
+  mapsLink: 'https://maps.google.com/?q=0,0',
+  ponto: { lat: 0, lng: 0 },
+  lugarMaps: null,
+  dias,
+  criadoPor: { id: 'ana', nome: 'Ana', ativo: true },
+  podeEditar: true,
+  podeExcluir: true,
+});
+/** Cada dia numa linha: "dia número | reservas | lugares". */
+const comLugares = (dias: Dia[]) =>
+  dias.map((d) => `${d.dia} ${d.numero ?? '-'} | ${ids(d.reservas).join()} | ${d.lugares.map((l) => l.id).join()}`);
 const HOTEL = r('hotel', 'hospedagem', p('2027-01-07T15:00'), p('2027-01-11T11:00'));
 
 for (const [tz, deslocamento] of [
@@ -228,6 +256,55 @@ for (const [tz, deslocamento] of [
           expect(d.map((x) => x.dia)).toEqual(dias);
           expect(d.map((x) => x.numero)).toEqual(dias.map((_, i) => i + 1));
         });
+
+      it('F10 C15: o lugar aparece em cada um dos seus dias, na ordem recebida; o sem dia, em nenhum; reservas à parte', () => {
+        const museu = r('museu', 'evento', p('2027-01-08T10:00'));
+        const ls = [lugar('z', '2027-01-08', '2027-01-10'), lugar('solto'), lugar('a', '2027-01-08')];
+        const copia = structuredClone(ls);
+        expect(comLugares(diasDoRoteiro(JAN, [museu], '2027-01-01', ls))).toEqual([
+          '2027-01-07 1 |  | ',
+          '2027-01-08 2 | museu | z,a',
+          '2027-01-09 3 |  | ',
+          '2027-01-10 4 |  | z',
+          '2027-01-11 5 |  | ',
+        ]);
+        expect(ls, 'a lista recebida não muda').toEqual(copia);
+      });
+
+      it('F10 C15: dia fora da viagem que só tem lugar aparece em ordem e sem número, junto dos que têm reserva', () => {
+        const ls = [lugar('l', '2027-01-05', '2027-01-14', '2027-01-15')];
+        const rs = [r('volta', 'traslado', p('2027-01-14T09:00'))];
+        expect(comLugares(diasDoRoteiro(v('2027-01-07', '2027-01-08'), rs, '2027-01-07', ls))).toEqual([
+          '2027-01-05 - |  | l',
+          '2027-01-07 1 |  | ',
+          '2027-01-08 2 |  | ',
+          '2027-01-14 - | volta | l',
+          '2027-01-15 - |  | l',
+        ]);
+      });
+
+      it('F10 C16: viagem só com lugares tem todos os dias; sem a lista, ou só com lugares sem dia, os dias não mudam', () => {
+        const curta = v('2027-01-07', '2027-01-08');
+        expect(comLugares(diasDoRoteiro(curta, [], '2026-12-01', [lugar('l', '2027-01-08')]))).toEqual([
+          '2027-01-07 1 |  | ',
+          '2027-01-08 2 |  | l',
+        ]);
+        const vazios = ['2027-01-07 1 |  | ', '2027-01-08 2 |  | '];
+        expect(comLugares(diasDoRoteiro(curta, [], '2026-12-01'))).toEqual(vazios);
+        expect(comLugares(diasDoRoteiro(curta, [], '2026-12-01', [lugar('solto')]))).toEqual(vazios);
+      });
+
+      it('F10 C15: com mais de 60 dias, o dia que só tem lugar também aparece, com o número certo', () => {
+        const datas = seguidas('2027-01-01', 61);
+        const viagem = v(datas[0]!, datas[60]!);
+        const ls = [lugar('l', '2027-01-20', '2027-03-10')];
+        expect(comLugares(diasDoRoteiro(viagem, [HOTEL], '2026-12-31', ls))).toEqual([
+          '2027-01-07 7 | hotel | ',
+          '2027-01-11 11 |  | ',
+          '2027-01-20 20 |  | l',
+          '2027-03-10 - |  | l',
+        ]);
+      });
 
       it('Hospedagem que atravessa o ano', () => {
         const h = r('h', 'hospedagem', p('2026-12-30T15:00'), p('2027-01-01T11:00'));

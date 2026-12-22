@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { flushSync } from 'react-dom';
 import { diasEntre, diaTodo } from '../shared/reserva';
 import { textos } from '../shared/textos';
-import type { Reserva } from './api';
+import type { Lugar, Reserva } from './api';
 import { diaCurto, diaPorExtenso, hojeLocal, semanaCurta, tempoAte } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { horaComSigla, horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
+import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
 import { aSeguir, diasDoRoteiro, type DiaDoRoteiro } from './roteiro';
 import { Botao, useMensagens } from './ui';
@@ -38,6 +39,15 @@ interface PropsFaixa {
   /** Põe o dia na tela, se ele está entre os anteriores. */
   aoEscolher: (dia: string) => void;
 }
+
+const rotuloNaFaixa = ({ reservas, lugares }: DiaDoRoteiro) =>
+  reservas.length === 0
+    ? lugares.length === 0
+      ? tr.semReservas
+      : tr.comLugares
+    : lugares.length === 0
+      ? tr.comReservas
+      : tr.comReservasELugares;
 
 /** Um botão por dia. Guarda o dia à vista só aqui: rolar não redesenha a lista. */
 function Faixa({ dias, primeiro, lista, tocado, aoEscolher }: PropsFaixa) {
@@ -103,21 +113,24 @@ function Faixa({ dias, primeiro, lista, tocado, aoEscolher }: PropsFaixa) {
 
   return (
     <nav ref={el} aria-label={tr.faixa} className="faixa">
-      {dias.map(({ dia, reservas }) => (
-        <button
-          key={dia}
-          type="button"
-          tabIndex={0}
-          data-testid={`faixa-${dia}`}
-          aria-current={dia === aVista ? 'true' : undefined}
-          aria-label={(reservas.length > 0 ? tr.comReservas : tr.semReservas)(diaPorExtenso(dia))}
-          onClick={() => irPara(dia)}
-        >
-          <span>{semanaCurta(dia)}</span>
-          <b>{Number(dia.slice(8))}</b>
-          {reservas.length > 0 && <i />}
-        </button>
-      ))}
+      {dias.map((d) => {
+        const { dia, reservas, lugares } = d;
+        return (
+          <button
+            key={dia}
+            type="button"
+            tabIndex={0}
+            data-testid={`faixa-${dia}`}
+            aria-current={dia === aVista ? 'true' : undefined}
+            aria-label={rotuloNaFaixa(d)(diaPorExtenso(dia))}
+            onClick={() => irPara(dia)}
+          >
+            <span>{semanaCurta(dia)}</span>
+            <b>{Number(dia.slice(8))}</b>
+            {(reservas.length > 0 || lugares.length > 0) && <i />}
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -204,7 +217,15 @@ function textoDaHospedagem(r: Reserva, dia: string): string {
   return diaTodo(r.fim.local) ? tr.saidaNoDia(r.titulo) : tr.saidaAs(r.titulo, horaComSigla(r.fim));
 }
 
-function Dia({ dia: d, total, hoje }: { dia: DiaDoRoteiro; total: number; hoje: string }) {
+interface PropsDia {
+  dia: DiaDoRoteiro;
+  total: number;
+  hoje: string;
+  /** Os lugares da viagem são conhecidos: sem eles, não dá para dizer que não há nada no dia. */
+  lugaresLidos: boolean;
+}
+
+function Dia({ dia: d, total, hoje, lugaresLidos }: PropsDia) {
   const id = `titulo-dia-${d.dia}`;
   const posicao = d.numero !== null && tr.diaDeTotal(d.numero, total).join('');
   return (
@@ -231,14 +252,22 @@ function Dia({ dia: d, total, hoje }: { dia: DiaDoRoteiro; total: number; hoje: 
           })}
         </ul>
       )}
-      {d.reservas.length > 0 ? (
+      {d.reservas.length > 0 && (
         <ul className="dia-reservas">
           {d.reservas.map((r) => (
             <Cartao key={r.id} reserva={r} />
           ))}
         </ul>
-      ) : (
-        <p className="dia-livre">{tr.nadaNoDia}</p>
+      )}
+      {d.lugares.length > 0 && (
+        <ul data-testid={`lugares-do-dia-${d.dia}`} aria-label={textos.lugares.titulo} className="grupo linhas">
+          {d.lugares.map((l) => (
+            <LinhaDoLugar key={l.id} lugar={l} dia={d.dia} />
+          ))}
+        </ul>
+      )}
+      {d.reservas.length === 0 && d.lugares.length === 0 && (
+        <p className="dia-livre">{lugaresLidos ? tr.nadaNoDia : tr.semReservasNoDia}</p>
       )}
     </section>
   );
@@ -249,24 +278,36 @@ function Dia({ dia: d, total, hoje }: { dia: DiaDoRoteiro; total: number; hoje: 
 interface Props {
   viagem: { dataInicio: string; dataFim: string };
   usuarioId: string;
-  /** Pelo menos uma. */
   reservas: Reserva[];
+  /** null: ainda não lidos, ou a leitura falhou. */
+  lugares: Lugar[] | null;
   memoria: MemoriaDoRoteiro;
 }
 
 /** A viagem dia a dia, só para ler. Com ela em andamento, começa em hoje, e os dias anteriores abrem num toque. */
-export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, memoria }: Props) {
+export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, memoria }: Props) {
   const agora = useAgora();
   const hoje = hojeLocal(agora);
   const lista = useRef<HTMLDivElement>(null);
   const { anterioresAbertos, abrirAnteriores, tocado } = memoria;
 
-  const dias = diasDoRoteiro(v, reservas, hoje);
+  const dias = diasDoRoteiro(v, reservas, hoje, lugares ?? []);
   const fecha = !anterioresAbertos && v.dataInicio <= hoje && hoje <= v.dataFim;
   const naTela = fecha ? dias.filter((d) => d.dia >= hoje) : dias;
   const anteriores = dias.length - naTela.length;
   const proxima = aSeguir(v, reservas, usuarioId, agora, hoje);
   const total = diasEntre(v.dataInicio, v.dataFim) + 1;
+
+  // Viagem com mais de 60 dias, sem reservas e só com lugares sem dia.
+  if (naTela.length === 0) {
+    return (
+      <div className="nada">
+        <Icone nome="route" />
+        <p className="nada-titulo">{tr.semDias}</p>
+        <p>{tr.lugaresNaAba}</p>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -299,7 +340,7 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, memoria }: Pro
       )}
       <div ref={lista} className="dias">
         {naTela.map((d) => (
-          <Dia key={d.dia} dia={d} total={total} hoje={hoje} />
+          <Dia key={d.dia} dia={d} total={total} hoje={hoje} lugaresLidos={lugares !== null} />
         ))}
       </div>
     </>

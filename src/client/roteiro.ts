@@ -1,6 +1,6 @@
 // Contas de datas da viagem, sem React. "Hoje" é sempre o dia do aparelho (AAAA-MM-DD), que quem chama informa.
 import { diasEntre, diaTodo } from '../shared/reserva';
-import type { PontaReserva, Reserva, ResumoViagem, Viagem } from './api';
+import type { Lugar, PontaReserva, Reserva, ResumoViagem, Viagem } from './api';
 import { agruparPorDia } from './horarioReserva';
 
 /**
@@ -37,16 +37,18 @@ export interface DiaDoRoteiro {
   reservas: Reserva[];
   /** Hospedagens que começaram antes e terminam neste dia ou depois. */
   hospedagens: Reserva[];
+  /** Os lugares postos neste dia, na ordem recebida. */
+  lugares: Lugar[];
 }
 
 /**
- * Todos os dias da viagem, mais os de fora dela em que começa uma reserva ou acaba uma hospedagem. Com mais de 60 dias de
- * viagem, só os dias assim e, com ela em andamento, hoje.
+ * Todos os dias da viagem, mais os de fora dela em que começa uma reserva, acaba uma hospedagem ou há um lugar. Com mais
+ * de 60 dias de viagem, só os dias assim e, com ela em andamento, hoje: pode não haver nenhum.
  */
-export function diasDoRoteiro(viagem: Datas, reservas: Reserva[], hoje: string): DiaDoRoteiro[] {
+export function diasDoRoteiro(viagem: Datas, reservas: Reserva[], hoje: string, lugares: Lugar[] = []): DiaDoRoteiro[] {
   const porDia = new Map(agruparPorDia(reservas).map((g) => [g.dia, g.reservas]));
   const comSaida = reservas.flatMap((r) => (r.tipo === 'hospedagem' && r.fim ? [{ r, saida: diaDe(r.fim) }] : []));
-  const dias = new Set([...porDia.keys(), ...comSaida.map((h) => h.saida)]);
+  const dias = new Set([...porDia.keys(), ...comSaida.map((h) => h.saida), ...lugares.flatMap((l) => l.dias)]);
   const total = diasEntre(viagem.dataInicio, viagem.dataFim) + 1;
   if (total <= DIAS_MAX) for (let i = 0; i < total; i++) dias.add(somarDias(viagem.dataInicio, i));
   else if (emAndamento(viagem, hoje)) dias.add(hoje);
@@ -57,6 +59,7 @@ export function diasDoRoteiro(viagem: Datas, reservas: Reserva[], hoje: string):
       numero: emAndamento(viagem, dia) ? diasEntre(viagem.dataInicio, dia) + 1 : null,
       reservas: [...doDia.filter((r) => diaTodo(r.inicio.local)), ...doDia.filter((r) => !diaTodo(r.inicio.local))],
       hospedagens: comSaida.filter((h) => diaDe(h.r.inicio) < dia && dia <= h.saida).map((h) => h.r),
+      lugares: lugares.filter((l) => l.dias.includes(dia)),
     };
   });
 }

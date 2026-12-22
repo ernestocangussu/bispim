@@ -857,8 +857,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       ) : (
         <ReservasNoIphone
           ref={reservas}
-          // No iPhone, os lugares ainda não têm aba.
-          aba={secao === 'lugares' ? 'reservas' : secao}
+          aba={secao}
+          leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
           viagem={v}
           lendoViagem={lendo > 0 || relendoTudo}
           viagemId={id}

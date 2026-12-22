@@ -10,7 +10,7 @@ export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
 
 export type Rota =
   | { tipo: 'inicio' }
-  | { tipo: 'viagem'; id: string; secao: Exclude<Secao, 'roteiro' | 'lugares'> }
+  | { tipo: 'viagem'; id: string; secao: Exclude<Secao, 'roteiro'> }
   | { tipo: 'admin' }
   | { tipo: 'admin-nova' }
   | { tipo: 'admin-viagem'; id: string; secao: Secao };
@@ -37,7 +37,7 @@ export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin
 export const secaoNoComputador = (secao: Secao) => (secao === 'lugares' || secao === 'grupo' ? secao : 'reservas');
 
 const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies Secao[];
-const ABAS: readonly string[] = ['reservas', 'grupo'] satisfies Secao[];
+const ABAS: readonly string[] = ['reservas', 'lugares', 'grupo'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
 
@@ -50,7 +50,7 @@ export function interpretar(caminho: string): Rota {
       return {
         tipo: 'viagem',
         id: decodeURIComponent(partes[1]!),
-        secao: (partes[2] ?? 'geral') as Exclude<Secao, 'roteiro' | 'lugares'>,
+        secao: (partes[2] ?? 'geral') as Exclude<Secao, 'roteiro'>,
       };
     }
     if (partes[0] === 'admin') {
