@@ -247,6 +247,8 @@ export class MundoF03 extends Mundo {
       mapsLink: r.mapsLink,
       ponto: r.ponto,
       lugarMaps: r.lugarMaps,
+      // F10, PR 3: a tela não usa; nulo, como na API sem a busca ligada.
+      pontoAproximado: null,
       empresa: r.empresa ?? null,
       numero: r.numero ?? null,
       telefone: r.telefone ?? null,

@@ -32,6 +32,8 @@ it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites;
 
   // Volta ao esquema da 0001.
   for (const c of [
+    // F10, PR 3 (0010): a fila da busca do ponto; as colunas osm_* saem com as tabelas delas.
+    'DROP TABLE busca_osm',
     // F10 (0009): lugares e os dias deles, que apontam para a viagem.
     'DROP TABLE lugar_dia',
     'DROP TABLE lugar',

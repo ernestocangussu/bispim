@@ -95,6 +95,15 @@ describe('Banco: migração 0009', () => {
       c('maps_link', 'text'),
       c('maps_lugar', 'text', 0),
       c('nome', 'text'),
+      // PR 3 (0010): o ponto aproximado e o tipo achados pela busca.
+      c('osm_em', 'integer', 0),
+      c('osm_estado', 'text', 0),
+      c('osm_lat', 'real', 0),
+      c('osm_lng', 'real', 0),
+      c('osm_ref', 'text', 0),
+      c('osm_tentativas', 'integer'),
+      c('osm_tipo', 'text', 0),
+      c('osm_wikidata', 'text', 0),
       c('viagem_id', 'text'),
     ]);
     expect((await colunas('lugar_dia')).map((x) => [x.name, x.tipo, Number(x.pk) > 0])).toEqual([
@@ -135,6 +144,9 @@ describe('C1 a C4: adicionar', () => {
       mapsLink: link,
       ponto: PINO,
       lugarMaps: null,
+      // PR 3: nulos até a busca achar (aqui ela está desligada, sem chave).
+      pontoAproximado: null,
+      tipoLugar: null,
       dias: [],
       criadoPor: { id: c.criador.id, nome: 'Criador', ativo: true },
       podeEditar: true,

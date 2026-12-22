@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { ESTADOS_F16 } from './f16-estados';
 import { rolagem } from './f16-apoio';
-import { contrastes } from './f16-contraste';
+import { contrastes, contrastesForaDaBarra } from './f16-contraste';
 import { expect, test } from './helpers';
 import { esperarParada } from './f16-navegar';
 
@@ -22,7 +22,7 @@ test.describe('C9: contraste', () => {
         const { width } = page.viewportSize()!;
         await page.setViewportSize({ width, height: 1600 });
         await estado.abrir(page);
-        const medidas = await contrastes(page);
+        const medidas = await contrastesForaDaBarra(page);
         expect(medidas.length, 'textos e ícones medidos').toBeGreaterThanOrEqual(3);
         const ruins = medidas.filter((m) => m.ratio < m.minimo);
         expect([
@@ -62,6 +62,32 @@ test.describe('C9: contraste', () => {
     const ruins = (await contrastes(page)).filter((m) => m.ratio < m.minimo).map((m) => m.o);
     expect(ruins).toContain('Férias na praia');
     expect(ruins).toContain('ícone em Opções da viagem');
+  });
+
+  test('C9/P269: controle: um texto apagado que começa atrás da barra de abas é medido acima dela, e acusado', async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name === 'desktop', 'a barra de abas é do iPhone');
+    const { width } = page.viewportSize()!;
+    await page.setViewportSize({ width, height: 1600 });
+    await ESTADOS_F16.find((e) => e.nome.includes('Roteiro com lugares de nomes longos'))!.abrir(page);
+    // O link que estiver mais perto do vão embaixo da barra vai para lá, na mesma altura em que o P269 apareceu.
+    const levar = (cor: string) =>
+      page.evaluate((cor) => {
+        const alvos = [...document.querySelectorAll<HTMLElement>('[data-testid="ver-no-maps"]')];
+        const e = alvos.find((x) => x.getBoundingClientRect().top > 1000)!;
+        const falta = innerHeight - 20 - e.getBoundingClientRect().bottom;
+        document.querySelector<HTMLElement>('[data-testid="roteiro"]')!.style.paddingTop = `${falta}px`;
+        e.style.color = cor;
+        for (const x of e.querySelectorAll<HTMLElement>('*')) x.style.color = cor;
+      }, cor);
+    await levar('#b0b0b0');
+    const ruins = (await contrastesForaDaBarra(page)).filter((m) => m.ratio < m.minimo);
+    expect(ruins.map((m) => m.o)).toContain('Ver no Google Maps');
+    expect(
+      ruins.every((m) => m.fundo === 'rgb(255,255,255)'),
+      JSON.stringify(ruins),
+    ).toBe(true);
   });
 
   test('C9: controle: o mesmo cinza (3,9:1) é acusado no texto comum, e não no de peso 600 nem no de 24 px', async ({
