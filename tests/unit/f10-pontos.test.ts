@@ -33,9 +33,10 @@ afterEach(() => void vi.restoreAllMocks());
 
 // ---------- Geoapify falsa ----------
 interface Pedido {
-  qual: 'busca' | 'vizinhos';
+  /** `endereco`: o pedido do endereço (P277), que se distingue da busca pelo nome por `limit=1`. */
+  qual: 'endereco' | 'busca' | 'vizinhos';
   url: URL;
-  /** O `text` do pedido 1. */
+  /** O `text` do pedido do endereço ou do pedido 1. */
   texto: string;
   cabecalhos: Headers;
   inicio: number;
@@ -50,7 +51,7 @@ function geoapify(responder: Responder = achar): Pedido[] {
     const url = new URL(req ? req.url : String(entrada));
     if (url.origin !== FALSO) throw new Error(`pedido para fora: ${url.origin}`);
     const p: Pedido = {
-      qual: url.pathname === '/v2/places' ? 'vizinhos' : 'busca',
+      qual: url.pathname === '/v2/places' ? 'vizinhos' : url.searchParams.get('limit') === '1' ? 'endereco' : 'busca',
       url,
       texto: url.searchParams.get('text') ?? '',
       cabecalhos: new Headers(init?.headers ?? req?.headers),
@@ -97,21 +98,23 @@ const vizinhos = (...marcas: Record<string, unknown>[]) => ({
     properties: { datasource: { raw: { osm_id: 123 + i, osm_type: 'w', ...raw } } },
   })),
 });
-const nada = (p: Pedido) => (p.qual === 'busca' ? { results: [] } : { features: [] });
-/** Acha qualquer nome pedido, e um museu com cada nome usado aqui. */
+const nada = (p: Pedido) => (p.qual === 'vizinhos' ? { features: [] } : { results: [] });
+/** Acha qualquer nome pedido, e um museu com cada nome usado aqui; pelo endereço, nada. */
 const achar: Responder = (p) =>
-  p.qual === 'busca'
-    ? resultado(p.texto.split(',')[0]!)
-    : vizinhos(
-        ...['Museu Inventado', 'Museu Novo', ...Array.from({ length: 12 }, (_, i) => `Museu ${i}`)].map((name) => ({
-          name,
-          tourism: 'museum',
-          wikidata: 'Q123',
-        })),
-      );
+  p.qual === 'endereco'
+    ? { results: [] }
+    : p.qual === 'busca'
+      ? resultado(p.texto.split(',')[0]!)
+      : vizinhos(
+          ...['Museu Inventado', 'Museu Novo', ...Array.from({ length: 12 }, (_, i) => `Museu ${i}`)].map((name) => ({
+            name,
+            tourism: 'museum',
+            wikidata: 'Q123',
+          })),
+        );
 
 // ---------- Banco ----------
-/** Solta a fila, como se os 20 s da vez tivessem passado. */
+/** Solta a fila, como se os 25 s da vez tivessem passado. */
 const liberar = () => env.DB.prepare('UPDATE busca_osm SET ate = 0').run();
 const fila = () =>
   env.DB.prepare('SELECT * FROM busca_osm')
@@ -149,7 +152,9 @@ const ultimaTentativaHa = (id: string, ms: number) =>
 // ---------- Cena ----------
 let proximo = 0x2000;
 const idNovo = () => `0x${(proximo++).toString(16)}:0x2`;
-const texto = (nome: string) => `${nome}, Rua Fictícia 10, 1000-001 Lisboa, Portugal`;
+/** Sem número: só a busca pelo nome. Com número e CEP, o pedido do endereço vem antes (C28b). */
+const texto = (nome: string) => `${nome}, Rua Fictícia, 1000-001 Lisboa, Portugal`;
+const comNumero = (nome: string) => `${nome}, Rua Fictícia 10, 1000-001 Lisboa, Portugal`;
 const compartilhar = (t: string) =>
   `https://maps.google.com/?q=${encodeURIComponent(t).replaceAll('%20', '+')}&ftid=${idNovo()}`;
 const barra = (nome: string) => linkDoLugar(nome, 12.3456, -45.6789).replace('0x0:0x0', idNovo());
@@ -433,6 +438,163 @@ describe('C24: não achou, falhou ou está desligada', () => {
   });
 });
 
+describe('C28b (P277): o endereço antes do nome', () => {
+  const PREDIO = { lat: 38.75432, lng: -9.17654 };
+  /** O prédio do endereço pedido, com outro nome: é o da loja ao lado, e não pode valer para nada. */
+  const predio = (extra: Record<string, unknown> = {}) =>
+    resultado('Loja Vizinha', {
+      result_type: 'building',
+      category: null,
+      housenumber: '10',
+      lat: PREDIO.lat,
+      lon: PREDIO.lng,
+      ...extra,
+    });
+  const comPredio =
+    (resposta: unknown): Responder =>
+    (p, sinal) =>
+      p.qual === 'endereco' ? resposta : achar(p, sinal);
+
+  it('C28b: lugar: endereço aceito dá o ponto, sem buscar pelo nome; o tipo sai do nome pedido, não do nome do resultado', async () => {
+    const c = await cena();
+    const id = await lugar(c, compartilhar(comNumero('Museu Inventado')), 'Passeio de domingo');
+    const pedidos = geoapify((p) =>
+      p.qual === 'vizinhos'
+        ? vizinhos({ name: 'Loja Vizinha', shop: 'books' }, { name: 'Museu Inventado', tourism: 'museum' })
+        : predio(),
+    );
+    const antes = await um(c.leitor, c.viagem, id);
+    expect(await um(c.leitor, c.viagem, id)).toEqual({ ...antes, pontoAproximado: PREDIO, tipoLugar: 'museu' });
+    expect(antes.ponto).toBeNull();
+    expect(await colunas('lugar', id)).toMatchObject({ osm_estado: 'achou', osm_ref: 'W124' });
+
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco', 'vizinhos']);
+    const [endereco, perto] = pedidos as [Pedido, Pedido];
+    expect(endereco.url.pathname).toBe('/v1/geocode/search');
+    expect(Object.fromEntries(endereco.url.searchParams)).toMatchObject({
+      text: 'Rua Fictícia 10, 1000-001 Lisboa, Portugal',
+      lang: 'pt',
+      limit: '1',
+      format: 'json',
+      apiKey: CHAVE,
+    });
+    expect(perto.url.searchParams.get('filter')).toBe(`circle:${PREDIO.lng},${PREDIO.lat},150`);
+    await liberar();
+    await ler(c.leitor, c.viagem);
+    expect(pedidos, 'não busca de novo').toHaveLength(2);
+  });
+
+  it('C28b: reserva: endereço aceito dá o ponto num pedido só, e a versao não muda', async () => {
+    const c = await cena();
+    const id = await reserva(c, comNumero('Pousada Inventada'));
+    const pedidos = geoapify(comPredio(predio()));
+    const antes = await um(c.leitor, c.viagem, id, 'reservas');
+    expect(await um(c.leitor, c.viagem, id, 'reservas')).toEqual({ ...antes, pontoAproximado: PREDIO });
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco']);
+  });
+
+  it.each([
+    ['nenhum resultado', { results: [] }],
+    ['outro CEP', predio({ postcode: '1000-002' })],
+    ['outro número', predio({ housenumber: '12' })],
+    ['sem número', predio({ housenumber: undefined })],
+    ['rua', predio({ result_type: 'street' })],
+  ])('C28b: endereço recusado (%s): busca pelo nome, no lugar e na reserva', async (_, resposta) => {
+    const c = await cena();
+    const doLugar = await lugar(c, compartilhar(comNumero('Museu Inventado')));
+    const daReserva = await reserva(c, comNumero('Pousada Inventada'));
+    const pedidos = geoapify(comPredio(resposta));
+    await ler(c.leitor, c.viagem);
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco', 'busca', 'vizinhos', 'endereco', 'busca']);
+    expect(pedidos[1]!.texto).toBe('Museu Inventado, 1000-001 Lisboa');
+    expect(await um(c.leitor, c.viagem, doLugar)).toMatchObject({ pontoAproximado: PONTO, tipoLugar: 'museu' });
+    expect(await um(c.leitor, c.viagem, daReserva, 'reservas')).toMatchObject({ pontoAproximado: PONTO });
+  });
+
+  it('C28b: endereço recusado e nome que não serve: nao_achou, e não busca de novo', async () => {
+    const c = await cena();
+    const id = await lugar(c, compartilhar(comNumero('Museu Inventado')));
+    const pedidos = geoapify(nada);
+    await ler(c.leitor, c.viagem);
+    expect(await colunas('lugar', id)).toMatchObject({ osm_estado: 'nao_achou', osm_lat: null });
+    await liberar();
+    await ler(c.leitor, c.viagem);
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco', 'busca']);
+  });
+
+  const falhas: [string, () => unknown][] = [
+    ...[401, 429, 500].map((s): [string, () => unknown] => [
+      `status ${s}`,
+      () => Response.json(predio(), { status: s }),
+    ]),
+    ['resposta ilegível', () => new Response('<html>')],
+    [
+      'erro de rede',
+      () => {
+        throw new TypeError('Network connection lost.');
+      },
+    ],
+  ];
+  it.each(falhas)(
+    'C28b: o pedido do endereço falha (%s): pendente, com uma tentativa, sem buscar pelo nome, e a vez termina ali',
+    async (_, falhar) => {
+      for (const tabela of ['lugar', 'reserva'] as const) {
+        const c = await cena();
+        const criar = (nome: string) =>
+          tabela === 'lugar' ? lugar(c, compartilhar(comNumero(nome))) : reserva(c, comNumero(nome));
+        const ids = [await criar('Museu Inventado'), await criar('Museu Novo')];
+        const pedidos = geoapify((p, sinal) => (p.qual === 'endereco' ? falhar() : achar(p, sinal)));
+        await ler(c.leitor, c.viagem, tabela === 'lugar' ? 'lugares' : 'reservas');
+        expect(
+          pedidos.map((p) => p.qual),
+          tabela,
+        ).toEqual(['endereco']);
+        const linhas = await Promise.all(ids.map((id) => colunas(tabela, id)));
+        linhas.sort((a, b) => a.osm_tentativas - b.osm_tentativas);
+        expect(linhas, tabela).toEqual([
+          VAZIAS,
+          { ...VAZIAS, osm_em: expect.any(Number) as number, osm_tentativas: 1 },
+        ]);
+        await liberar();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  it('C28b: endereço recusado e a busca pelo nome falha: uma tentativa só, e nada gravado', async () => {
+    const c = await cena();
+    const id = await lugar(c, compartilhar(comNumero('Museu Inventado')));
+    const pedidos = geoapify((p) => (p.qual === 'endereco' ? { results: [] } : new Response(null, { status: 503 })));
+    await ler(c.leitor, c.viagem);
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco', 'busca']);
+    expect(await colunas('lugar', id)).toEqual({ ...VAZIAS, osm_em: expect.any(Number) as number, osm_tentativas: 1 });
+  });
+
+  it.each([
+    ['sem número', texto('Museu Inventado')],
+    ['número só no CEP repetido', 'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal'],
+    ['sem CEP', 'Museu Inventado, Rua Fictícia 10, Lisboa, Portugal'],
+    ['só o nome', 'Museu Inventado'],
+  ])('C28b: %s: nenhum pedido de endereço, no lugar e na reserva', async (_, t) => {
+    const c = await cena();
+    const doLugar = await lugar(c, compartilhar(t));
+    const daReserva = await reserva(c, t);
+    const pedidos = geoapify();
+    await ler(c.leitor, c.viagem);
+    expect(pedidos.map((p) => p.qual)).toEqual(['busca', 'vizinhos', 'busca']);
+    expect(await um(c.leitor, c.viagem, doLugar)).toMatchObject({ pontoAproximado: PONTO });
+    expect(await um(c.leitor, c.viagem, daReserva, 'reservas')).toMatchObject({ pontoAproximado: PONTO });
+  });
+
+  it('C28b: com pino, nenhum pedido de endereço, mesmo com número e CEP no texto', async () => {
+    const c = await cena();
+    await lugar(c, barra(comNumero('Museu Inventado')));
+    const pedidos = geoapify();
+    await ler(c.leitor, c.viagem);
+    expect(pedidos.map((p) => p.qual)).toEqual(['vizinhos']);
+  });
+});
+
 describe('C25: a resposta não espera a busca', () => {
   it('C25: com o serviço sem responder, listar e salvar terminam antes de ele responder, com a mesma resposta', async () => {
     const c = await cena();
@@ -532,7 +694,7 @@ describe('C26: fila única', () => {
     await rodada();
     const primeira = pedidos.length;
     expect(primeira, 'uma vez só: os 2 lugares de uma das viagens').toBe(4);
-    // Sem esperar os 20 s: se a fila já soltou, o intervalo continua valendo entre uma vez e a outra.
+    // Sem esperar os 25 s: se a fila já soltou, o intervalo continua valendo entre uma vez e a outra.
     await rodada();
     await liberar();
     await new Promise((ok) => setTimeout(ok, 500));
@@ -546,7 +708,16 @@ describe('C26: fila única', () => {
     expect(pedidos).toHaveLength(8);
   });
 
-  it('C26: a trava está no banco: com a vez de outro em curso, ninguém busca; vencida, busca e empurra uns 20 s', async () => {
+  it('C26 e C28b: os três pedidos de um lugar (endereço recusado, nome, vizinhos), um por vez, com 0,5 s entre eles', async () => {
+    const c = await cena();
+    for (const i of [0, 1]) await lugar(c, compartilhar(comNumero(`Museu ${i}`)));
+    const pedidos = geoapify((p) => (p.qual === 'endereco' ? { results: [] } : achar(p, null)));
+    await Promise.all([ler(c.leitor, c.viagem), ler(c.leitor, c.viagem, 'reservas')]);
+    expect(pedidos.map((p) => p.qual)).toEqual(['endereco', 'busca', 'vizinhos', 'endereco', 'busca', 'vizinhos']);
+    conferirFila(pedidos);
+  });
+
+  it('C26: a trava está no banco: com a vez de outro em curso, ninguém busca; vencida, busca e empurra 25 s', async () => {
     const c = await cena();
     await lugar(c, compartilhar(texto('Museu Inventado')));
     const pedidos = geoapify();
@@ -566,8 +737,8 @@ describe('C26: fila única', () => {
       return achar(p, null);
     });
     await ler(c.leitor, c.viagem);
-    expect(durante - agora).toBeGreaterThan(19_000);
-    expect(durante - agora).toBeLessThan(22_000);
+    expect(durante - agora).toBeGreaterThan(24_000);
+    expect(durante - agora).toBeLessThan(27_000);
   });
 
   it('Restrições: leitura sem nada pendente não escreve nada', async () => {
@@ -745,47 +916,54 @@ describe('API: campos novos e a chave', () => {
     await lugar(c, barra('Museu Novo'));
   });
 
-  it('C32: a chave e o endereço do pedido não aparecem em log nem em resposta, com sucesso ou com qualquer falha', async () => {
-    const c = await cena();
-    const id = await lugar(c, compartilhar(texto('Museu Inventado')));
-    const registro: string[] = [];
-    const emTexto = (x: unknown): string =>
-      x instanceof Error
-        ? `${x.name} ${x.message} ${x.stack} ${emTexto(x.cause)}`
-        : typeof x === 'object' && x !== null
-          ? JSON.stringify(x)
-          : String(x);
-    const casos: [string, Responder][] = [
-      [
-        'erro de rede com o endereço na mensagem',
-        (p) => {
-          throw new TypeError(`fetch failed: ${p.url.href}`, { cause: new Error(p.url.href) });
-        },
-      ],
-      ['401 com a chave no corpo', () => Response.json({ message: `Invalid apiKey ${CHAVE}` }, { status: 401 })],
-      ['ilegível', () => new Response(`<html>${CHAVE}`)],
-      ['sucesso', achar],
-    ];
-    for (const [nome, responder] of casos) {
-      const pedidos = geoapify(responder);
-      for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const)
-        vi.spyOn(console, m).mockImplementation((...a: unknown[]) => void registro.push(a.map(emTexto).join(' ')));
-      await liberar();
-      await env.DB.prepare('UPDATE lugar SET osm_em = NULL, osm_tentativas = 0 WHERE id = ?').bind(id).run();
-      const respostas = [];
-      for (const rota of ['lugares', 'reservas']) respostas.push(await c.leitor.pedir('GET', `${V(c.viagem)}/${rota}`));
-      vi.restoreAllMocks();
-      expect(pedidos.length, nome).toBeGreaterThan(0);
-      for (const p of pedidos) expect(p.url.href, 'a chave foi usada').toContain(CHAVE);
-      for (const r of respostas) {
-        const tudo = r.texto + JSON.stringify([...r.cabecalhos]);
-        expect(tudo, nome).not.toContain(CHAVE);
-        expect(tudo, nome).not.toContain('geoapify');
+  it.each([
+    ['busca pelo nome', texto],
+    ['busca pelo endereço', comNumero],
+  ])(
+    'C32: a chave e o endereço do pedido não aparecem em log nem em resposta, com sucesso ou com qualquer falha: %s',
+    async (_, montar) => {
+      const c = await cena();
+      const id = await lugar(c, compartilhar(montar('Museu Inventado')));
+      const registro: string[] = [];
+      const emTexto = (x: unknown): string =>
+        x instanceof Error
+          ? `${x.name} ${x.message} ${x.stack} ${emTexto(x.cause)}`
+          : typeof x === 'object' && x !== null
+            ? JSON.stringify(x)
+            : String(x);
+      const casos: [string, Responder][] = [
+        [
+          'erro de rede com o endereço na mensagem',
+          (p) => {
+            throw new TypeError(`fetch failed: ${p.url.href}`, { cause: new Error(p.url.href) });
+          },
+        ],
+        ['401 com a chave no corpo', () => Response.json({ message: `Invalid apiKey ${CHAVE}` }, { status: 401 })],
+        ['ilegível', () => new Response(`<html>${CHAVE}`)],
+        ['sucesso', achar],
+      ];
+      for (const [nome, responder] of casos) {
+        const pedidos = geoapify(responder);
+        for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const)
+          vi.spyOn(console, m).mockImplementation((...a: unknown[]) => void registro.push(a.map(emTexto).join(' ')));
+        await liberar();
+        await env.DB.prepare('UPDATE lugar SET osm_em = NULL, osm_tentativas = 0 WHERE id = ?').bind(id).run();
+        const respostas = [];
+        for (const rota of ['lugares', 'reservas'])
+          respostas.push(await c.leitor.pedir('GET', `${V(c.viagem)}/${rota}`));
+        vi.restoreAllMocks();
+        expect(pedidos.length, nome).toBeGreaterThan(0);
+        for (const p of pedidos) expect(p.url.href, 'a chave foi usada').toContain(CHAVE);
+        for (const r of respostas) {
+          const tudo = r.texto + JSON.stringify([...r.cabecalhos]);
+          expect(tudo, nome).not.toContain(CHAVE);
+          expect(tudo, nome).not.toContain('geoapify');
+        }
+        expect(
+          registro.filter((l) => l.includes(CHAVE) || l.includes('geoapify.falso')),
+          nome,
+        ).toEqual([]);
       }
-      expect(
-        registro.filter((l) => l.includes(CHAVE) || l.includes('geoapify.falso')),
-        nome,
-      ).toEqual([]);
-    }
-  });
+    },
+  );
 });

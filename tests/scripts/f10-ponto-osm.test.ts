@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { escolherCandidato, escolherVizinho, partesDoTexto, tipoDoLugar } from '../../src/shared/ponto-osm';
+import {
+  escolherCandidato,
+  escolherEndereco,
+  escolherVizinho,
+  partesDoTexto,
+  tipoDoLugar,
+} from '../../src/shared/ponto-osm';
 
-// F10, PR 3, C28: as quatro funções puras da Interface, e a configuração que mantém os testes longe da Geoapify (C32).
+// F10, PR 3, C28: as cinco funções puras da Interface, e a configuração que mantém os testes longe da Geoapify (C32).
+// A amostra gravada (56 lugares e 12 filiais) está em tests/scripts/f10-ponto-amostra.test.ts.
 // Só pontos turísticos famosos e nomes inventados; coordenadas aproximadas. Busca e API: tests/unit/f10-pontos.test.ts.
 
 type Candidato = Parameters<typeof escolherCandidato>[2][number];
@@ -65,16 +72,138 @@ describe('C28: partesDoTexto', () => {
   });
 
   it('C28: um pedaço só depois do nome não é tratado como país', () => {
-    expect(partesDoTexto('Café Exemplo, Lisboa')).toEqual({ nome: 'Café Exemplo', cidade: 'Lisboa', cep: null });
+    expect(partesDoTexto('Café Exemplo, Lisboa')).toEqual({
+      nome: 'Café Exemplo',
+      cidade: 'Lisboa',
+      cep: null,
+      endereco: null,
+    });
   });
 
   it('Borda: sem vírgula: cidade vazia e CEP null; sem CEP: null', () => {
-    expect(partesDoTexto('Museu Inventado')).toEqual({ nome: 'Museu Inventado', cidade: '', cep: null });
+    expect(partesDoTexto('Museu Inventado')).toEqual({
+      nome: 'Museu Inventado',
+      cidade: '',
+      cep: null,
+      endereco: null,
+    });
     expect(partesDoTexto('Café Exemplo, Rua Fictícia 10, Lisboa, Portugal')).toEqual({
       nome: 'Café Exemplo',
       cidade: 'Lisboa',
       cep: null,
+      endereco: null,
     });
+  });
+
+  it('C28 (P277): endereco: tudo depois da primeira vírgula, com o país, quando há CEP e número fora dele', () => {
+    for (const [texto, endereco] of [
+      [DISHOOM, "12 Upper St Martin's Ln, London WC2H 9FB, Reino Unido"],
+      [COLISEU, 'Piazza del Colosseo, 1, 00184 Roma RM, Itália'],
+      [PORTUGAL, 'Rua Fictícia 10, 1000-001 Lisboa, Portugal'],
+      [
+        'Museu Inventado, Rua Fictícia, 10 - Centro, Rio de Janeiro - RJ, 20000-001, Brasil',
+        'Rua Fictícia, 10 - Centro, Rio de Janeiro - RJ, 20000-001, Brasil',
+      ],
+      ['Café Exemplo, Rua Fictícia 1 H, 1000-001 Lisboa, Portugal', 'Rua Fictícia 1 H, 1000-001 Lisboa, Portugal'],
+    ] as const)
+      expect(partesDoTexto(texto).endereco, texto).toBe(endereco);
+  });
+
+  it('C28 (P277): endereco null: sem número, número só no CEP ou só no nome, sem CEP, sem vírgula', () => {
+    for (const texto of [
+      BRITANICO,
+      LUXEMBURGO,
+      CRISTO,
+      'Museu Inventado, Rua Fictícia s/nº, 1000-001 Lisboa, Portugal',
+      // O CEP escrito duas vezes continua sendo só o CEP.
+      'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal',
+      'Museu 25, Rua Fictícia, 1000-001 Lisboa, Portugal',
+      'Museu Inventado, Rua Fictícia 10, Lisboa, Portugal',
+      'Museu Inventado 10',
+    ])
+      expect(partesDoTexto(texto).endereco, texto).toBeNull();
+  });
+});
+
+describe('C28 (P277): escolherEndereco', () => {
+  type CandidatoEndereco = Parameters<typeof escolherEndereco>[2][number];
+  const end = (numero: string | null, extra: Partial<CandidatoEndereco> = {}): CandidatoEndereco => ({
+    edificio: true,
+    numero,
+    cep: '1000-001',
+    lat: 1.5,
+    lng: 2.5,
+    ...extra,
+  });
+  const rua = (numero: string) => `Rua Fictícia ${numero}, 1000-001 Lisboa, Portugal`;
+  const aceita = (endereco: string, numero: string | null, cep = '1000-001') =>
+    escolherEndereco(endereco, cep, [end(numero, { cep })]) !== null;
+
+  it('C28: edifício com o mesmo CEP e o mesmo número: aceito, e devolvido como veio', () => {
+    const certo = end('10');
+    expect(escolherEndereco(rua('10'), '1000-001', [certo])).toEqual(certo);
+  });
+
+  it('C28: o CEP é comparado sem espaço nem hífen; outro CEP: null', () => {
+    const [pt, uk] = [end('10', { cep: '1000001' }), end('12', { cep: 'WC2H9FB' })];
+    expect(escolherEndereco(rua('10'), '1000-001', [pt])).toEqual(pt);
+    expect(escolherEndereco(partesDoTexto(DISHOOM).endereco!, 'WC2H 9FB', [uk])).toEqual(uk);
+    expect(escolherEndereco(rua('10'), '1000-001', [end('10', { cep: '1000-002' })])).toBeNull();
+  });
+
+  it.each([
+    ['49-51', '50', true],
+    ['49-51', '49', true],
+    ['49-51', '51', true],
+    ['49-51', '52', false],
+    ['49-51', '48', false],
+    ['197', '197-199', true],
+    ['198', '197-199', true],
+    ['200', '197-199', false],
+    ['17', '17-18', true],
+    ['17-19', '18-22', true],
+    ['17-19', '20-22', false],
+  ])('C28: faixa: "%s" no texto e "%s" no resultado: %s', (texto, numero, esperado) => {
+    expect(aceita(rua(texto), numero)).toBe(esperado);
+  });
+
+  it.each([
+    ['12A', '12', true],
+    ['12', '12A', true],
+    ['12A', '12B', true],
+    ['12A', '13A', false],
+    ['1 H', '1', true],
+    ['1', '10', false],
+    ['10', '101', false],
+    ['101', '10', false],
+  ])('C28: letra e número inteiro: "%s" no texto e "%s" no resultado: %s', (texto, numero, esperado) => {
+    expect(aceita(rua(texto), numero)).toBe(esperado);
+  });
+
+  it('C28: número que só existe no CEP não conta, nem como faixa', () => {
+    for (const numero of ['1000', '1', '001', '500', '1000-001'])
+      expect(aceita('Praça Fictícia, 1000-001 Lisboa, Portugal', numero), numero).toBe(false);
+    for (const numero of ['2', '9'])
+      expect(aceita('Rua Fictícia, London WC2H 9FB, Reino Unido', numero, 'WC2H 9FB'), numero).toBe(false);
+    expect(aceita('Rua Fictícia, 75006 Paris, França', '75006', '75006')).toBe(false);
+    // Com número de rua, o do CEP continua sem contar.
+    expect(aceita(rua('10'), '1000')).toBe(false);
+  });
+
+  it('C28: sem número ou sem CEP, de um lado ou do outro: null', () => {
+    expect(escolherEndereco(rua('10'), '1000-001', [end(null)])).toBeNull();
+    expect(escolherEndereco('Rua Fictícia, 1000-001 Lisboa, Portugal', '1000-001', [end('10')])).toBeNull();
+    expect(escolherEndereco(rua('10'), '1000-001', [end('10', { cep: null })])).toBeNull();
+    expect(escolherEndereco(rua('10'), null, [end('10')])).toBeNull();
+    expect(escolherEndereco('Rua Fictícia 10, Lisboa, Portugal', null, [end('10', { cep: null })])).toBeNull();
+  });
+
+  it('C28: o que não é edifício nem estabelecimento não serve; vale o primeiro que serve; lista vazia: null', () => {
+    const naoEdificio = end('10', { edificio: false });
+    expect(escolherEndereco(rua('10'), '1000-001', [naoEdificio])).toBeNull();
+    const [a, b] = [end('10', { lat: 3.5 }), end('10', { lat: 4.5 })];
+    expect(escolherEndereco(rua('10'), '1000-001', [naoEdificio, end('11'), a, b])).toEqual(a);
+    expect(escolherEndereco(rua('10'), '1000-001', [])).toBeNull();
   });
 });
 
@@ -136,6 +265,16 @@ describe('C28: escolherCandidato', () => {
       expect(escolherCandidato(`${nome} Inventado`, '75006', [loja]), nome).toBeNull();
     // Controle: sem palavra de tipo, o mesmo candidato serve.
     expect(escolherCandidato('Coisa Inventada', '75006', [loja])).toEqual(loja);
+  });
+
+  it('C28 (P273): só o CEP bate e a categoria veio vazia: a trava de tipo recusa', () => {
+    const vazia = cand('Coisa', { cep: '75006', categoria: '' });
+    for (const nome of ['Museu', 'Jardim', 'Parque', 'Igreja', 'Catedral', 'Basílica'])
+      expect(escolherCandidato(`${nome} Inventado`, '75006', [vazia]), nome).toBeNull();
+    // Controles: sem palavra de tipo, ou com o nome igual, a categoria vazia serve.
+    expect(escolherCandidato('Coisa Inventada', '75006', [vazia])).toEqual(vazia);
+    const igual = cand('Museu Inventado', { cep: '75006', categoria: '' });
+    expect(escolherCandidato('Museu Inventado', '75006', [vazia, igual])).toEqual(igual);
   });
 
   it('C28: recusa a loja "Galerias" de outro país no lugar das Galerias Lafayette', () => {
@@ -227,6 +366,24 @@ describe('C28: tipoDoLugar', () => {
   ] as [string | null, Record<string, string[]>][])('C28: %s', (tipo, marcas) => {
     for (const [chave, valores] of Object.entries(marcas))
       for (const valor of valores) expect(tipoDoLugar({ [chave]: valor }), `${chave}=${valor}`).toBe(tipo);
+  });
+
+  it.each([
+    ['museu', { tourism: 'museum', amenity: 'cafe', shop: 'gift', historic: 'building' }],
+    ['hotel', { tourism: 'hotel', amenity: 'restaurant' }],
+    ['hotel', { tourism: 'hotel', shop: 'bakery', historic: 'building' }],
+    ['restaurante', { amenity: 'restaurant', historic: 'building' }],
+    ['restaurante', { amenity: 'restaurant', shop: 'pastry' }],
+    ['restaurante', { amenity: 'pub', tourism: 'attraction' }],
+    ['cafe', { amenity: 'cafe', shop: 'deli' }],
+    ['cafe', { shop: 'pastry', tourism: 'attraction' }],
+    ['loja', { shop: 'department_store', tourism: 'attraction' }],
+    ['loja', { amenity: 'marketplace', leisure: 'garden' }],
+    ['parque', { leisure: 'park', tourism: 'attraction', historic: 'yes' }],
+  ] as [string, Record<string, string>][])('C28 (P273): marcas de dois tipos: %s em %j', (tipo, marcas) => {
+    expect(tipoDoLugar(marcas)).toBe(tipo);
+    // A ordem em que as marcas chegam não importa.
+    expect(tipoDoLugar(Object.fromEntries(Object.entries(marcas).reverse()))).toBe(tipo);
   });
 
   it('C28: sem marcas: null; marcas que não dizem o tipo não atrapalham', () => {
