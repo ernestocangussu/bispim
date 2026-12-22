@@ -33,6 +33,8 @@ export interface ReservaSim {
   /** F08: o link do Google Maps e o pino lido dele. */
   mapsLink: string | null;
   ponto: { lat: number; lng: number } | null;
+  /** F08, PR 2: nome e endereço do lugar da busca (link sem coordenadas); com ele, `ponto` é null. */
+  lugarMaps: string | null;
   /** F17, PR 1: campos de transporte. */
   empresa: string | null;
   numero: string | null;
@@ -139,12 +141,23 @@ export const SEM_LINK = ['voo', 'trem', 'onibus', 'traslado'];
 /** Link da barra de endereço do Google Maps, com o centro da tela (`@`) longe do pino (`!3d…!4d…`). */
 export const linkDoLugar = (nome: string, lat: number, lng: number) =>
   `https://www.google.com/maps/place/${encodeURIComponent(nome).replaceAll('%20', '+')}/@${lat + 0.002},${lng - 0.002},17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d${lat}!4d${lng}!16s%2Fg%2F1?entry=ttu`;
+type LidoDoLink = Pick<ReservaSim, 'ponto' | 'lugarMaps'>;
 /** Leitura do servidor simulado, independente da do app: só o que os testes de tela usam. */
-function pontoDe(link: string): { lat: number; lng: number } | string {
+function lidoDe(link: string): LidoDoLink | string {
   if (/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(link)) return 'link_curto';
+  // F08, PR 2: o link longo do botão Compartilhar (maps.google.com?q=…), de pino solto ou de lugar da busca (com ftid).
+  if (/^https:\/\/maps\.google\.com\/?\?/.test(link)) {
+    const p = new URL(link).searchParams;
+    const texto = p.get('q')?.trim() ?? '';
+    const [, lat, lng] = /^(-?[\d.]+),(-?[\d.]+)$/.exec(texto) ?? [];
+    if (lat && lng) return { ponto: { lat: +lat, lng: +lng }, lugarMaps: null };
+    return texto && p.get('ftid') ? { ponto: null, lugarMaps: texto } : 'link_sem_lugar';
+  }
   if (!/^https:\/\/(www\.|maps\.)?google\.com(\.br)?\/maps/.test(link)) return 'link_invalido';
   const pino = [...link.matchAll(/!3d(-?[\d.]+)!4d(-?[\d.]+)/g)].at(-1);
-  return pino && !link.includes('/maps/dir/') ? { lat: +pino[1]!, lng: +pino[2]! } : 'link_sem_lugar';
+  return pino && !link.includes('/maps/dir/')
+    ? { ponto: { lat: +pino[1]!, lng: +pino[2]! }, lugarMaps: null }
+    : 'link_sem_lugar';
 }
 
 export class MundoF03 extends Mundo {
@@ -157,6 +170,7 @@ export class MundoF03 extends Mundo {
     o: Partial<Omit<ReservaSim, 'inicio' | 'fim'>> & { inicio: Ponta; fim?: Ponta },
   ) {
     const ponta = (p: Ponta) => ({ ...p, utc: utcDe(p.local, p.fuso) as number });
+    const lido = o.mapsLink ? (lidoDe(o.mapsLink) as LidoDoLink) : null;
     const r: ReservaSim = {
       id: o.id ?? randomUUID(),
       viagemId: v.id,
@@ -170,7 +184,8 @@ export class MundoF03 extends Mundo {
       localizador: o.localizador ?? null,
       detalhes: o.detalhes ?? null,
       mapsLink: o.mapsLink ?? null,
-      ponto: o.ponto ?? (o.mapsLink ? (pontoDe(o.mapsLink) as { lat: number; lng: number }) : null),
+      ponto: o.ponto ?? lido?.ponto ?? null,
+      lugarMaps: o.lugarMaps ?? lido?.lugarMaps ?? null,
       empresa: o.empresa ?? null,
       numero: o.numero ?? null,
       telefone: o.telefone ?? null,
@@ -231,6 +246,7 @@ export class MundoF03 extends Mundo {
       detalhes: r.detalhes,
       mapsLink: r.mapsLink,
       ponto: r.ponto,
+      lugarMaps: r.lugarMaps,
       empresa: r.empresa ?? null,
       numero: r.numero ?? null,
       telefone: r.telefone ?? null,
@@ -312,9 +328,9 @@ export class MundoF03 extends Mundo {
         x.mapsLink = null;
       }
       if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
-      const ponto = x.mapsLink ? pontoDe(x.mapsLink) : null;
-      if (typeof ponto === 'string') return erro(400, ponto);
-      x.ponto = ponto;
+      const lido = x.mapsLink ? lidoDe(x.mapsLink) : { ponto: null, lugarMaps: null };
+      if (typeof lido === 'string') return erro(400, lido);
+      Object.assign(x, { ponto: lido.ponto, lugarMaps: lido.lugarMaps });
       return null;
     };
     if (novo) {
@@ -395,6 +411,7 @@ export class MundoF03 extends Mundo {
         detalhes: null,
         mapsLink: null,
         ponto: null,
+        lugarMaps: null,
         empresa: null,
         numero: null,
         telefone: null,

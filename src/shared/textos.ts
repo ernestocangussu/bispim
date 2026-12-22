@@ -121,6 +121,9 @@ export const textos = {
     link_sem_lugar:
       'Este link não aponta para um lugar só. No Google Maps, clique no lugar e copie o endereço da barra do navegador.',
     link_nao_usado: 'Este tipo de reserva não usa o link do Google Maps. Atualize a página e tente de novo.',
+    // Link curto (F08, PR 2): o encurtador não respondeu como esperado.
+    link_curto_indisponivel:
+      'Não deu para ler este link agora. Abra o lugar no Google Maps pelo navegador e copie o endereço da barra.',
     // Transporte (F17).
     campo_nao_usado: 'Este tipo de reserva não usa um dos campos enviados. Atualize a página e tente de novo.',
     // Edição simultânea (F17, PR 3): nada foi gravado.
@@ -399,7 +402,8 @@ export const textos = {
       telefone: 'Telefone',
       mapsLink: 'Link do Google Maps',
       mapsLinkOpcional: 'Link do Google Maps (opcional)',
-      mapsLinkAjuda: 'Abra o lugar no Google Maps e copie o endereço da barra do navegador.',
+      mapsLinkAjuda: 'Cole o link do lugar no Google Maps: o da barra do navegador ou o do botão Compartilhar',
+      lendoLink: 'Lendo o link…',
       lugarLido: (nome: string) => `Lugar no link: ${nome}`,
       pontoLido: 'O link tem o ponto do mapa, sem o nome do lugar.',
       localizador: 'Localizador',

@@ -128,7 +128,7 @@ test.describe('Computador: o campo do link', () => {
       await expect(campo(page), tipo).toBeVisible();
     }
     await expect(page.getByTestId('form-reserva')).toContainText(
-      'Abra o lugar no Google Maps e copie o endereço da barra do navegador',
+      'Cole o link do lugar no Google Maps: o da barra do navegador ou o do botão Compartilhar',
     );
     for (const tipo of SEM_LINK) {
       await page.getByTestId('campo-tipo').selectOption(tipo);

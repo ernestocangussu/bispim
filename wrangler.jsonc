@@ -48,7 +48,14 @@
   // (2 unidades cada, de 400), divididas com o teste (15). Testes e CI trocam o endereço por um servidor falso.
   // A chave AERODATABOX_KEY é segredo opcional, como DONO_ID: `wrangler secret put AERODATABOX_KEY`, um por ambiente.
   // Sem ela, a busca responde 503 e a pessoa preenche à mão.
-  "vars": { "ANEXOS_MAX_MB": 600, "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com", "VOO_BUSCAS_MES": 180 },
+  // Link curto do Google Maps (F08, PR 2): encurtador seguido por POST /api/maps/link-longo. Testes e CI trocam o
+  // endereço por um servidor falso.
+  "vars": {
+    "ANEXOS_MAX_MB": 600,
+    "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
+    "VOO_BUSCAS_MES": 180,
+    "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
+  },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
   "ratelimits": [
@@ -96,7 +103,12 @@
       ],
       // Namespace "bispim-anexos-teste".
       "kv_namespaces": [{ "binding": "ANEXOS", "id": "0d9a3c3fb118498d9fd8e38c14e1277a" }],
-      "vars": { "ANEXOS_MAX_MB": 150, "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com", "VOO_BUSCAS_MES": 15 },
+      "vars": {
+        "ANEXOS_MAX_MB": 150,
+        "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
+        "VOO_BUSCAS_MES": 15,
+        "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
+      },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [
         {

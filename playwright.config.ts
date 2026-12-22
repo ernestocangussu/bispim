@@ -10,10 +10,11 @@ import { prepararData } from './tests/e2e/i01-data.ts';
 // O WebKit do Playwright não simula passkey. Os fluxos com passkey (F00: C1–C5, C7, bordas)
 // rodam no projeto `chromium-passkey`, com autenticador virtual via CDP (WebAuthn).
 //
-// Servidores: sem BASE_URL, o Playwright sobe três: dois do app, cada um com build e banco D1 local próprios, recriados a cada vez, e um falso:
+// Servidores: sem BASE_URL, o Playwright sobe quatro: dois do app, cada um com build e banco D1 local próprios, recriados a cada vez, e dois falsos:
 // - `npm run e2e:server`, na 8787: build de produção (dist/client, .wrangler/e2e-state). É o baseURL dos testes;
 // - `npm run e2e:server:teste`, na 8788: build do ambiente de teste (dist/client-teste, .wrangler/e2e-state-teste).
 // - `node tests/e2e/aerodatabox-falso.ts`, na 8790: AeroDataBox falsa da busca de voo (F17), com respostas por número.
+// - `node tests/e2e/encurtador-falso.ts`, na 8791: encurtador falso do Google Maps (F08, PR 2), com respostas por id.
 // Com BASE_URL definido, usa o servidor indicado (e os testes que leem o banco são pulados).
 
 /**
@@ -74,6 +75,8 @@ export default defineConfig({
         servidor('npm run e2e:server:teste', 8788),
         // F17: AeroDataBox falsa, para onde os dois servidores do app apontam (AERODATABOX_URL); nunca a API real.
         servidor('node tests/e2e/aerodatabox-falso.ts', 8790),
+        // F08, PR 2: encurtador falso do Google Maps (ENCURTADOR_MAPS_URL); nunca o do Google.
+        servidor('node tests/e2e/encurtador-falso.ts', 8791),
       ],
   projects: [
     // Ordem: preparo → (iPhone, desktop, chromium-passkey em paralelo) → chromium-passkey-banco (serial).

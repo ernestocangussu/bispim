@@ -70,11 +70,15 @@ export interface Ponta {
   utc: number;
 }
 
-/** Link do Google Maps e o ponto lido dele pelo servidor. */
+/**
+ * Link do Google Maps e o que o servidor leu dele: o ponto ou, no lugar escolhido na busca (F08, PR 2), o texto do
+ * lugar, sem ponto. Os quatro são gravados juntos.
+ */
 export interface Lugar {
   link: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
+  lugar: string | null;
 }
 
 export interface DadosReserva {
@@ -112,6 +116,7 @@ interface LinhaReserva {
   mapsLink: string | null;
   lat: number | null;
   lng: number | null;
+  mapsLugar: string | null;
   empresa: string | null;
   numero: string | null;
   telefone: string | null;
@@ -145,8 +150,8 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
       db,
       `SELECT r.id, r.tipo, r.titulo, r.inicio_local AS inicioLocal, r.inicio_fuso AS inicioFuso,
          r.inicio_utc AS inicioUtc, r.fim_local AS fimLocal, r.fim_fuso AS fimFuso, r.fim_utc AS fimUtc, r.origem,
-         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.empresa, r.numero, r.telefone,
-         r.atualizado_em AS versao, r.criado_por AS autorId,
+         r.destino, r.localizador, r.detalhes, r.maps_link AS mapsLink, r.lat, r.lng, r.maps_lugar AS mapsLugar, r.empresa, r.numero,
+         r.telefone,         r.atualizado_em AS versao, r.criado_por AS autorId,
          u.name AS autorNome,
          ${ATIVO('r.criado_por')} AS autorAtivo
        FROM reserva r JOIN "user" u ON u.id = r.criado_por
@@ -198,6 +203,7 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
     detalhes: r.detalhes,
     mapsLink: r.mapsLink,
     ponto: r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null,
+    lugarMaps: r.mapsLugar,
     empresa: r.empresa,
     numero: r.numero,
     telefone: r.telefone,
@@ -241,6 +247,7 @@ export async function criarReserva(
     dados.empresa,
     dados.numero,
     dados.telefone,
+    lugar?.lugar,
   ];
   const RESERVAS = `(SELECT count(*) FROM reserva WHERE viagem_id = ?1)`;
   const [leitura, criada] = await db.batch([
@@ -249,8 +256,8 @@ export async function criarReserva(
       db,
       `INSERT INTO reserva (id, viagem_id, criado_por, tipo, titulo, inicio_local, inicio_fuso, inicio_utc, fim_local,
          fim_fuso, fim_utc, origem, destino, localizador, detalhes, maps_link, lat, lng, empresa, numero, telefone,
-         criado_em, atualizado_em)
-       SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+         maps_lugar, criado_em, atualizado_em)
+       SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
          ${AGORA}, ${AGORA}
        WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX} AND ${PESSOAS_OK}`,
       valores,
@@ -332,11 +339,16 @@ export async function editarReserva(
     novoFim = valor(utc);
     sets.push(`fim_local = ${valor(local)}`, `fim_fuso = ${valor(fuso)}`, `fim_utc = ${novoFim}`);
   }
-  // Trocar para um tipo que não usa link apaga o link e o ponto, mesmo que o pedido não os cite.
+  // Trocar para um tipo que não usa link apaga o link, o ponto e o lugar, mesmo que o pedido não os cite.
   const lugar = edicao.tipo && regraDoLink(edicao.tipo) === 'nao_usa' ? null : edicao.lugar;
-  if (lugar === null) sets.push('maps_link = NULL', 'lat = NULL', 'lng = NULL');
+  if (lugar === null) sets.push('maps_link = NULL', 'lat = NULL', 'lng = NULL', 'maps_lugar = NULL');
   else if (lugar) {
-    sets.push(`maps_link = ${valor(lugar.link)}`, `lat = ${valor(lugar.lat)}`, `lng = ${valor(lugar.lng)}`);
+    sets.push(
+      `maps_link = ${valor(lugar.link)}`,
+      `lat = ${valor(lugar.lat)}`,
+      `lng = ${valor(lugar.lng)}`,
+      `maps_lugar = ${valor(lugar.lugar)}`,
+    );
   }
   // O tipo e o link que vão ficar: os do pedido ou os gravados. Como em DATAS_OK, o UPDATE não muda a resposta.
   const TIPO = edicao.tipo ? valor(edicao.tipo) : 'r.tipo';
