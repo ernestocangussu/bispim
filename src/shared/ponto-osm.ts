@@ -99,8 +99,9 @@ const contido = (nomes: string[], palavras: Set<string>) =>
 /** Sozinha, não diz qual é o lugar: "Torre" não é a "Torre de Londres". */
 const GENERICAS = new Set(
   (
-    'torre museu hotel cafe restaurante igreja catedral parque jardim mercado loja bar ' +
-    'tower museum park garden market church the'
+    'torre museu hotel cafe restaurante igreja catedral parque jardim mercado loja bar casa palacio basilica estacao ' +
+    'ponte praca galeria livraria tower museum park garden market church house palace station bridge square gallery ' +
+    'bookshop cathedral restaurant shop the'
   ).split(' '),
 );
 
@@ -148,7 +149,8 @@ const VIA_OU_LIMITE =
 
 /**
  * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida. Com `enderecoRecusado` (a busca
- * pelo endereço não achou o prédio), só serve o mesmo CEP: outra filial da rede tem o mesmo nome.
+ * pelo endereço não achou o prédio), o de outro CEP só serve se for o único com o nome igual: vários são filiais de uma
+ * rede.
  */
 export function escolherCandidato(
   nome: string,
@@ -160,13 +162,15 @@ export function escolherCandidato(
   const palavras = new Set(pedido.split(' '));
   const grupo = GRUPO_DO_COMECO.get(pedido.split(' ')[0]!);
   const cepPedido = cep && cepJunto(cep);
+  const temNomeIgual = (c: Candidato) => normais(c.nomes).includes(pedido);
+  const unico = enderecoRecusado && candidatos.filter(temNomeIgual).length === 1;
   let reserva: Candidato | null = null;
   for (const c of candidatos) {
     const nomes = normais(c.nomes);
     const igual = nomes.includes(pedido);
     const cepDele = c.cep && cepJunto(c.cep);
     const mesmoCep = !!cepPedido && cepPedido === cepDele;
-    if (enderecoRecusado && !mesmoCep) continue;
+    if (enderecoRecusado && !mesmoCep && !(igual && unico)) continue;
     if (!c.estabelecimento || VIA_OU_LIMITE.test(c.categoria)) {
       // Um CEP sozinho nunca serve, nem quando o nome pedido é o próprio CEP.
       if (igual && pedido.replaceAll(' ', '') !== cepDele) reserva ??= c;

@@ -21,8 +21,10 @@ import { mudou } from './viagens';
 
 const TENTATIVAS_MAX = 5;
 const ENTRE_TENTATIVAS_MS = 60 * 60 * 1000;
-/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: três pedidos de 8 s. */
+/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: três pedidos de 8 s. Com resultado, ela é solta antes. */
 const TRAVA_MS = 25_000;
+/** Entre o resultado gravado e a vez seguinte. */
+const PAUSA_MS = 500;
 const ESPERA_MS = 8_000;
 /** Entre o começo de dois pedidos: 0,5 s e uma folga para o relógio. O plano grátis aceita 5 por segundo. */
 const INTERVALO_MS = 550;
@@ -44,8 +46,8 @@ interface Item {
   osmLng: number | null;
 }
 
-/** O que uma etapa achou. `falhou`: o item continua pendente. */
-type Resultado<T> = T | 'nao_achou' | 'falhou';
+/** O que uma etapa achou; null: nada serviu. `falhou`: o item continua pendente. */
+type Resultado<T> = T | null | 'falhou';
 
 const FALTA = `osm_estado IS NULL AND osm_tentativas < ${TENTATIVAS_MAX}
   AND (osm_em IS NULL OR osm_em < ${AGORA} - ${ENTRE_TENTATIVAS_MS})`;
@@ -220,19 +222,23 @@ async function buscarPonto(item: Item, nome: string, consultar: Consulta): Promi
   });
   if (!resultados) return 'falhou';
   const candidato = escolherCandidato(nome, cep, lerCandidatos(resultados), endereco !== null);
-  return candidato ? { lat: candidato.lat, lng: candidato.lng } : 'nao_achou';
+  return candidato && { lat: candidato.lat, lng: candidato.lng };
 }
 
-/** Etapa do tipo, em até três pedidos: o nome em volta do ponto, a ficha do achado e, sem tipo, os vizinhos. */
+/**
+ * Etapa do tipo, em até três pedidos: o nome em volta do ponto, a ficha do achado e, sem tipo, os vizinhos. Se nenhum
+ * vizinho serve, fica a ficha sem tipo, pela referência dela.
+ */
 async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta): Promise<Resultado<Vizinho>> {
   const filter = `circle:${lng},${lat},${RAIO_M}`;
   const noRaio = await consultar('/v1/geocode/search', { text: nome, filter, limit: '5', format: 'json' });
   if (!noRaio) return 'falhou';
   const achado = escolherNoRaio(nome, lerNoRaio(noRaio));
+  let ficha: Vizinho | null = null;
   if (achado) {
     const fichas = await consultar('/v2/place-details', { id: achado.id, features: 'details' });
     if (!fichas) return 'falhou';
-    const ficha = lerVizinhos(fichas)[0];
+    ficha = lerVizinhos(fichas)[0] ?? null;
     if (ficha && tipoDoLugar(ficha.marcas)) return ficha;
   }
   const vizinhos = await consultar('/v2/places', {
@@ -242,17 +248,17 @@ async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta
     limit: String(VIZINHOS_MAX),
   });
   if (!vizinhos) return 'falhou';
-  return escolherVizinho([nome], lerVizinhos(vizinhos)) ?? 'nao_achou';
+  return escolherVizinho([nome], lerVizinhos(vizinhos)) ?? ficha;
 }
 
 /** O item ainda existe, com o mesmo link e sem resultado. Se o link mudou no meio, o que se achou é de outro lugar. */
 const MESMO_ITEM = 'id = ?1 AND maps_link = ?2 AND osm_estado IS NULL';
 
 /**
- * Pega a fila do ambiente e conta a tentativa, antes do pedido: assim ela vale mesmo que o Worker pare no meio. false: a
- * fila é de outro, ou o item saiu, mudou ou andou desde que foi lido.
+ * Pega a fila do ambiente e conta a tentativa, antes do pedido: assim ela vale mesmo que o Worker pare no meio.
+ * Devolve até quando a fila é desta vez; null: a fila é de outro, ou o item saiu, mudou ou andou desde que foi lido.
  */
-async function comecar(db: D1Database, { tabela, id, mapsLink, osmLat }: Item): Promise<boolean> {
+async function comecar(db: D1Database, { tabela, id, mapsLink, osmLat }: Item): Promise<number | null> {
   // Nesta ordem, na mesma transação: a tentativa só conta com a fila livre, e então a fila é desta vez.
   const [conta, trava] = await db.batch([
     comando(
@@ -262,20 +268,21 @@ async function comecar(db: D1Database, { tabela, id, mapsLink, osmLat }: Item): 
          AND EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${AGORA})`,
       [id, mapsLink, osmLat === null ? 1 : 0],
     ),
-    comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${AGORA}`, []),
+    comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${AGORA} RETURNING ate`, []),
   ]);
-  return mudou(conta) && mudou(trava);
+  return mudou(conta) ? ((trava!.results[0] as { ate: number } | undefined)?.ate ?? null) : null;
 }
 
 /**
  * Grava `sets`, com `valores` a partir de ?3. Nunca muda `atualizado_em`: na reserva ele é a versão, e a edição aberta
  * de alguém seria recusada.
  */
-async function gravar(db: D1Database, { tabela, id, mapsLink }: Item, sets: string, valores: unknown[] = []) {
-  await comando(db, `UPDATE ${tabela} SET ${sets} WHERE ${MESMO_ITEM}`, [id, mapsLink, ...valores]).run();
-}
+const gravacao = (db: D1Database, { tabela, id, mapsLink }: Item, sets: string, valores: unknown[] = []) =>
+  comando(db, `UPDATE ${tabela} SET ${sets} WHERE ${MESMO_ITEM}`, [id, mapsLink, ...valores]);
 
-const NAO_ACHOU = `osm_estado = 'nao_achou'`;
+/** Solta a fila para a leitura seguinte. Se a vez atrasou e a fila já é de outra, `ate` é outro e nada muda. */
+const soltura = (db: D1Database, ate: number) =>
+  comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${PAUSA_MS} WHERE id = 1 AND ate = ?1`, [ate]);
 
 // ---- A vez ----
 
@@ -291,12 +298,19 @@ export async function buscarPontos(env: Env, viagemId: string): Promise<void> {
     const item = await comando(db, PROXIMO, [viagemId]).first<Item>();
     if (!item) return;
     const nome = nomeDe(item);
-    // Sem pedido, não precisa da fila.
-    if (!nome) return await gravar(db, item, NAO_ACHOU);
+    if (!nome) {
+      // Sem pedido, não precisa da fila.
+      await gravacao(db, item, `osm_estado = 'nao_achou'`).run();
+      return;
+    }
 
     const inicio = Date.now();
-    if (!(await comecar(db, item))) return;
+    const ate = await comecar(db, item);
+    if (ate === null) return;
     const consultar = consultas(servico.base, servico.chave, inicio + TRAVA_MS);
+    // Numa falha nada é gravado, e a fila vence sozinha: serve de pausa.
+    const gravar = (sets: string, valores: unknown[]) =>
+      db.batch([gravacao(db, item, sets, valores), soltura(db, ate)]);
 
     const temPino = item.lat !== null && item.lng !== null;
     const lat = temPino ? item.lat : item.osmLat;
@@ -304,19 +318,23 @@ export async function buscarPontos(env: Env, viagemId: string): Promise<void> {
     if (item.tabela === 'reserva' || lat === null || lng === null) {
       const ponto = await buscarPonto(item, nome, consultar);
       if (ponto === 'falhou') return;
-      if (ponto === 'nao_achou') return await gravar(db, item, NAO_ACHOU);
-      // O lugar continua pendente, sem tentativa gasta: a leitura seguinte busca o tipo.
-      const depois = item.tabela === 'reserva' ? `osm_estado = 'achou'` : 'osm_em = NULL, osm_tentativas = 0';
-      return await gravar(db, item, `osm_lat = ?3, osm_lng = ?4, ${depois}`, [ponto.lat, ponto.lng]);
+      // O lugar com ponto continua pendente, sem tentativa gasta: a leitura seguinte busca o tipo.
+      const depois =
+        ponto && item.tabela === 'lugar'
+          ? 'osm_em = NULL, osm_tentativas = 0'
+          : `osm_estado = '${ponto ? 'achou' : 'nao_achou'}'`;
+      await gravar(`osm_lat = ?3, osm_lng = ?4, ${depois}`, [ponto?.lat, ponto?.lng]);
+      return;
     }
     const lugar = await buscarTipo({ lat, lng }, nome, consultar);
     if (lugar === 'falhou') return;
+    const tipo = lugar && tipoDoLugar(lugar.marcas);
     // Sem tipo, quem tem ponto achado fica com ele.
-    if (lugar === 'nao_achou') return await gravar(db, item, temPino ? NAO_ACHOU : `osm_estado = 'achou'`);
-    await gravar(db, item, `osm_estado = 'achou', osm_tipo = ?3, osm_ref = ?4, osm_wikidata = ?5`, [
-      tipoDoLugar(lugar.marcas),
-      lugar.ref || null,
-      lugar.wikidata,
+    await gravar('osm_estado = ?3, osm_tipo = ?4, osm_ref = ?5, osm_wikidata = ?6', [
+      tipo || !temPino ? 'achou' : 'nao_achou',
+      tipo,
+      lugar?.ref || null,
+      lugar?.wikidata,
     ]);
   } catch (erro) {
     // Só o nome do erro, sem a mensagem.
