@@ -1,15 +1,17 @@
 // Ponto aproximado e tipo dos lugares, e ponto das reservas, pela Geoapify (F10, PR 3). Roda depois da resposta de quem
-// leu a lista e nunca a muda; o que falta ou falha fica para uma leitura seguinte.
+// leu a lista e nunca a muda; o que falta ou falha fica para uma leitura seguinte. Cada leitura faz uma etapa de um item
+// só, porque o plano grátis dá 10 ms de CPU por pedido, e cada ida ao banco e à Geoapify gasta um pouco.
 // A chave vai no endereço do pedido: nem ele nem o erro do `fetch` entram em log, resposta ou exceção.
 import {
   escolherCandidato,
   escolherEndereco,
+  escolherNoRaio,
   escolherVizinho,
   partesDoTexto,
   tipoDoLugar,
   type Candidato,
   type CandidatoEndereco,
-  type TipoLugar,
+  type NoRaio,
   type Vizinho,
 } from '../shared/ponto-osm';
 import { lerLinkDoMaps, type Ponto } from '../shared/rota-maps';
@@ -19,17 +21,14 @@ import { mudou } from './viagens';
 
 const TENTATIVAS_MAX = 5;
 const ENTRE_TENTATIVAS_MS = 60 * 60 * 1000;
-/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: um item que começa aos 8 s e usa três pedidos de 5 s. */
+/** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: três pedidos de 8 s. */
 const TRAVA_MS = 25_000;
-const ITEM_NOVO_ATE_MS = 8_000;
-const ESPERA_MS = 5_000;
+const ESPERA_MS = 8_000;
 /** Entre o começo de dois pedidos: 0,5 s e uma folga para o relógio. O plano grátis aceita 5 por segundo. */
 const INTERVALO_MS = 550;
-/** Mais do que cabe numa vez. */
-const ITENS_POR_VEZ = 20;
 
 const RAIO_M = 150;
-const VIZINHOS_MAX = 40;
+const VIZINHOS_MAX = 20;
 const CATEGORIAS = 'tourism,entertainment,catering,commercial,accommodation,leisure,heritage,religion';
 
 interface Item {
@@ -37,29 +36,28 @@ interface Item {
   id: string;
   mapsLink: string;
   mapsLugar: string | null;
+  /** O pino do link. */
   lat: number | null;
   lng: number | null;
+  /** O ponto achado numa vez anterior. */
+  osmLat: number | null;
+  osmLng: number | null;
 }
 
-interface Achado {
-  /** Só de quem não tem pino. */
-  ponto: Ponto | null;
-  tipo: TipoLugar | null;
-  ref: string | null;
-  wikidata: string | null;
-}
+/** O que uma etapa achou. `falhou`: o item continua pendente. */
+type Resultado<T> = T | 'nao_achou' | 'falhou';
 
 const FALTA = `osm_estado IS NULL AND osm_tentativas < ${TENTATIVAS_MAX}
   AND (osm_em IS NULL OR osm_em < ${AGORA} - ${ENTRE_TENTATIVAS_MS})`;
-/** O que falta buscar na viagem ?1: os lugares e depois as reservas, cada um na ordem da sua lista. */
-const PENDENTES = `SELECT tabela, id, mapsLink, mapsLugar, lat, lng FROM (
-    SELECT 'lugar' AS tabela, id, maps_link AS mapsLink, maps_lugar AS mapsLugar, lat, lng, criado_em AS ordem,
-      0 AS comHora
+/** O próximo a buscar na viagem ?1: os lugares e depois as reservas, cada um na ordem da sua lista. */
+const PROXIMO = `SELECT tabela, id, mapsLink, mapsLugar, lat, lng, osmLat, osmLng FROM (
+    SELECT 'lugar' AS tabela, id, maps_link AS mapsLink, maps_lugar AS mapsLugar, lat, lng, osm_lat AS osmLat,
+      osm_lng AS osmLng, criado_em AS ordem, 0 AS comHora
     FROM lugar WHERE viagem_id = ?1 AND ${FALTA}
     UNION ALL
-    SELECT 'reserva', id, maps_link, maps_lugar, NULL, NULL, inicio_utc, length(inicio_local) > 10
+    SELECT 'reserva', id, maps_link, maps_lugar, NULL, NULL, osm_lat, osm_lng, inicio_utc, length(inicio_local) > 10
     FROM reserva WHERE viagem_id = ?1 AND maps_lugar IS NOT NULL AND ${FALTA}
-  ) ORDER BY tabela, ordem, comHora, id LIMIT ${ITENS_POR_VEZ}`;
+  ) ORDER BY tabela, ordem, comHora, id LIMIT 1`;
 
 // ---- Leitura das respostas ----
 
@@ -84,12 +82,14 @@ function lerPonto({ lat, lon: lng }: Objeto): Ponto | null {
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
 }
 
+const nomesDe = (r: Objeto) => [r.name, ...Object.values(objeto(r.other_names))].map(texto).filter(Boolean);
+
 export function lerCandidatos(resultados: Objeto[]): Candidato[] {
   return resultados.flatMap((r) => {
     const ponto = lerPonto(r);
     if (!ponto || r.result_type === 'postcode') return [];
     return {
-      nomes: [r.name, ...Object.values(objeto(r.other_names))].map(texto).filter(Boolean),
+      nomes: nomesDe(r),
       estabelecimento: r.result_type === 'amenity',
       categoria: texto(r.category),
       cep: texto(r.postcode) || null,
@@ -108,6 +108,13 @@ function lerCandidatosEndereco(resultados: Objeto[]): CandidatoEndereco[] {
       cep: texto(r.postcode) || null,
       ...ponto,
     };
+  });
+}
+
+function lerNoRaio(resultados: Objeto[]): NoRaio[] {
+  return resultados.flatMap((r) => {
+    const id = texto(r.place_id);
+    return id ? { nomes: nomesDe(r), estabelecimento: r.result_type === 'amenity', id } : [];
   });
 }
 
@@ -139,7 +146,7 @@ export function lerVizinhos(resultados: Objeto[]): Vizinho[] {
 
 type Consulta = (caminho: string, parametros: Record<string, string>) => Promise<Objeto[] | null>;
 
-/** Um pedido, com 5 s no máximo, contando a leitura do corpo. null em qualquer falha. */
+/** Um pedido, com 8 s no máximo, contando a leitura do corpo. null em qualquer falha. */
 async function pedir(endereco: string): Promise<Objeto[] | null> {
   const controle = new AbortController();
   let relogio: ReturnType<typeof setTimeout> | null = null;
@@ -196,114 +203,121 @@ function nomeDe(item: Item): string {
   return 'nome' in lido ? (lido.nome ?? '') : '';
 }
 
-async function buscar(item: Item, nome: string, consultar: Consulta): Promise<Achado | 'nao_achou' | 'falhou'> {
-  const nomes = [nome];
-  const pino = item.lat !== null && item.lng !== null ? { lat: item.lat, lng: item.lng } : null;
+/** Etapa do ponto, em até dois pedidos: pelo endereço e, se ele não serve, pelo nome. */
+async function buscarPonto(item: Item, nome: string, consultar: Consulta): Promise<Resultado<Ponto>> {
   const { cidade, cep, endereco } = partesDoTexto(item.mapsLugar ?? '');
-  let ponto = pino;
-  // O endereço primeiro: o nome de uma rede acha outra filial. O nome do resultado, que é o do prédio, não conta.
-  if (!ponto && endereco) {
+  // O endereço primeiro: o nome de uma rede acha outra filial.
+  if (endereco) {
     const resultados = await consultar('/v1/geocode/search', { text: endereco, limit: '1', format: 'json' });
     if (!resultados) return 'falhou';
     const predio = escolherEndereco(endereco, cep, lerCandidatosEndereco(resultados));
-    if (predio) ponto = { lat: predio.lat, lng: predio.lng };
+    if (predio) return { lat: predio.lat, lng: predio.lng };
   }
-  if (!ponto) {
-    const resultados = await consultar('/v1/geocode/search', {
-      text: cidade ? `${nome}, ${cidade}` : nome,
-      limit: '5',
-      format: 'json',
-    });
-    if (!resultados) return 'falhou';
-    const candidato = escolherCandidato(nome, cep, lerCandidatos(resultados));
-    if (!candidato) return 'nao_achou';
-    ponto = { lat: candidato.lat, lng: candidato.lng };
-    if (candidato.nomes[0]) nomes.push(candidato.nomes[0]);
+  const resultados = await consultar('/v1/geocode/search', {
+    text: cidade ? `${nome}, ${cidade}` : nome,
+    limit: '5',
+    format: 'json',
+  });
+  if (!resultados) return 'falhou';
+  const candidato = escolherCandidato(nome, cep, lerCandidatos(resultados), endereco !== null);
+  return candidato ? { lat: candidato.lat, lng: candidato.lng } : 'nao_achou';
+}
+
+/** Etapa do tipo, em até três pedidos: o nome em volta do ponto, a ficha do achado e, sem tipo, os vizinhos. */
+async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta): Promise<Resultado<Vizinho>> {
+  const filter = `circle:${lng},${lat},${RAIO_M}`;
+  const noRaio = await consultar('/v1/geocode/search', { text: nome, filter, limit: '5', format: 'json' });
+  if (!noRaio) return 'falhou';
+  const achado = escolherNoRaio(nome, lerNoRaio(noRaio));
+  if (achado) {
+    const fichas = await consultar('/v2/place-details', { id: achado.id, features: 'details' });
+    if (!fichas) return 'falhou';
+    const ficha = lerVizinhos(fichas)[0];
+    if (ficha && tipoDoLugar(ficha.marcas)) return ficha;
   }
-  let vizinho: Vizinho | null = null;
-  if (item.tabela === 'lugar') {
-    const resultados = await consultar('/v2/places', {
-      categories: CATEGORIAS,
-      filter: `circle:${ponto.lng},${ponto.lat},${RAIO_M}`,
-      bias: `proximity:${ponto.lng},${ponto.lat}`,
-      limit: String(VIZINHOS_MAX),
-    });
-    if (!resultados) return 'falhou';
-    vizinho = escolherVizinho(nomes, lerVizinhos(resultados));
-    if (pino && !vizinho) return 'nao_achou';
-  }
-  return {
-    ponto: pino ? null : ponto,
-    tipo: vizinho && tipoDoLugar(vizinho.marcas),
-    ref: vizinho?.ref || null,
-    wikidata: vizinho?.wikidata ?? null,
-  };
+  const vizinhos = await consultar('/v2/places', {
+    categories: CATEGORIAS,
+    filter,
+    bias: `proximity:${lng},${lat}`,
+    limit: String(VIZINHOS_MAX),
+  });
+  if (!vizinhos) return 'falhou';
+  return escolherVizinho([nome], lerVizinhos(vizinhos)) ?? 'nao_achou';
 }
 
 /** O item ainda existe, com o mesmo link e sem resultado. Se o link mudou no meio, o que se achou é de outro lugar. */
 const MESMO_ITEM = 'id = ?1 AND maps_link = ?2 AND osm_estado IS NULL';
 
-/** Conta a tentativa antes do pedido: assim ela vale mesmo que o Worker pare no meio. false: o item mudou ou saiu. */
-async function contarTentativa(db: D1Database, { tabela, id, mapsLink }: Item): Promise<boolean> {
-  const sql = `UPDATE ${tabela} SET osm_em = ${AGORA}, osm_tentativas = osm_tentativas + 1 WHERE ${MESMO_ITEM}`;
-  return mudou(await comando(db, sql, [id, mapsLink]).run());
+/**
+ * Pega a fila do ambiente e conta a tentativa, antes do pedido: assim ela vale mesmo que o Worker pare no meio. false: a
+ * fila é de outro, ou o item saiu, mudou ou andou desde que foi lido.
+ */
+async function comecar(db: D1Database, { tabela, id, mapsLink, osmLat }: Item): Promise<boolean> {
+  // Nesta ordem, na mesma transação: a tentativa só conta com a fila livre, e então a fila é desta vez.
+  const [conta, trava] = await db.batch([
+    comando(
+      db,
+      `UPDATE ${tabela} SET osm_em = ${AGORA}, osm_tentativas = osm_tentativas + 1
+       WHERE id = ?1 AND maps_link = ?2 AND (osm_lat IS NULL) = ?3 AND ${FALTA}
+         AND EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${AGORA})`,
+      [id, mapsLink, osmLat === null ? 1 : 0],
+    ),
+    comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${AGORA}`, []),
+  ]);
+  return mudou(conta) && mudou(trava);
 }
 
-/** Nunca muda `atualizado_em`: na reserva ele é a versão, e a edição aberta de alguém seria recusada. */
-async function gravar(db: D1Database, { tabela, id, mapsLink }: Item, achado: Achado | null): Promise<void> {
-  const tipo = tabela === 'lugar' ? ', osm_tipo = ?8' : '';
-  await comando(
-    db,
-    `UPDATE ${tabela} SET osm_estado = ?3, osm_lat = ?4, osm_lng = ?5, osm_ref = ?6, osm_wikidata = ?7${tipo}
-     WHERE ${MESMO_ITEM}`,
-    [
-      id,
-      mapsLink,
-      achado ? 'achou' : 'nao_achou',
-      achado?.ponto?.lat,
-      achado?.ponto?.lng,
-      achado?.ref,
-      achado?.wikidata,
-      achado?.tipo,
-    ],
-  ).run();
+/**
+ * Grava `sets`, com `valores` a partir de ?3. Nunca muda `atualizado_em`: na reserva ele é a versão, e a edição aberta
+ * de alguém seria recusada.
+ */
+async function gravar(db: D1Database, { tabela, id, mapsLink }: Item, sets: string, valores: unknown[] = []) {
+  await comando(db, `UPDATE ${tabela} SET ${sets} WHERE ${MESMO_ITEM}`, [id, mapsLink, ...valores]).run();
 }
+
+const NAO_ACHOU = `osm_estado = 'nao_achou'`;
 
 // ---- A vez ----
 
 /**
- * Busca o ponto e o tipo do que falta na viagem, alguns itens por vez. Uma fila só por ambiente: se outra busca está na
- * vez dela, sai sem buscar. Nunca rejeita.
+ * Faz a próxima etapa do que falta na viagem: o ponto de um item, ou o tipo de um lugar que já tem ponto ou pino. Uma
+ * fila só por ambiente: se outra busca está na vez dela, sai sem buscar. Nunca rejeita.
  */
 export async function buscarPontos(env: Env, viagemId: string): Promise<void> {
   try {
     const servico = configuracao(env);
     if (!servico) return;
     const db = env.DB;
-    const pendentes = () => comando(db, PENDENTES, [viagemId]);
-    if ((await pendentes().all()).results.length === 0) return;
+    const item = await comando(db, PROXIMO, [viagemId]).first<Item>();
+    if (!item) return;
+    const nome = nomeDe(item);
+    // Sem pedido, não precisa da fila.
+    if (!nome) return await gravar(db, item, NAO_ACHOU);
 
     const inicio = Date.now();
-    // Relidos junto com a trava: outra busca pode ter acabado entre a primeira leitura e aqui.
-    const [trava, lidos] = await db.batch([
-      comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${AGORA}`, []),
-      pendentes(),
-    ]);
-    if (!mudou(trava)) return;
-
+    if (!(await comecar(db, item))) return;
     const consultar = consultas(servico.base, servico.chave, inicio + TRAVA_MS);
-    for (const item of lidos!.results as unknown as Item[]) {
-      if (Date.now() - inicio > ITEM_NOVO_ATE_MS) return;
-      const nome = nomeDe(item);
-      if (!nome) {
-        await gravar(db, item, null);
-        continue;
-      }
-      if (!(await contarTentativa(db, item))) continue;
-      const achado = await buscar(item, nome, consultar);
-      if (achado === 'falhou') return;
-      await gravar(db, item, achado === 'nao_achou' ? null : achado);
+
+    const temPino = item.lat !== null && item.lng !== null;
+    const lat = temPino ? item.lat : item.osmLat;
+    const lng = temPino ? item.lng : item.osmLng;
+    if (item.tabela === 'reserva' || lat === null || lng === null) {
+      const ponto = await buscarPonto(item, nome, consultar);
+      if (ponto === 'falhou') return;
+      if (ponto === 'nao_achou') return await gravar(db, item, NAO_ACHOU);
+      // O lugar continua pendente, sem tentativa gasta: a leitura seguinte busca o tipo.
+      const depois = item.tabela === 'reserva' ? `osm_estado = 'achou'` : 'osm_em = NULL, osm_tentativas = 0';
+      return await gravar(db, item, `osm_lat = ?3, osm_lng = ?4, ${depois}`, [ponto.lat, ponto.lng]);
     }
+    const lugar = await buscarTipo({ lat, lng }, nome, consultar);
+    if (lugar === 'falhou') return;
+    // Sem tipo, quem tem ponto achado fica com ele.
+    if (lugar === 'nao_achou') return await gravar(db, item, temPino ? NAO_ACHOU : `osm_estado = 'achou'`);
+    await gravar(db, item, `osm_estado = 'achou', osm_tipo = ?3, osm_ref = ?4, osm_wikidata = ?5`, [
+      tipoDoLugar(lugar.marcas),
+      lugar.ref || null,
+      lugar.wikidata,
+    ]);
   } catch (erro) {
     // Só o nome do erro, sem a mensagem.
     console.error(`Busca de pontos interrompida: ${erro instanceof Error ? erro.name : 'erro'}.`);

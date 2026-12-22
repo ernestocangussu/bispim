@@ -39,6 +39,16 @@ export interface Vizinho {
   wikidata: string | null;
 }
 
+/** Um resultado da busca pelo nome em volta do ponto. */
+export interface NoRaio {
+  /** `name` e todos de `other_names`. */
+  nomes: string[];
+  /** `result_type` igual a `amenity`. */
+  estabelecimento: boolean;
+  /** `place_id`, que abre a ficha do lugar. */
+  id: string;
+}
+
 // Reino Unido, Brasil, Portugal ou 5 dígitos.
 const CEP = '[A-Z]{1,2}\\d[A-Z\\d]? \\d[A-Z]{2}|\\d{5}-\\d{3}|\\d{4}-\\d{3}|\\d{5}';
 const TEM_CEP = new RegExp(`\\b(?:${CEP})\\b`);
@@ -86,6 +96,29 @@ const normais = (nomes: string[]) => nomes.map(normal).filter(Boolean);
 const contido = (nomes: string[], palavras: Set<string>) =>
   nomes.some((n) => n.split(' ').every((palavra) => palavras.has(palavra)));
 
+/** Sozinha, não diz qual é o lugar: "Torre" não é a "Torre de Londres". */
+const GENERICAS = new Set(
+  (
+    'torre museu hotel cafe restaurante igreja catedral parque jardim mercado loja bar ' +
+    'tower museum park garden market church the'
+  ).split(' '),
+);
+
+/**
+ * O primeiro com um dos nomes igual a um dos `pedidos` e, sem nenhum, o primeiro cujo nome inteiro é o começo de um
+ * deles: "Dishoom" em "Dishoom Covent Garden", mas não "Museu Britânico" em "Café do Museu Britânico".
+ */
+function escolherPeloNome<T extends { nomes: string[] }>(pedidos: string[], achados: T[]): T | null {
+  const inteiros = normais(pedidos);
+  let comeco: T | null = null;
+  for (const achado of achados) {
+    const dele = normais(achado.nomes);
+    if (dele.some((n) => inteiros.includes(n))) return achado;
+    if (!comeco && dele.some((n) => !GENERICAS.has(n) && inteiros.some((p) => p.startsWith(`${n} `)))) comeco = achado;
+  }
+  return comeco;
+}
+
 type Grupo = 'museu' | 'parque' | 'igreja';
 
 /** Começo do nome que diz o que o lugar é, em português, inglês, francês, espanhol e italiano, sem acento. */
@@ -113,8 +146,16 @@ const combina = (categoria: string, grupo: Grupo) =>
 const VIA_OU_LIMITE =
   /^(?:highway|railway|public_transport|administrative|political|populated_place|postal_code)(?:\.|$)/;
 
-/** O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida. */
-export function escolherCandidato(nome: string, cep: string | null, candidatos: Candidato[]): Candidato | null {
+/**
+ * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida. Com `enderecoRecusado` (a busca
+ * pelo endereço não achou o prédio), só serve o mesmo CEP: outra filial da rede tem o mesmo nome.
+ */
+export function escolherCandidato(
+  nome: string,
+  cep: string | null,
+  candidatos: Candidato[],
+  enderecoRecusado = false,
+): Candidato | null {
   const pedido = normal(nome);
   const palavras = new Set(pedido.split(' '));
   const grupo = GRUPO_DO_COMECO.get(pedido.split(' ')[0]!);
@@ -124,13 +165,14 @@ export function escolherCandidato(nome: string, cep: string | null, candidatos: 
     const nomes = normais(c.nomes);
     const igual = nomes.includes(pedido);
     const cepDele = c.cep && cepJunto(c.cep);
+    const mesmoCep = !!cepPedido && cepPedido === cepDele;
+    if (enderecoRecusado && !mesmoCep) continue;
     if (!c.estabelecimento || VIA_OU_LIMITE.test(c.categoria)) {
       // Um CEP sozinho nunca serve, nem quando o nome pedido é o próprio CEP.
       if (igual && pedido.replaceAll(' ', '') !== cepDele) reserva ??= c;
       continue;
     }
     if (igual) return c;
-    const mesmoCep = !!cepPedido && cepPedido === cepDele;
     // "Galerias" está em "Galerias Exemplo", mas pode ser de outro país: com CEP no texto, ele também tem de bater.
     if (contido(nomes, palavras) && (mesmoCep || !cepPedido)) return c;
     // Só o CEP bate: um museu não serve para um jardim.
@@ -169,21 +211,20 @@ export function escolherEndereco(
   );
 }
 
-/**
- * O vizinho que é o lugar, para saber o tipo dele: o primeiro com um dos `nomes` e, sem nenhum, o primeiro cujas palavras
- * estão todas em `nomes[0]`, o pedido. Só conta vizinho com tipo.
- */
+/** O vizinho que é o lugar, para saber o tipo dele. Só conta vizinho com tipo. */
 export function escolherVizinho(nomes: string[], vizinhos: Vizinho[]): Vizinho | null {
-  const pedidos = normais(nomes);
-  const palavras = new Set(normal(nomes[0] ?? '').split(' '));
-  let parecido: Vizinho | null = null;
-  for (const v of vizinhos) {
-    if (!tipoDoLugar(v.marcas)) continue;
-    const dele = normais(v.nomes);
-    if (dele.some((n) => pedidos.includes(n))) return v;
-    if (!parecido && contido(dele, palavras)) parecido = v;
-  }
-  return parecido;
+  return escolherPeloNome(
+    nomes,
+    vizinhos.filter((v) => tipoDoLugar(v.marcas)),
+  );
+}
+
+/** O resultado em volta do ponto que é o lugar, ou null. Só conta estabelecimento. */
+export function escolherNoRaio(nome: string, candidatos: NoRaio[]): NoRaio | null {
+  return escolherPeloNome(
+    [nome],
+    candidatos.filter((c) => c.estabelecimento),
+  );
 }
 
 /** Tipo pelas marcas do OpenStreetMap; com marcas de mais de um tipo, vale o primeiro desta ordem. */
