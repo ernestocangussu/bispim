@@ -2,7 +2,7 @@ import { textos } from '../shared/textos';
 import type { ResumoViagem } from './api';
 import { formatarData, hojeLocal, periodoPorExtenso, separarViagens } from './datas';
 import { Icone } from './icones';
-import { caminhoDaSecao, caminhoDaViagem, type Secao } from './rota';
+import { caminhoDaSecao, caminhoDaViagem, secaoNoComputador, type Secao } from './rota';
 import { Botao, Link } from './ui';
 import type { EstadoLista } from './useViagens';
 
@@ -53,6 +53,8 @@ function Cartao({ viagem: v }: { viagem: ResumoViagem }) {
   );
 }
 
+const ICONE_DA_SECAO = { reservas: 'tickets', lugares: 'map-pin', grupo: 'users' } as const;
+
 function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) {
   return (
     <>
@@ -72,16 +74,15 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
       </Link>
       {aberta && (
         <ul className="lado-secoes">
-          {(['reservas', 'grupo'] as const).map((s) => (
+          {(['reservas', 'lugares', 'grupo'] as const).map((s) => (
             <li key={s}>
               <Link
                 para={caminhoDaSecao(v.id, s, true)}
-                // Sem conteúdo próprio por enquanto, os outros endereços da viagem mostram as reservas.
-                atual={(s === 'grupo') === (aberta === 'grupo') ? 'page' : undefined}
+                atual={s === secaoNoComputador(aberta) ? 'page' : undefined}
                 data-testid={`aba-${s}`}
                 className="lado-item"
               >
-                <Icone nome={s === 'grupo' ? 'users' : 'tickets'} />
+                <Icone nome={ICONE_DA_SECAO[s]} />
                 {textos.viagem.secoes[s]}
               </Link>
             </li>

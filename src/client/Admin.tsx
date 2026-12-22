@@ -8,7 +8,7 @@ import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
 import { NovaViagem } from './NovaViagem';
 import { Pessoas } from './Pessoas';
-import { navegar, useLocal, type Rota } from './rota';
+import { navegar, secaoNoComputador, useLocal, type Rota } from './rota';
 import { Botao, BotaoRedondo, Link, useLargo } from './ui';
 import { useViagens } from './useViagens';
 
@@ -117,8 +117,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
               key={rota.id}
               id={rota.id}
               admin
-              // Sem conteúdo próprio por enquanto, Visão geral e Roteiro mostram as reservas.
-              secao={rota.secao === 'grupo' ? 'grupo' : 'reservas'}
+              secao={secaoNoComputador(rota.secao)}
               usuario={usuario}
               aoMudar={() => void recarregar()}
             />

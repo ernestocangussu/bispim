@@ -110,6 +110,30 @@ export function lerLinkDoMaps(
   return { lat: ponto.lat + 0, lng: ponto.lng + 0, nome };
 }
 
+const IDENTIFICADOR = /!1s(0x[0-9a-f]+:0x[0-9a-f]+)/gi;
+// O Google põe um identificador zerado em pinos soltos: ele não diz qual é o lugar.
+const SEM_IDENTIDADE = /^0x0+:0x0+$/;
+
+/**
+ * O que diz se dois links são do mesmo lugar (F10): o último identificador `!1s0x…:0x…`; sem ele, o `ftid`; sem os
+ * dois, as coordenadas com 5 casas. null se o link não serve.
+ */
+export function chaveDoLugar(link: string): string | null {
+  const lido = lerLinkDoMaps(link);
+  if ('erro' in lido) return null;
+  const url = new URL(link.trim());
+  const texto = (url.pathname + url.search).replace(/%21/g, '!').replace(/%3A/gi, ':');
+  const ids = [...texto.matchAll(IDENTIFICADOR)].map((m) => m[1]!);
+  const id = [ids.at(-1), url.searchParams.get('ftid')]
+    .map((x) => x?.trim().toLowerCase())
+    .find((x) => x && !SEM_IDENTIDADE.test(x));
+  if (id) return id;
+  if ('lugar' in lido) return lido.lugar.toLowerCase();
+  // `+ 0` troca -0 por 0.
+  const cinco = (n: number) => (Number(n.toFixed(5)) + 0).toFixed(5);
+  return `${cinco(lido.lat)},${cinco(lido.lng)}`;
+}
+
 /** Link curto que dá para seguir: de qual encurtador ele é, e o caminho com a consulta. */
 export interface LinkCurto {
   encurtador: 'maps.app.goo.gl' | 'goo.gl';

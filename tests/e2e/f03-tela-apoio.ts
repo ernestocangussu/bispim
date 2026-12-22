@@ -141,9 +141,9 @@ export const SEM_LINK = ['voo', 'trem', 'onibus', 'traslado'];
 /** Link da barra de endereço do Google Maps, com o centro da tela (`@`) longe do pino (`!3d…!4d…`). */
 export const linkDoLugar = (nome: string, lat: number, lng: number) =>
   `https://www.google.com/maps/place/${encodeURIComponent(nome).replaceAll('%20', '+')}/@${lat + 0.002},${lng - 0.002},17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d${lat}!4d${lng}!16s%2Fg%2F1?entry=ttu`;
-type LidoDoLink = Pick<ReservaSim, 'ponto' | 'lugarMaps'>;
+export type LidoDoLink = Pick<ReservaSim, 'ponto' | 'lugarMaps'>;
 /** Leitura do servidor simulado, independente da do app: só o que os testes de tela usam. */
-function lidoDe(link: string): LidoDoLink | string {
+export function lidoDe(link: string): LidoDoLink | string {
   if (/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(link)) return 'link_curto';
   // F08, PR 2: o link longo do botão Compartilhar (maps.google.com?q=…), de pino solto ou de lugar da busca (com ftid).
   if (/^https:\/\/maps\.google\.com\/?\?/.test(link)) {

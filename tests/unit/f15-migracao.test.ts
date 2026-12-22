@@ -32,6 +32,9 @@ it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites;
 
   // Volta ao esquema da 0001.
   for (const c of [
+    // F10 (0009): lugares e os dias deles, que apontam para a viagem.
+    'DROP TABLE lugar_dia',
+    'DROP TABLE lugar',
     // F17 (0007): tabelas da busca de voo.
     'DROP TABLE voo_busca',
     'DROP TABLE voo_cota',

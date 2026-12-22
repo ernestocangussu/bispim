@@ -212,6 +212,45 @@ export const reserva = sqliteTable(
   ],
 );
 
+// Lugar que o grupo quer visitar (F10). Como na reserva, o ponto (lat e lng) ou o texto do lugar (maps_lugar), nunca os
+// dois, são lidos do link pelo servidor. `chave_maps` diz se dois links são do mesmo lugar (chaveDoLugar).
+export const lugar = sqliteTable(
+  'lugar',
+  {
+    id: text('id').primaryKey(),
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    criadoPor: text('criado_por')
+      .notNull()
+      .references(() => user.id),
+    nome: text('nome').notNull(),
+    mapsLink: text('maps_link').notNull(),
+    lat: real('lat'),
+    lng: real('lng'),
+    mapsLugar: text('maps_lugar'),
+    chaveMaps: text('chave_maps').notNull(),
+    criadoEm: integer('criado_em').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+  },
+  (t) => [
+    uniqueIndex('lugar_viagem_chave_idx').on(t.viagemId, t.chaveMaps),
+    index('lugar_criado_por_idx').on(t.criadoPor),
+  ],
+);
+
+// Dias do lugar (AAAA-MM-DD, sem fuso, como as datas da viagem). Sem linhas = "Para visitar".
+export const lugarDia = sqliteTable(
+  'lugar_dia',
+  {
+    lugarId: text('lugar_id')
+      .notNull()
+      .references(() => lugar.id, { onDelete: 'cascade' }),
+    dia: text('dia').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.lugarId, t.dia] })],
+);
+
 // "Para quem" é a reserva. Sem linhas = o grupo todo.
 export const reservaPessoa = sqliteTable(
   'reserva_pessoa',

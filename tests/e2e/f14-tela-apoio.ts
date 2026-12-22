@@ -121,6 +121,10 @@ export class Mundo {
   perder(casa: RegExp, vezes = 1): void {
     this.regra(casa, null, 'perder', vezes);
   }
+  /** A rede volta: esquece as regras que ainda sobram. */
+  religar(): void {
+    this.regras = [];
+  }
   /** Segura as chamadas que casam até `liberar()`. */
   segurar(casa: RegExp): () => void {
     let liberar!: () => void;
@@ -303,6 +307,8 @@ export class Mundo {
     }
     // Viagem sem reservas (as da F03 estão em f03-tela-apoio): o iPhone também lê a lista ao abrir (F16, PR 2a).
     if (sub === 'reservas' && !alvo && metodo === 'GET') return { status: 200, json: [] };
+    // O mesmo para os lugares (F10), que estão em f10-apoio: o computador lê a lista ao abrir a viagem.
+    if (sub === 'lugares' && !alvo && metodo === 'GET') return { status: 200, json: [] };
     if (sub === 'convites') {
       if (metodo === 'GET') return { status: 200, json: this.visiveis(v) };
       if (metodo === 'POST') {

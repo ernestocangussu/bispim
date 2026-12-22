@@ -466,6 +466,22 @@
     accent-color: var(--btn);
   }
 
+  /* Os dias da viagem numa lista que rola sozinha. A folga dos lados mantém o contorno do foco à vista, e a última
+     linha aparece pela metade: mostra que há mais. */
+  .dias-da-viagem {
+    max-height: 15.375rem;
+    margin-inline: -0.375rem;
+    padding: 0.25rem 0.375rem;
+    overflow-y: auto;
+  }
+  .dia-escolhido {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+  }
+
   /* ---- Cartões e listas ---- */
 
   .cartao {

@@ -359,6 +359,40 @@ export const excluirReserva = (conta: string, id: string, reservaId: string) =>
 export const apagarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
   pedir<void>(conta, 'DELETE', rotaAnexo(id, reservaId, anexoId));
 
+// ---- Lugares (F10) ----
+
+export interface Lugar {
+  id: string;
+  nome: string;
+  mapsLink: string;
+  ponto: Ponto | null;
+  /** Lugar escolhido na busca do Google Maps (nome e endereço), sem ponto. */
+  lugarMaps: string | null;
+  /** AAAA-MM-DD, em ordem. Vazio: "Para visitar". */
+  dias: string[];
+  criadoPor: PessoaReserva;
+  podeEditar: boolean;
+  podeExcluir: boolean;
+}
+
+export interface DadosLugar {
+  mapsLink: string;
+  nome: string;
+  dias: string[];
+}
+
+const rotaLugares = (id: string) => `${rota(id)}/lugares`;
+const rotaLugar = (id: string, lugarId: string) => `${rotaLugares(id)}/${encodeURIComponent(lugarId)}`;
+
+export const listarLugares = (conta: string, id: string) => pedir<Lugar[]>(conta, 'GET', rotaLugares(id));
+export const criarLugar = (conta: string, id: string, dados: DadosLugar) =>
+  pedir<{ id: string }>(conta, 'POST', rotaLugares(id), dados);
+/** `dias` é a lista inteira: repetir o pedido dá o mesmo resultado. */
+export const editarLugar = (conta: string, id: string, lugarId: string, dados: Partial<Pick<Lugar, 'nome' | 'dias'>>) =>
+  pedir<{ ok: true }>(conta, 'PATCH', rotaLugar(id, lugarId), dados);
+export const excluirLugar = (conta: string, id: string, lugarId: string) =>
+  pedir<void>(conta, 'DELETE', rotaLugar(id, lugarId));
+
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>
   pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link });
