@@ -3,6 +3,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { env } from 'cloudflare:workers';
 import { criarAuth, type Auth } from './auth';
 import { semCache } from './pedido';
+import { criarRotasMaps } from './rotas-maps';
 import { criarRotasPessoas } from './rotas-pessoas';
 import { criarRotasRecuperacao } from './rotas-recuperacao';
 import { criarRotasConvites, criarRotasViagens } from './rotas-viagens';
@@ -85,6 +86,8 @@ app.route('/api/viagens', criarRotasViagens(obterAuth));
 app.route('/api', criarRotasPessoas(obterAuth));
 // Busca do voo pelo código e pela data (F17).
 app.route('/api/voos', criarRotasVoos(obterAuth));
+// Link curto do botão Compartilhar do Google Maps (F08, PR 2).
+app.route('/api/maps', criarRotasMaps(obterAuth));
 
 // O Better Auth traz dezenas de rotas prontas (mudar nome, apagar passkey, listar sessões...). Só passam
 // as que o app usa; o resto responde 404, inclusive rotas que uma versão nova vier a criar (F00, C11).

@@ -1,0 +1,1 @@
+ALTER TABLE `reserva` ADD `maps_lugar` text;

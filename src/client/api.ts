@@ -306,6 +306,9 @@ export interface Reserva {
   detalhes: string | null;
   mapsLink: string | null;
   ponto: Ponto | null;
+  /** Lugar escolhido na busca do Google Maps, sem ponto (F08, PR 2). Opcional: logo depois de uma publicação, a lista
+   * pode vir de um servidor sem ele. */
+  lugarMaps?: string | null;
   // Transporte (F17). Opcionais no tipo: logo depois de uma publicação, a lista pode vir de um servidor sem eles.
   empresa?: string | null;
   numero?: string | null;
@@ -355,6 +358,10 @@ export const excluirReserva = (conta: string, id: string, reservaId: string) =>
   pedir<void>(conta, 'DELETE', rotaReserva(id, reservaId));
 export const apagarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
   pedir<void>(conta, 'DELETE', rotaAnexo(id, reservaId, anexoId));
+
+/** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
+export const lerLinkLongo = (conta: string, link: string) =>
+  pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link });
 
 /** Busca do voo pelo código e pela data (F17). Os erros chegam como ErroApi com o código da API. */
 export const buscarVoo = (conta: string, numero: string, data: string) =>

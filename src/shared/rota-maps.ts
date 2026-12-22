@@ -1,5 +1,5 @@
-// Lugar da reserva no Google Maps (F08), igual no navegador e no Worker: lê o ponto no link colado e monta o link de rota.
-// Nada aqui consulta o Google.
+// Lugar da reserva no Google Maps (F08), igual no navegador e no Worker: lê o ponto ou o lugar no link colado e monta
+// o link de rota. Nada aqui consulta o Google (o link curto é seguido em src/worker/rotas-maps.ts).
 import type { TipoReserva } from './reserva';
 
 export const LINK_MAX = 2048;
@@ -34,6 +34,14 @@ function coordenadas(texto: string): Ponto | null {
   };
 }
 
+/** Texto já decodificado, sem controles nem caracteres que invertem o texto, com os espaços juntados. */
+function textoLimpo(texto: string): string {
+  return texto
+    .replace(/[\p{Cc}\u2028-\u202E\u2066-\u2069]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** Pedaço do caminho do link como texto: `+` é espaço, e controles e caracteres que invertem o texto saem. */
 function textoDoCaminho(pedaco: string): string {
   let texto = pedaco.replace(/\+/g, ' ');
@@ -42,17 +50,23 @@ function textoDoCaminho(pedaco: string): string {
   } catch {
     // Um % solto: fica como veio.
   }
-  return texto
-    .replace(/[\p{Cc}\u2028-\u202E\u2066-\u2069]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return textoLimpo(texto);
+}
+
+/** Lugar escolhido na busca do Google Maps: o texto do `q` (nome e endereço), sem coordenadas (F08, PR 2). */
+export interface LugarDaBusca {
+  lugar: string;
+  nome: string;
 }
 
 /**
- * Lê o lugar de um link do Google Maps copiado da barra de endereço. Vale o último par `!3d…!4d…`; sem ele, as
- * coordenadas escritas como o próprio lugar. O `@lat,lng` nunca serve: é o centro da tela, e não o lugar.
+ * Lê o lugar de um link do Google Maps. Vale o último par `!3d…!4d…`; sem ele, as coordenadas escritas como o próprio
+ * lugar. O `@lat,lng` nunca serve: é o centro da tela, e não o lugar. Sem coordenadas, um `q` de texto com `ftid` (o
+ * link longo do botão Compartilhar) é o lugar pelo nome e endereço; sem `ftid`, seria um palpite (`?q=pizza`).
  */
-export function lerLinkDoMaps(link: string): { lat: number; lng: number; nome: string | null } | { erro: ErroDoLink } {
+export function lerLinkDoMaps(
+  link: string,
+): { lat: number; lng: number; nome: string | null } | LugarDaBusca | { erro: ErroDoLink } {
   const texto = link.trim();
   if (texto.length > LINK_MAX || /\p{Cc}/u.test(texto)) return { erro: 'link_invalido' };
   let url: URL;
@@ -66,11 +80,9 @@ export function lerLinkDoMaps(link: string): { lat: number; lng: number; nome: s
   if (host === 'maps.app.goo.gl' || (host === 'goo.gl' && /^\/maps(?:\/|$)/.test(url.pathname))) {
     return { erro: 'link_curto' };
   }
-  if (!GOOGLE.test(host)) return { erro: 'link_invalido' };
+  if (!enderecoDoMaps(url)) return { erro: 'link_invalido' };
   const pedacos = url.pathname.split('/').slice(1);
-  // Em maps.google.com o caminho pode vir sem /maps; em google.com, sem ele, é outro produto do Google.
   if (pedacos[0] === 'maps') pedacos.shift();
-  else if (!host.startsWith('maps.')) return { erro: 'link_invalido' };
   // /maps/u/1/...: quem tem mais de uma conta do Google aberta.
   if (pedacos[0] === 'u') pedacos.splice(0, 2);
 
@@ -86,11 +98,70 @@ export function lerLinkDoMaps(link: string): { lat: number; lng: number; nome: s
     : [escrito, busca.get('query') ?? '', busca.get('q') ?? '']
         .map((t) => coordenadas(t.trim()))
         .find((p) => p !== null);
-  if (!ponto) return { erro: 'link_sem_lugar' };
+  if (!ponto) {
+    // O searchParams já decodificou o `q`: só os controles e os caracteres que invertem o texto saem.
+    const lugar = textoLimpo(busca.get('q') || busca.get('query') || '');
+    if (!lugar || !busca.get('ftid')) return { erro: 'link_sem_lugar' };
+    return { lugar, nome: lugar.split(',')[0]!.trim() || lugar };
+  }
   if (Math.abs(ponto.lat) > 90 || Math.abs(ponto.lng) > 180) return { erro: 'link_invalido' };
   const nome = pagina === 'place' && escrito && !coordenadas(escrito) ? escrito : null;
   // `+ 0` troca -0 por 0.
   return { lat: ponto.lat + 0, lng: ponto.lng + 0, nome };
+}
+
+/** Link curto que dá para seguir: de qual encurtador ele é, e o caminho com a consulta. */
+export interface LinkCurto {
+  encurtador: 'maps.app.goo.gl' | 'goo.gl';
+  resto: string;
+}
+
+/** Link curto com id; null se não é `https://maps.app.goo.gl/…` nem `https://goo.gl/maps/…`, ou se falta o id. */
+export function lerLinkCurto(texto: string): LinkCurto | null {
+  if (texto.length > LINK_MAX || /\p{Cc}/u.test(texto)) return null;
+  let url: URL;
+  try {
+    url = new URL(texto);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  const resto = url.pathname + url.search;
+  if (url.hostname === 'maps.app.goo.gl' && url.pathname.length > 1) return { encurtador: 'maps.app.goo.gl', resto };
+  if (url.hostname === 'goo.gl' && /^\/maps\/[^/]/.test(url.pathname)) return { encurtador: 'goo.gl', resto };
+  return null;
+}
+
+/** Endereço do Google Maps: domínio do Google; em google.com, só com /maps (sem ele, é outro produto do Google). */
+function enderecoDoMaps(url: URL): boolean {
+  if (!GOOGLE.test(url.hostname)) return false;
+  return url.pathname.split('/')[1] === 'maps' || url.hostname.startsWith('maps.');
+}
+
+/** Parâmetros que dizem o lugar, na ordem em que ficam no link limpo; os de rastreio saem. */
+const PARAMETROS_DO_LUGAR = ['q', 'query', 'ftid', 'saddr', 'daddr'] as const;
+
+/**
+ * Link longo limpo, a partir do `Location` do encurtador do Google Maps: só os parâmetros que dizem o lugar. null se
+ * não é https, não é do Google ou passa de 2.048 caracteres.
+ */
+export function linkLongoLimpo(location: string): string | null {
+  if (location.length > LINK_MAX) return null;
+  let url: URL;
+  try {
+    url = new URL(location);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !GOOGLE.test(url.hostname)) {
+    return null;
+  }
+  // Cada parâmetro mantido fica escrito como veio (o primeiro, se repetido): o texto do lugar não é recodificado.
+  const pares = url.search.slice(1).split('&');
+  const consulta = PARAMETROS_DO_LUGAR.map((nome) => pares.find((par) => par.split('=')[0] === nome))
+    .filter((par) => par !== undefined)
+    .join('&');
+  return `${url.origin}${url.pathname}${consulta ? `?${consulta}` : ''}`;
 }
 
 /** O tipo exige o link do lugar, aceita, ou não tem (transportes: vale a partida, pelo nome). */
@@ -117,14 +188,21 @@ const decimal = (n: number) => {
   return texto.includes('e') ? n.toFixed(10).replace(/\.?0+$/, '') : texto;
 };
 
-/** Endereço que abre o Google Maps com a rota até o lugar, a partir de onde a pessoa está. null se não há para onde ir. */
+/**
+ * Endereço que abre o Google Maps com a rota até o lugar, a partir de onde a pessoa está: o ponto; sem ele, o lugar da
+ * busca (nome e endereço); sem os dois, a `origem`. null se não há para onde ir.
+ */
 export function linkDeRota(r: {
   tipo: TipoReserva;
   ponto: { lat: number; lng: number } | null;
+  lugarMaps: string | null;
   origem: string | null;
 }): string | null {
-  const ponto = regraDoLink(r.tipo) === 'nao_usa' ? null : r.ponto;
-  const destino = ponto ? `${decimal(ponto.lat)},${decimal(ponto.lng)}` : r.origem?.trim();
+  const usaLink = regraDoLink(r.tipo) !== 'nao_usa';
+  const ponto = usaLink ? r.ponto : null;
+  const destino = ponto
+    ? `${decimal(ponto.lat)},${decimal(ponto.lng)}`
+    : (usaLink && r.lugarMaps?.trim()) || r.origem?.trim();
   if (!destino) return null;
   // toWellFormed: um emoji cortado ao meio faria o encodeURIComponent falhar.
   const link = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destino.toWellFormed())}`;

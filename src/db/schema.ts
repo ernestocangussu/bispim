@@ -193,10 +193,12 @@ export const reserva = sqliteTable(
     destino: text('destino'),
     localizador: text('localizador'),
     detalhes: text('detalhes'),
-    // Lugar no Google Maps (F08): os três nulos ou os três preenchidos. O ponto é lido do link pelo servidor.
+    // Lugar no Google Maps (F08), lido do link pelo servidor e gravado sempre junto com ele: sem link, os quatro nulos;
+    // com link, o ponto (lat e lng) ou, no lugar escolhido na busca, o texto dele (maps_lugar, PR 2), nunca os dois.
     mapsLink: text('maps_link'),
     lat: real('lat'),
     lng: real('lng'),
+    mapsLugar: text('maps_lugar'),
     // Transporte (F17), todos opcionais: só os campos que o tipo usa (camposDoTipo).
     empresa: text('empresa'),
     numero: text('numero'),

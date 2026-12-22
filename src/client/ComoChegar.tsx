@@ -8,7 +8,7 @@ import { Icone } from './icones';
  * `linkDeRota`, e nunca do link colado pela pessoa. Abre fora do app: o detalhe continua aberto.
  */
 export function ComoChegar({ reserva: r, emLinha = false }: { reserva: Reserva; emLinha?: boolean }) {
-  const rota = linkDeRota(r);
+  const rota = linkDeRota({ ...r, lugarMaps: r.lugarMaps ?? null });
   if (!rota) return null;
   const { comoChegar, comoChegarA } = textos.reservas;
   const link = {

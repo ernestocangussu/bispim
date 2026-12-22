@@ -193,7 +193,10 @@ async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva 
       // O ponto gravado é sempre o lido aqui.
       const lido = lerLinkDoMaps(link);
       if ('erro' in lido) return lido.erro;
-      dados.lugar = { link, lat: lido.lat, lng: lido.lng };
+      dados.lugar =
+        'lugar' in lido
+          ? { link, lat: null, lng: null, lugar: lido.lugar }
+          : { link, lat: lido.lat, lng: lido.lng, lugar: null };
     }
   }
   // No POST, a falta do link obrigatório é recusada antes do transporte (esclarecimento 3 da spec).

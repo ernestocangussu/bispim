@@ -26,8 +26,8 @@ import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type Dest
 import { telaSemConta, useReservas, type LeituraReservas } from './useReservas';
 
 // A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
-// meio, que faria o campo não tocado desfazer a edição de outra pessoa. A versão dela vai no PATCH (F17, PR 3):
-// se outra pessoa gravou antes, nada é gravado e `conflito` mostra "Ver a versão nova".
+// meio, que faria o campo não tocado desfazer uma edição gravada depois. A versão dela vai no PATCH (F17, PR 3):
+// se a reserva foi gravada antes, nada é gravado e `conflito` mostra "Ver a versão nova".
 type Modo = { tipo: 'nova' } | { tipo: 'editar'; reserva: Reserva; conflito?: boolean } | null;
 
 type Pedido =
