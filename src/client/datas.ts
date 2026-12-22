@@ -38,6 +38,15 @@ export function diaPorExtenso(dia: string): string {
   return textos.datas.diaDaSemana(textos.datas.diasPorExtenso[diaDaSemana(dia)]!, d.dia, d.nomeDoMes);
 }
 
+/** AAAA-MM-DD para "8/2". */
+export function diaEMesCurto(dia: string): string {
+  const d = partes(dia);
+  return `${d.dia}/${d.mes}`;
+}
+
+/** AAAA-MM-DD para "quinta-feira, 6 de maio de 2027". */
+export const diaPorExtensoComAno = (dia: string): string => textos.datas.comAno(diaPorExtenso(dia), partes(dia).ano);
+
 /** "6 a 15 de maio de 2027"; o mês e o ano do início só aparecem quando são outros. */
 export function periodoPorExtenso(inicio: string, fim: string): string {
   const { diaEMes, comAno, periodo } = textos.datas;

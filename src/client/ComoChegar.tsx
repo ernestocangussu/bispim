@@ -3,11 +3,14 @@ import { textos } from '../shared/textos';
 import type { Reserva } from './api';
 import { Icone } from './icones';
 
+/** Uma reserva ou, com os mesmos campos, um lugar. */
+type Destino = Pick<Reserva, 'tipo' | 'titulo' | 'origem' | 'ponto' | 'lugarMaps'>;
+
 /**
  * Link que abre o Google Maps com a rota até a reserva; nada, se não há para onde ir. O endereço vem só de
  * `linkDeRota`, e nunca do link colado pela pessoa. Abre fora do app: o detalhe continua aberto.
  */
-export function ComoChegar({ reserva: r, emLinha = false }: { reserva: Reserva; emLinha?: boolean }) {
+export function ComoChegar({ reserva: r, emLinha = false }: { reserva: Destino; emLinha?: boolean }) {
   const rota = linkDeRota({ ...r, lugarMaps: r.lugarMaps ?? null });
   if (!rota) return null;
   const { comoChegar, comoChegarA } = textos.reservas;

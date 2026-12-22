@@ -26,6 +26,7 @@ import { FormViagem, type DadosDoForm } from './FormViagem';
 import { Icone } from './icones';
 import { Reservas } from './Reservas';
 import { ReservasNoIphone } from './ReservasNoIphone';
+import { SecaoLugares } from './SecaoLugares';
 import { deixarViagem, navegar, useLocal } from './rota';
 import { useReleitura } from './useReleitura';
 import { telaSemConta, type AcoesReservas } from './useReservas';
@@ -48,7 +49,7 @@ interface Props {
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
   /** A seção (no iPhone, a aba) à vista. No iPhone, o Grupo continua montado: trocar de aba não corta uma ação. */
-  secao: 'roteiro' | 'reservas' | 'grupo';
+  secao: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
   /** No iPhone: mensagens e lembretes, no alto da tela ou, no Roteiro, logo abaixo da capa. */
   avisos?: ReactNode;
   usuario: Usuario;
@@ -157,7 +158,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   // Quando cada parte foi lida pela última vez (ms).
   const [lidaEm, setLidaEm] = useState<number | null>(null);
   const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
+  const [lugaresLidosEm, setLugaresLidosEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
+  const lugares = useRef<AcoesReservas>(null);
   // Leituras a caminho: da viagem (com ou sem os convites) e de tudo, em sequência.
   const [lendo, setLendo] = useState(0);
   const [relendoTudo, setRelendoTudo] = useState(false);
@@ -272,9 +275,10 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
   /** Relê depois de uma escrita que tirou algo da tela. Se só a releitura falhar, a tela diz que pode estar velha. */
   /** 'velha': a releitura falhou e a tela ficou como estava; 'fim': a tela saiu (404, 401 ou desmontada). */
-  async function reler(): Promise<'ok' | 'velha' | 'fim'> {
+  async function reler(aoLerDeNovo?: (viagem: Viagem) => void): Promise<'ok' | 'velha' | 'fim'> {
     try {
-      await carregar();
+      const lido = await carregar();
+      aoLerDeNovo?.(lido.viagem);
       return 'ok';
     } catch (e) {
       if (!vivo.current || telaSemConta(e)) return 'fim';
@@ -378,13 +382,15 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   }
 
   /**
-   * Relê tudo o que está na tela, sem apagar nada dela. Se a viagem não veio, as reservas não são pedidas: um aviso
+   * Relê tudo o que está na tela, sem apagar nada dela. Se a viagem não veio, as listas não são pedidas: um aviso
    * de tela desatualizada basta, e quem foi removido já está a caminho da lista.
    */
   async function relerTudo(): Promise<void> {
     setRelendoTudo(true);
     try {
-      if ((await reler()) === 'ok' && vivo.current) await reservas.current?.reler();
+      if ((await reler()) === 'ok' && vivo.current) {
+        await Promise.all([reservas.current?.reler(), lugares.current?.reler()]);
+      }
     } finally {
       setRelendoTudo(false);
     }
@@ -398,7 +404,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   }
 
   // O que está na tela é tão velho quanto a parte lida há mais tempo.
-  const leitura = reservasLidasEm !== null && lidaEm !== null ? Math.min(lidaEm, reservasLidasEm) : lidaEm;
+  const leitura =
+    lidaEm === null ? null : Math.min(lidaEm, ...[reservasLidasEm, lugaresLidosEm].filter((quando) => quando !== null));
   useReleitura(leitura, relerTudo);
 
   if (!atual) {
@@ -814,23 +821,44 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       )}
 
       {admin ? (
-        // Fora da vista, e não desmontada: ver o grupo não apaga uma reserva sendo digitada nem corta um envio.
-        <div hidden={secao !== 'reservas'}>
-          <Reservas
-            ref={reservas}
-            viagemId={id}
-            conta={conta}
-            membros={v.membros}
-            aoLer={setReservasLidasEm}
-            aoPerderViagem={() => {
-              void reler();
-            }}
-          />
-        </div>
+        // Fora da vista, e não desmontada: ver outra seção não apaga o que está sendo digitado nem corta um envio.
+        <>
+          <div hidden={secao !== 'reservas'}>
+            <Reservas
+              ref={reservas}
+              viagemId={id}
+              conta={conta}
+              membros={v.membros}
+              aoLer={setReservasLidasEm}
+              aoPerderViagem={() => {
+                void reler();
+              }}
+            />
+          </div>
+          <div hidden={secao !== 'lugares'}>
+            <SecaoLugares
+              ref={lugares}
+              viagemId={id}
+              conta={conta}
+              membros={v.membros}
+              aoLer={setLugaresLidosEm}
+              aoPerderViagem={() => {
+                void reler();
+              }}
+              viagem={v}
+              relerViagem={async () => {
+                let lida: Viagem | null = null;
+                await reler((nova) => (lida = nova));
+                return lida;
+              }}
+            />
+          </div>
+        </>
       ) : (
         <ReservasNoIphone
           ref={reservas}
-          aba={secao}
+          // No iPhone, os lugares ainda não têm aba.
+          aba={secao === 'lugares' ? 'reservas' : secao}
           viagem={v}
           lendoViagem={lendo > 0 || relendoTudo}
           viagemId={id}

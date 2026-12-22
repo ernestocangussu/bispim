@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { ErroApi, listarReservas, type Membro, type Reserva } from './api';
+import { ErroApi, listarLugares, listarReservas, type Membro } from './api';
 import { useVivo } from './ui';
 
-/** O que a viagem pede à lista. */
+/** O que a viagem pede à lista (de reservas ou de lugares). */
 export interface AcoesReservas {
   /** Relê sem apagar o que está na tela, nem mexer num formulário aberto. */
   reler: () => Promise<unknown>;
@@ -13,9 +13,9 @@ export interface LeituraReservas {
   viagemId: string;
   /** A conta que a tela mostra (P64): vai em todo pedido. */
   conta: string;
-  /** Membros ativos da viagem. Mudou a lista ou um papel, as reservas são relidas. */
+  /** Membros ativos da viagem. Mudou a lista ou um papel, tudo é relido. */
   membros: Membro[];
-  /** A lista de reservas respondeu 404: a viagem confere se ainda existe para a pessoa. */
+  /** A lista respondeu 404: a viagem confere se ainda existe para a pessoa. */
   aoPerderViagem: () => void;
   /** A lista foi lida agora (ms). */
   aoLer: (quando: number) => void;
@@ -24,10 +24,13 @@ export interface LeituraReservas {
 /** A tela já não vale: a sessão acabou (401) ou é de outra conta (409 conta_mudou). O App refaz a tela. */
 export const telaSemConta = (e: unknown) => e instanceof ErroApi && (e.status === 401 || e.codigo === 'conta_mudou');
 
-/** Leitura e releitura das reservas da viagem aberta, iguais no iPhone e no computador. */
-export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoLer }: LeituraReservas) {
+/** Leitura e releitura de uma lista da viagem aberta. `listar` não pode mudar entre um desenho e outro. */
+function useListaDaViagem<T>(
+  listar: (conta: string, viagemId: string) => Promise<T[]>,
+  { ref, viagemId, conta, membros, aoPerderViagem, aoLer }: LeituraReservas,
+) {
   const vivo = useVivo();
-  const [lista, setLista] = useState<Reserva[] | null>(null);
+  const [lista, setLista] = useState<T[] | null>(null);
   const [falhou, setFalhou] = useState(false);
   // Uma escrita valeu (ou pode ter valido), mas a releitura não chegou.
   const [desatualizada, setDesatualizada] = useState(false);
@@ -40,11 +43,11 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
   });
 
   /** Lê a lista. Uma leitura mais velha nunca sobrescreve uma mais nova. */
-  const carregar = useCallback(async (): Promise<Reserva[]> => {
+  const carregar = useCallback(async (): Promise<T[]> => {
     const numero = ++ultima.current;
     setLendo((n) => n + 1);
     try {
-      const lida = await listarReservas(conta, viagemId);
+      const lida = await listar(conta, viagemId);
       if (vivo.current && numero === ultima.current) {
         setLista(lida);
         setFalhou(false);
@@ -55,7 +58,7 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
     } finally {
       setLendo((n) => n - 1);
     }
-  }, [conta, viagemId, vivo, aoLer]);
+  }, [listar, conta, viagemId, vivo, aoLer]);
 
   // Relê quando os membros ou os papéis mudam: "saiu da viagem" e quem pode editar dependem deles (P112).
   const chaveMembros = membros.map((m) => `${m.id}:${m.papel}`).join(' ');
@@ -89,3 +92,9 @@ export function useReservas({ ref, viagemId, conta, membros, aoPerderViagem, aoL
 
   return { lista, falhou, desatualizada, lendo: lendoAgora, setDesatualizada, carregar, reler, aoPerder };
 }
+
+/** As reservas, iguais no iPhone e no computador. */
+export const useReservas = (leitura: LeituraReservas) => useListaDaViagem(listarReservas, leitura);
+
+/** Os lugares (F10). */
+export const useLugares = (leitura: LeituraReservas) => useListaDaViagem(listarLugares, leitura);

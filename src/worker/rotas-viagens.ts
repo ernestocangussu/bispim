@@ -5,6 +5,7 @@ import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
 import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { registrarRotasLugares } from './rotas-lugares';
 import { apagarDepois, registrarRotasReservas } from './rotas-reservas';
 import { lerSessao } from './sessao';
 import {
@@ -137,6 +138,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   });
 
   registrarRotasReservas(rotas);
+  registrarRotasLugares(rotas);
 
   return rotas;
 }

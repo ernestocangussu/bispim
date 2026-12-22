@@ -30,7 +30,7 @@ export type RecusaReserva =
   | 'espaco_esgotado';
 
 /** Comando com os valores ?1..?N que ele usa: o D1 recusa valores além do maior índice do texto. */
-function comando(db: D1Database, sql: string, valores: unknown[]) {
+export function comando(db: D1Database, sql: string, valores: unknown[]) {
   let maior = 0;
   for (const [, n] of sql.matchAll(/\?(\d+)/g)) maior = Math.max(maior, Number(n));
   return db.prepare(sql).bind(...valores.slice(0, maior).map((v) => (v === undefined ? null : v)));
@@ -39,7 +39,7 @@ function comando(db: D1Database, sql: string, valores: unknown[]) {
 /** A reserva `r` está nesta viagem e quem pede (?2) é o criador da viagem ou o autor dela, membro ativo. */
 const POSSO_EDITAR = `EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR r.criado_por = ?2))`;
 /** Membro ativo, linha a linha. */
-const ATIVO = (userId: string) =>
+export const ATIVO = (userId: string) =>
   `EXISTS (SELECT 1 FROM membro m WHERE m.viagem_id = ?1 AND m.user_id = ${userId} AND m.saiu_em IS NULL)`;
 /** Cada id de ?4 é membro ativo ou já está em "para quem" da reserva ?3. */
 const PESSOAS_OK = `((SELECT count(*) FROM json_each(?4) j WHERE ${ATIVO('j.value')}
