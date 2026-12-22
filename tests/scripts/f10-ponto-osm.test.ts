@@ -733,6 +733,104 @@ describe('C42 (P297): rua ou parada de nome igual não é filial', () => {
   });
 });
 
+describe('C42 e C43 (P301): outro lugar do mesmo CEP não ganha do nome igual', () => {
+  const [NOME, CEP] = ['Loja Exemplo', '1000-001'];
+  const PARADA: Partial<Candidato> = { categoria: 'public_transport.bus' };
+  const RUA: Partial<Candidato> = { estabelecimento: false, categoria: 'highway' };
+  const PREDIO: Partial<Candidato> = { estabelecimento: false, categoria: 'building' };
+  /** Um lugar de nome igual a tantos metros da origem. */
+  const igual = (metros: number, cep: string | null, extra: Partial<Candidato> = {}) =>
+    cand(NOME, { cep, lat: 1.5 + metros / 111_195, categoria: 'commercial', ...extra });
+  const coisa = cand('Coisa', { cep: CEP, categoria: 'commercial' });
+  const contido = cand('Loja', { cep: CEP, categoria: 'commercial', lat: 1.6 });
+  const INTRUSOS = [[coisa], [contido], [coisa, contido]];
+
+  const ordens = (lista: Candidato[]): Candidato[][] =>
+    lista.length < 2 ? [lista] : lista.flatMap((c, i) => ordens(lista.toSpliced(i, 1)).map((resto) => [c, ...resto]));
+  /** O mesmo resultado em todas as ordens da lista. */
+  const conferir = (lista: Candidato[], esperado: Candidato | null, cep = CEP) => {
+    for (const ordem of ordens(lista))
+      expect(
+        escolherCandidato(NOME, cep, ordem, true),
+        ordem.map((c) => `${c.nomes[0]} ${c.categoria} ${c.cep}`).join(' | '),
+      ).toEqual(esperado);
+  };
+
+  it.each(['1000-002', null, CEP])('C42: loja no CEP pedido e parada longe (CEP %s), com intrusos: a loja', (cep) => {
+    const loja = igual(0, CEP);
+    for (const via of [PARADA, RUA])
+      for (const intrusos of INTRUSOS) conferir([loja, igual(1000, cep, via), ...intrusos], loja);
+  });
+
+  it('C42: loja e parada em outros CEPs, com intrusos: a loja', () => {
+    const loja = igual(0, '1000-002');
+    for (const via of [PARADA, RUA])
+      for (const intrusos of INTRUSOS) conferir([loja, igual(1000, '1000-003', via), ...intrusos], loja);
+  });
+
+  it('C42: só a parada, a rua ou o prédio tem o CEP pedido, com intrusos: serve esse; dois assim, null', () => {
+    const loja = igual(0, '1000-002');
+    for (const extra of [PARADA, RUA, PREDIO]) {
+      const certo = igual(1000, CEP, extra);
+      for (const intrusos of INTRUSOS) conferir([loja, certo, ...intrusos], certo);
+      conferir([loja, certo, igual(2000, CEP, extra), coisa], null);
+    }
+  });
+
+  it.each([CEP, '1000-002', null])('C43: sem parada, a loja única (CEP %s) ganha dos intrusos', (cep) => {
+    const loja = igual(0, cep);
+    for (const intrusos of INTRUSOS) conferir([loja, ...intrusos], loja);
+  });
+
+  it('C43: a loja ganha da rua ou do prédio a até 150 m, mesmo com o CEP pedido só neles', () => {
+    const loja = igual(0, '1000-002');
+    for (const extra of [RUA, PREDIO]) conferir([loja, igual(100, CEP, extra), coisa], loja);
+  });
+
+  it('C43: só uma rua ou um prédio de nome igual, ou repetidos a até 150 m: "Coisa" no CEP pedido serve antes', () => {
+    for (const extra of [RUA, PREDIO])
+      for (const cep of [CEP, '1000-002']) {
+        conferir([igual(0, cep, extra), coisa], coisa);
+        conferir([igual(0, cep, extra), igual(100, cep, extra), coisa], coisa);
+      }
+    // Controle: sem "Coisa", a rua serve.
+    conferir([igual(0, CEP, RUA)], igual(0, CEP, RUA));
+  });
+
+  it('C43: só ruas de nome igual a mais de 150 m, com "Coisa": a única do CEP pedido, ou null', () => {
+    const certa = igual(0, CEP, RUA);
+    conferir([certa, igual(1000, '1000-002', RUA), coisa], certa);
+    conferir([certa, igual(1000, CEP, RUA), coisa], null);
+    conferir([igual(0, '1000-002', RUA), igual(1000, '1000-003', RUA), coisa], null);
+  });
+
+  it('C43: sem candidato de nome igual, o nome contido com o CEP e o CEP sozinho servem', () => {
+    const outroCep = cand('Teatro', { cep: '1000-002' });
+    conferir([contido, outroCep], contido);
+    conferir([coisa, outroCep], coisa);
+  });
+
+  it('C43: sem endereço recusado, nada muda: o intruso que vem antes serve', () => {
+    for (const intruso of [coisa, contido])
+      for (const cep of [CEP, '1000-002']) {
+        const loja = igual(0, cep);
+        for (const recusado of [undefined, false]) {
+          expect(escolherCandidato(NOME, CEP, [intruso, loja], recusado)).toEqual(intruso);
+          expect(escolherCandidato(NOME, CEP, [loja, intruso], recusado)).toEqual(loja);
+        }
+      }
+  });
+
+  it('C43: CEP de 4 dígitos: o nome contido não ganha da loja, e serve quando não há nome igual', () => {
+    const contido4 = { ...contido, cep: '1000' };
+    const coisa4 = { ...coisa, cep: '1000' };
+    for (const cep of ['1000', '1001']) conferir([igual(0, cep), contido4, coisa4], igual(0, cep), '1000');
+    conferir([contido4, coisa4], contido4, '1000');
+    // "Coisa" não serve só pelo CEP (C41): sobra a rua de nome igual.
+    conferir([igual(0, '1000', RUA), coisa4], igual(0, '1000', RUA), '1000');
+  });
+});
+
 describe('C28: tipoDoLugar', () => {
   it.each([
     ['museu', { tourism: ['museum', 'gallery'] }],
