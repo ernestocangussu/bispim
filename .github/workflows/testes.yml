@@ -73,7 +73,7 @@ jobs:
       # Só baixa, com prazo e troca de espelho; quem instala são os passos seguintes. Uma falha aqui não derruba o CI.
       - name: Baixar dependências do sistema
         env:
-          PRAZO_PRIMEIRA_S: '1' # Segundos. Normal: 90. Com 1, força a troca de espelho.
+          PRAZO_PRIMEIRA_S: '90' # Segundos. Com 1, força a troca de espelho (para testar).
         run: bash scripts/baixar-dependencias-ci.sh || echo "::warning::O preparo das dependências falhou; a instalação segue."
       - name: Instalar navegadores
         if: steps.cache-pw.outputs.cache-hit != 'true'
