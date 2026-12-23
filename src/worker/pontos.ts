@@ -17,7 +17,7 @@ import {
 import { lerLinkDoMaps, type Ponto } from '../shared/rota-maps';
 import { AGORA } from './convite';
 import { comando } from './reservas';
-import { mudou } from './viagens';
+import { primeira } from './viagens';
 
 const TENTATIVAS_MAX = 5;
 const ENTRE_TENTATIVAS_MS = 60 * 60 * 1000;
@@ -32,6 +32,22 @@ const INTERVALO_MS = 550;
 const RAIO_M = 150;
 const VIZINHOS_MAX = 20;
 const CATEGORIAS = 'tourism,entertainment,catering,commercial,accommodation,leisure,heritage,religion';
+
+/** O relógio da fila. Só os testes trocam o de verdade, para não esperar os intervalos. */
+export interface Relogio {
+  /** Em ms. */
+  agora: () => number;
+  esperar: (ms: number) => Promise<void>;
+  /** O mesmo instante, como expressão em SQL. */
+  sql: () => string;
+}
+
+const DE_VERDADE: Relogio = {
+  agora: () => Date.now(),
+  esperar: (ms) => new Promise((pronto) => setTimeout(pronto, ms)),
+  // O do banco: igual para todos os Workers que disputam a fila.
+  sql: () => AGORA,
+};
 
 interface Item {
   tabela: 'lugar' | 'reserva';
@@ -49,16 +65,16 @@ interface Item {
 /** O que uma etapa achou; null: nada serviu. `falhou`: o item continua pendente. */
 type Resultado<T> = T | null | 'falhou';
 
-const FALTA = `osm_estado IS NULL AND osm_tentativas < ${TENTATIVAS_MAX}
-  AND (osm_em IS NULL OR osm_em < ${AGORA} - ${ENTRE_TENTATIVAS_MS})`;
+const falta = (agora: string) => `osm_estado IS NULL AND osm_tentativas < ${TENTATIVAS_MAX}
+  AND (osm_em IS NULL OR osm_em < ${agora} - ${ENTRE_TENTATIVAS_MS})`;
 /** O próximo a buscar na viagem ?1: os lugares e depois as reservas, cada um na ordem da sua lista. */
-const PROXIMO = `SELECT tabela, id, mapsLink, mapsLugar, lat, lng, osmLat, osmLng FROM (
+const proximo = (agora: string) => `SELECT tabela, id, mapsLink, mapsLugar, lat, lng, osmLat, osmLng FROM (
     SELECT 'lugar' AS tabela, id, maps_link AS mapsLink, maps_lugar AS mapsLugar, lat, lng, osm_lat AS osmLat,
       osm_lng AS osmLng, criado_em AS ordem, 0 AS comHora
-    FROM lugar WHERE viagem_id = ?1 AND ${FALTA}
+    FROM lugar WHERE viagem_id = ?1 AND ${falta(agora)}
     UNION ALL
     SELECT 'reserva', id, maps_link, maps_lugar, NULL, NULL, osm_lat, osm_lng, inicio_utc, length(inicio_local) > 10
-    FROM reserva WHERE viagem_id = ?1 AND maps_lugar IS NOT NULL AND ${FALTA}
+    FROM reserva WHERE viagem_id = ?1 AND maps_lugar IS NOT NULL AND ${falta(agora)}
   ) ORDER BY tabela, ordem, comHora, id LIMIT 1`;
 
 // ---- Leitura das respostas ----
@@ -107,6 +123,7 @@ function lerCandidatosEndereco(resultados: Objeto[]): CandidatoEndereco[] {
     return {
       edificio: r.result_type === 'building' || r.result_type === 'amenity',
       numero: texto(r.housenumber) || null,
+      rua: texto(r.street) || null,
       cep: texto(r.postcode) || null,
       ...ponto,
     };
@@ -179,12 +196,12 @@ async function pedir(endereco: string): Promise<Objeto[] | null> {
 }
 
 /** Os pedidos de uma vez, um depois do outro. Nenhum começa se puder passar de `fim`, quando a fila é de outro. */
-function consultas(base: string, chave: string, fim: number): Consulta {
+function consultas(base: string, chave: string, fim: number, { agora, esperar }: Relogio): Consulta {
   let anterior = 0;
   return async (caminho, parametros) => {
-    const falta = anterior + INTERVALO_MS - Date.now();
-    if (falta > 0) await new Promise((pronto) => setTimeout(pronto, falta));
-    anterior = Date.now();
+    const resta = anterior + INTERVALO_MS - agora();
+    if (resta > 0) await esperar(resta);
+    anterior = agora();
     if (anterior + ESPERA_MS > fim) return null;
     return pedir(`${base}${caminho}?${new URLSearchParams({ ...parametros, lang: 'pt', apiKey: chave })}`);
   };
@@ -251,38 +268,48 @@ async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta
   return escolherVizinho([nome], lerVizinhos(vizinhos)) ?? ficha;
 }
 
-/** O item ainda existe, com o mesmo link e sem resultado. Se o link mudou no meio, o que se achou é de outro lugar. */
-const MESMO_ITEM = 'id = ?1 AND maps_link = ?2 AND osm_estado IS NULL';
+/**
+ * O item ainda existe e está como foi lido: o mesmo link, sem resultado e na mesma etapa. Se o link mudou no meio, o que
+ * se achou é de outro lugar; se outra vez já gravou o ponto, a atrasada não grava `nao_achou` por cima. ?1 id, ?2 link.
+ */
+const mesmoItem = ({ osmLat }: Item) =>
+  `id = ?1 AND maps_link = ?2 AND osm_estado IS NULL AND osm_lat IS ${osmLat === null ? '' : 'NOT '}NULL`;
 
 /**
  * Pega a fila do ambiente e conta a tentativa, antes do pedido: assim ela vale mesmo que o Worker pare no meio.
- * Devolve até quando a fila é desta vez; null: a fila é de outro, ou o item saiu, mudou ou andou desde que foi lido.
+ * Devolve até quando a fila é desta vez; null: a fila é de outro, ou o item saiu, mudou ou andou desde que foi lido, e
+ * ela continua livre.
  */
-async function comecar(db: D1Database, { tabela, id, mapsLink, osmLat }: Item): Promise<number | null> {
-  // Nesta ordem, na mesma transação: a tentativa só conta com a fila livre, e então a fila é desta vez.
-  const [conta, trava] = await db.batch([
+async function comecar(db: D1Database, item: Item, agora: string): Promise<number | null> {
+  // Nesta ordem, na mesma transação: a tentativa só conta com a fila livre, e a fila só é tomada se ela contou.
+  const [, trava] = await db.batch([
     comando(
       db,
-      `UPDATE ${tabela} SET osm_em = ${AGORA}, osm_tentativas = osm_tentativas + 1
-       WHERE id = ?1 AND maps_link = ?2 AND (osm_lat IS NULL) = ?3 AND ${FALTA}
-         AND EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${AGORA})`,
-      [id, mapsLink, osmLat === null ? 1 : 0],
+      `UPDATE ${item.tabela} SET osm_em = ${agora}, osm_tentativas = osm_tentativas + 1
+       WHERE ${mesmoItem(item)} AND ${falta(agora)}
+         AND EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${agora})`,
+      [item.id, item.mapsLink],
     ),
-    comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${AGORA} RETURNING ate`, []),
+    comando(
+      db,
+      `UPDATE busca_osm SET ate = ${agora} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${agora} AND changes() > 0
+       RETURNING ate`,
+      [],
+    ),
   ]);
-  return mudou(conta) ? ((trava!.results[0] as { ate: number } | undefined)?.ate ?? null) : null;
+  return primeira<{ ate: number }>(trava)?.ate ?? null;
 }
 
 /**
  * Grava `sets`, com `valores` a partir de ?3. Nunca muda `atualizado_em`: na reserva ele é a versão, e a edição aberta
  * de alguém seria recusada.
  */
-const gravacao = (db: D1Database, { tabela, id, mapsLink }: Item, sets: string, valores: unknown[] = []) =>
-  comando(db, `UPDATE ${tabela} SET ${sets} WHERE ${MESMO_ITEM}`, [id, mapsLink, ...valores]);
+const gravacao = (db: D1Database, item: Item, sets: string, valores: unknown[] = []) =>
+  comando(db, `UPDATE ${item.tabela} SET ${sets} WHERE ${mesmoItem(item)}`, [item.id, item.mapsLink, ...valores]);
 
 /** Solta a fila para a leitura seguinte. Se a vez atrasou e a fila já é de outra, `ate` é outro e nada muda. */
-const soltura = (db: D1Database, ate: number) =>
-  comando(db, `UPDATE busca_osm SET ate = ${AGORA} + ${PAUSA_MS} WHERE id = 1 AND ate = ?1`, [ate]);
+const soltura = (db: D1Database, ate: number, agora: string) =>
+  comando(db, `UPDATE busca_osm SET ate = ${agora} + ${PAUSA_MS} WHERE id = 1 AND ate = ?1`, [ate]);
 
 // ---- A vez ----
 
@@ -290,12 +317,12 @@ const soltura = (db: D1Database, ate: number) =>
  * Faz a próxima etapa do que falta na viagem: o ponto de um item, ou o tipo de um lugar que já tem ponto ou pino. Uma
  * fila só por ambiente: se outra busca está na vez dela, sai sem buscar. Nunca rejeita.
  */
-export async function buscarPontos(env: Env, viagemId: string): Promise<void> {
+export async function buscarPontos(env: Env, viagemId: string, relogio: Relogio = DE_VERDADE): Promise<void> {
   try {
     const servico = configuracao(env);
     if (!servico) return;
     const db = env.DB;
-    const item = await comando(db, PROXIMO, [viagemId]).first<Item>();
+    const item = await comando(db, proximo(relogio.sql()), [viagemId]).first<Item>();
     if (!item) return;
     const nome = nomeDe(item);
     if (!nome) {
@@ -304,13 +331,13 @@ export async function buscarPontos(env: Env, viagemId: string): Promise<void> {
       return;
     }
 
-    const inicio = Date.now();
-    const ate = await comecar(db, item);
+    const inicio = relogio.agora();
+    const ate = await comecar(db, item, relogio.sql());
     if (ate === null) return;
-    const consultar = consultas(servico.base, servico.chave, inicio + TRAVA_MS);
+    const consultar = consultas(servico.base, servico.chave, inicio + TRAVA_MS, relogio);
     // Numa falha nada é gravado, e a fila vence sozinha: serve de pausa.
     const gravar = (sets: string, valores: unknown[]) =>
-      db.batch([gravacao(db, item, sets, valores), soltura(db, ate)]);
+      db.batch([gravacao(db, item, sets, valores), soltura(db, ate, relogio.sql())]);
 
     const temPino = item.lat !== null && item.lng !== null;
     const lat = temPino ? item.lat : item.osmLat;

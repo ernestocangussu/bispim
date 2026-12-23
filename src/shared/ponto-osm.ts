@@ -24,6 +24,8 @@ export interface CandidatoEndereco {
   edificio: boolean;
   /** `housenumber`, que pode ser uma faixa (`49-51`). */
   numero: string | null;
+  /** `street`. */
+  rua: string | null;
   /** `postcode`. */
   cep: string | null;
   lat: number;
@@ -63,8 +65,11 @@ const CEP = [
 const TEM_CEP = new RegExp(`\\b(?:${CEP})\\b`);
 const SO_CEP = new RegExp(`^(?:${CEP})$`);
 const E_DA_IRLANDA = new RegExp(`^${CEP_IRLANDA}$`);
-/** Bélgica, Áustria, Suíça e Luxemburgo: "1234 Cidade". Em outro lugar do texto, 4 dígitos podem ser outra coisa. */
-const CEP_DE_4 = /^\d{4}(?= [^\d\s])/;
+/**
+ * Bélgica, Áustria, Suíça e Luxemburgo: "1234 Cidade" ou "L-1234 Cidade", em que o código é `1234`. Em outro lugar do
+ * texto, 4 dígitos podem ser outra coisa.
+ */
+const CEP_DE_4 = /^(?:L-)?(\d{4})(?= [^\d\s])/;
 
 /** O texto sem o código, e sem a vírgula e os espaços que sobram. */
 const semCodigo = (texto: string, codigo: string) =>
@@ -73,6 +78,12 @@ const semCodigo = (texto: string, codigo: string) =>
     .map((parte) => parte.replace(codigo, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean)
     .join(', ');
+
+/** O texto com uma vírgula no lugar da última vez em que o trecho aparece. */
+function semUltimo(texto: string, trecho: string): string {
+  const i = texto.lastIndexOf(trecho);
+  return i < 0 ? texto : `${texto.slice(0, i)} , ${texto.slice(i + trecho.length)}`;
+}
 
 /**
  * Nome, cidade, CEP e endereço do texto do Compartilhar: "Nome, rua, cidade com CEP, país". O endereço leva o país e só
@@ -94,8 +105,9 @@ export function partesDoTexto(lugarMaps: string): {
   if (resto.length > 1) resto.pop();
   const ultimo = resto.at(-1) ?? '';
   const cidade = SO_CEP.test(ultimo) ? resto.slice(-2).join(' ') : ultimo;
-  const cep = (TEM_CEP.exec(cidade) ?? CEP_DE_4.exec(cidade))?.[0] ?? null;
-  const temNumero = cep !== null && /\d/.test(resto.join(', ').replaceAll(cep, ' '));
+  const cep = TEM_CEP.exec(cidade)?.[0] ?? CEP_DE_4.exec(cidade)?.[1] ?? null;
+  // Só o CEP da cidade sai: em "Rue Exemplo 1000, 1000 Cidade", o primeiro é o número da rua.
+  const temNumero = cep !== null && /\d/.test(semUltimo(resto.join(', '), cep));
   const paraBuscar = (texto: string) => (cep && E_DA_IRLANDA.test(cep) ? semCodigo(texto, cep) : texto);
   return { nome, cidade: paraBuscar(cidade), cep, endereco: temNumero ? paraBuscar(endereco) : null };
 }
@@ -185,11 +197,11 @@ const perto = (a: Candidato, b: Candidato) =>
 
 /**
  * O candidato que é o lugar pedido, ou null. Entre os que servem, vale a ordem recebida; sem CEP no texto, o nome igual
- * vem antes do que é só o começo do pedido. Com `enderecoRecusado` (a busca pelo endereço não achou o prédio), o de
- * outro CEP só serve se for o único com o nome igual, sem contar os repetidos: vários são filiais de uma rede. Com
- * filiais, só serve a do CEP pedido, se for uma só. Rua, parada ou prédio de nome igual a um estabelecimento não é
- * filial, a não ser que só ele tenha o CEP pedido. Havendo filiais ou um estabelecimento de nome igual, outro lugar do
- * mesmo CEP não serve.
+ * vem antes do que é só o começo do pedido. Vários com o nome igual, sem contar os repetidos, são filiais de uma rede:
+ * só serve a do CEP pedido, se for uma só. Rua, parada ou prédio de nome igual a um estabelecimento não é filial, a não
+ * ser que só ele tenha o CEP pedido. Com `enderecoRecusado` (a busca pelo endereço não achou o prédio), o de outro CEP
+ * só serve se for o único com o nome igual, e, havendo um estabelecimento de nome igual, outro lugar do mesmo CEP não
+ * serve.
  */
 export function escolherCandidato(
   nome: string,
@@ -212,7 +224,7 @@ export function escolherCandidato(
     : comNomeIgual;
   const unico = iguais.every((c) => perto(iguais[0]!, c));
   let servem = candidatos;
-  if (enderecoRecusado && !unico) {
+  if (!unico) {
     const doCep = iguais.filter(temCepPedido);
     if (!doCep.length || !doCep.every((c) => perto(doCep[0]!, c))) return null;
     servem = doCep;
@@ -252,7 +264,35 @@ function intervalos(texto: string): [number, number][] {
   });
 }
 
-/** O candidato que é o prédio do endereço pedido, com o mesmo CEP e um número de rua em comum, ou null. */
+/** Não dizem qual é a rua: o tipo dela, abreviado ou não, artigos e pontos cardeais, em várias línguas. */
+const GENERICAS_DE_RUA = new Set(
+  (
+    'rua r avenida av avenue ave rue street st road rd lane ln boulevard bd blvd bvd place pl praca pc plaza piazza p ' +
+    'via viale corso c calle cl carrer paseo quai square sq strasse str platz weg allee straat plein gracht largo lg ' +
+    'travessa tv de da do das dos du des del della delle di la le les el los las the of e y et a o l d s n north south ' +
+    'east west'
+  ).split(' '),
+);
+
+/** Como `normal`, com o `ß` escrito `ss`: "Straße" e "Strasse" são a mesma palavra. */
+const palavrasDaRua = (texto: string) => normal(texto).replaceAll('ß', 'ss').split(' ');
+
+/** Uma está dentro da outra, as duas com 5 letras ou mais: "Exemplostr" e "Exemplostrasse". */
+const umaNaOutra = (a: string, b: string) => a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a));
+
+/**
+ * Todas as palavras da rua devolvida estão no endereço pedido, sem contar as genéricas nem as de uma letra. Sem rua na
+ * resposta, ou só com palavras genéricas, não há o que comparar.
+ */
+function mesmaRua(endereco: string, rua: string | null): boolean {
+  if (!rua) return true;
+  const pedidas = palavrasDaRua(endereco);
+  return palavrasDaRua(rua)
+    .filter((palavra) => palavra.length > 1 && !GENERICAS_DE_RUA.has(palavra))
+    .every((palavra) => pedidas.some((pedida) => pedida === palavra || umaNaOutra(palavra, pedida)));
+}
+
+/** O candidato que é o prédio do endereço pedido, com o mesmo CEP, a mesma rua e um número em comum, ou null. */
 export function escolherEndereco(
   endereco: string,
   cep: string | null,
@@ -260,14 +300,20 @@ export function escolherEndereco(
 ): CandidatoEndereco | null {
   const cepPedido = cep && cepJunto(cep);
   if (!cepPedido) return null;
-  // O CEP sai do texto para não valer como número da rua.
-  const cepNoTexto = new RegExp([...cepPedido].join('[\\s-]*'), 'gi');
-  const pedidos = intervalos(endereco.replace(cepNoTexto, ' , '));
+  // O CEP, que é o último, sai do texto para não valer como número da rua.
+  const cepNoTexto = [...endereco.matchAll(new RegExp([...cepPedido].join('[\\s-]*'), 'gi'))].at(-1)?.[0];
+  const pedidos = intervalos(cepNoTexto ? semUltimo(endereco, cepNoTexto) : endereco);
   const emComum = (numero: string) =>
     intervalos(numero).some(([de, ate]) => pedidos.some(([outroDe, outroAte]) => de <= outroAte && outroDe <= ate));
   return (
     candidatos.find(
-      (c) => c.edificio && c.numero !== null && c.cep !== null && cepJunto(c.cep) === cepPedido && emComum(c.numero),
+      (c) =>
+        c.edificio &&
+        c.numero !== null &&
+        c.cep !== null &&
+        cepJunto(c.cep) === cepPedido &&
+        emComum(c.numero) &&
+        mesmaRua(endereco, c.rua),
     ) ?? null
   );
 }

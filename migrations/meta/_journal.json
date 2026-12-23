@@ -85,6 +85,13 @@
       "when": 1798032608518,
       "tag": "0011_ordem_dia",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798067531828,
+      "tag": "0012_pontos_de_novo",
+      "breakpoints": true
     }
   ]
 }
