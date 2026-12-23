@@ -54,6 +54,11 @@ test.describe('C4: endereço de cada seção do computador', () => {
     await expect(page.getByTestId('nova-reserva')).toBeVisible();
     await expect(page.getByTestId('lista-membros')).toBeHidden();
   };
+  const roteiro = async (page: Page) => {
+    await expect(page.getByTestId('roteiro')).toBeVisible();
+    await expect(page.getByTestId('nova-reserva')).toBeHidden();
+    await expect(page.getByTestId('lista-membros')).toBeHidden();
+  };
   const grupo = async (page: Page) => {
     await expect(page.getByTestId('lista-membros')).toBeVisible();
     await expect(page.getByTestId('convidar')).toBeVisible();
@@ -61,11 +66,11 @@ test.describe('C4: endereço de cada seção do computador', () => {
   };
 
   for (const [caminho, conferir] of [
-    ['/admin/viagens/praia', reservas],
+    // F12, C11: sem seção e em /roteiro, o Roteiro.
+    ['/admin/viagens/praia', roteiro],
     ['/admin/viagens/praia/reservas', reservas],
     ['/admin/viagens/praia/grupo', grupo],
-    // Esclarecimento 3: o endereço do roteiro, aberto à mão, mostra Reservas.
-    ['/admin/viagens/praia/roteiro', reservas],
+    ['/admin/viagens/praia/roteiro', roteiro],
     ['/admin/nova', (page: Page) => expect(page.getByTestId('campo-nome-viagem')).toBeVisible()],
   ] as [string, (page: Page) => Promise<void>][])
     test(`C4: ${caminho}: link direto e recarregar mantêm a tela`, async ({ page }) => {
@@ -79,7 +84,7 @@ test.describe('C4: endereço de cada seção do computador', () => {
 
   test('C4: voltar e avançar percorrem viagens e seções, sem recarregar a página', async ({ page }) => {
     await montar(page);
-    await page.goto('/admin/viagens/praia');
+    await page.goto('/admin/viagens/praia/reservas');
     await reservas(page);
     await page.evaluate(() => ((window as unknown as { __mesma: boolean }).__mesma = true));
     await irParaGrupo(page);
@@ -172,14 +177,14 @@ const CONFIRMACOES: Confirmacao[] = [
   },
   {
     nome: 'excluir reserva',
-    caminho: '/admin/viagens/praia',
+    caminho: '/admin/viagens/praia/reservas',
     abrir: (page) => page.getByTestId('excluir-reserva-r8').click(),
     origem: 'excluir-reserva-r8',
     escrita: EXCLUIR,
   },
   {
     nome: 'apagar anexo',
-    caminho: '/admin/viagens/praia',
+    caminho: '/admin/viagens/praia/reservas',
     abrir: (page) => page.locator('[data-testid^="apagar-anexo-"]').first().click(),
     origem: 'apagar-anexo-',
     escrita: /^DELETE .*\/anexos\//,
@@ -339,7 +344,7 @@ test.describe('C37: a mensagem de uma ação que falha não fica coberta', () =>
     },
     {
       nome: 'salvar reserva nova, no formulário',
-      caminho: '/admin/viagens/praia',
+      caminho: '/admin/viagens/praia/reservas',
       async fazer(page, m) {
         m.regra(CRIAR, R500);
         await page.getByTestId('nova-reserva').click();
@@ -419,7 +424,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
       await page.clock.fastForward(segundos * 1000);
     });
 
-  for (const caminho of ['/viagens/praia', '/admin/viagens/praia'] as const) {
+  for (const caminho of ['/viagens/praia', '/admin/viagens/praia/reservas'] as const) {
     test(`C38: ${caminho}: voltar antes de 60 s não faz pedido; depois de 60 s, a mudança de outro aparelho aparece`, async ({
       page,
     }) => {
@@ -473,7 +478,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
   test('C38: removido com o formulário de reserva aberto → lista, com a mensagem, e o formulário sai (esclarecimento 9)', async ({
     page,
   }) => {
-    const m = await abrir(page, '/admin/viagens/praia');
+    const m = await abrir(page, '/admin/viagens/praia/reservas');
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-titulo').fill('Texto digitado');
     m.viagemPorId('praia')!.criadorId = 'bia';
@@ -486,7 +491,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
   });
 
   test('C38: durante a releitura a tela não some; se ela falha, fica o aviso de desatualizada', async ({ page }) => {
-    const m = await abrir(page, '/admin/viagens/praia');
+    const m = await abrir(page, '/admin/viagens/praia/reservas');
     const liberar = m.segurar(viagemGet('praia'));
     await vigiarTela(page);
     await fora(page, 61);
@@ -502,7 +507,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
   });
 
   test('C38: a releitura não fecha nem altera um formulário aberto', async ({ page }) => {
-    const m = await abrir(page, '/admin/viagens/praia');
+    const m = await abrir(page, '/admin/viagens/praia/reservas');
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-titulo').fill('Texto digitado');
     const antes = m.contar(LISTA);
@@ -527,7 +532,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
   });
 
   test('C38: a viagem excluída em outro aparelho (404 na releitura) some também do computador', async ({ page }) => {
-    const m = await abrir(page, '/admin/viagens/praia');
+    const m = await abrir(page, '/admin/viagens/praia/reservas');
     m.regra(viagemGet('praia'), ERRO_404, 'resposta', 99);
     m.viagens = m.viagens.filter((v) => v.id !== 'praia');
     await fora(page, 61);

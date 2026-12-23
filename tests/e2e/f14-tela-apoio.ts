@@ -309,6 +309,8 @@ export class Mundo {
     if (sub === 'reservas' && !alvo && metodo === 'GET') return { status: 200, json: [] };
     // O mesmo para os lugares (F10), que estão em f10-apoio: o computador lê a lista ao abrir a viagem.
     if (sub === 'lugares' && !alvo && metodo === 'GET') return { status: 200, json: [] };
+    // E para a ordem dos dias (F12), também em f10-apoio: o computador a lê ao abrir o Roteiro.
+    if (sub === 'ordem' && !alvo && metodo === 'GET') return { status: 200, json: {} };
     if (sub === 'convites') {
       if (metodo === 'GET') return { status: 200, json: this.visiveis(v) };
       if (metodo === 'POST') {

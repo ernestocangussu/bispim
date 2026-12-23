@@ -12,7 +12,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const curto = (id: string) => `https://maps.app.goo.gl/${id}`;
 const daBusca = (texto: string) =>
   `https://maps.google.com/?q=${encodeURIComponent(texto).replaceAll('%20', '+')}&ftid=0x1:0x2`;

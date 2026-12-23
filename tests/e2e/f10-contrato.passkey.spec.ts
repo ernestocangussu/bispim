@@ -5,7 +5,7 @@ import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_B
 
 // F10, C14 (P177): o servidor simulado dos testes de tela (f10-apoio.ts) contra a API de verdade (wrangler dev): os mesmos
 // pedidos, na mesma ordem, e a mesma resposta: código, tipo do conteúdo e corpo inteiro (com os ids trocados por rótulos).
-// Só as rotas de lugares. No fim do arquivo, um percurso da tela contra a API de verdade. Chromium com passkey virtual.
+// As rotas de lugares e, pela F12 (C10), as duas da ordem dos dias. No fim do arquivo, um percurso da tela contra a API de verdade. Chromium com passkey virtual.
 
 test.skip(!TEM_BANCO, 'precisa do servidor local');
 test.describe.configure({ timeout: 180_000 });
@@ -105,7 +105,9 @@ type Lugar = 'a' | 'b' | 'c' | 'd' | 'alheio' | 'inexistente';
 interface Passo {
   nome: string;
   quem: Quem;
-  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
+  /** F12: em vez de /lugares, /ordem, ou /ordem/{dia} se não for vazio. */
+  ordem?: string;
   /** O lugar do endereço (PATCH e DELETE). */
   alvo?: Lugar;
   outra?: boolean;
@@ -152,6 +154,18 @@ const get = (nome: string, quem: Quem, espera: Passo['espera'] = [200]): Passo =
   nome,
   quem,
   metodo: 'GET',
+  espera,
+});
+const lerOrdem = (nome: string, quem: Quem, espera: Passo['espera'] = [200]): Passo => ({
+  ...get(nome, quem, espera),
+  ordem: '',
+});
+const put = (nome: string, quem: Quem, corpo: unknown, espera: Passo['espera'], dia = D(8)): Passo => ({
+  nome,
+  quem,
+  metodo: 'PUT',
+  ordem: dia,
+  corpo,
   espera,
 });
 const X = { mapsLink: barra('0xff:0x1'), nome: 'X' };
@@ -255,6 +269,60 @@ const PASSOS: Passo[] = [
   get('lista no fim', 'ana'),
 ];
 
+// F12, C10: as duas rotas da ordem, nos mesmos dois lados.
+const PASSOS_ORDEM: Passo[] = [
+  lerOrdem('sem nenhuma ordem', 'ana'),
+  put('primeira lista', 'ana', { itens: ['r', 'a', 'b'], rev: 0 }, [200]),
+  put('outra lista', 'ana', { itens: ['a', 'r', 'b'], rev: 1 }, [200]),
+  put('a mesma, com a rev antiga (resposta perdida)', 'ana', { itens: ['a', 'r', 'b'], rev: 1 }, [200]),
+  put(
+    'outro dia, fora da viagem, com 500 ids',
+    'ana',
+    { itens: Array.from({ length: 500 }, (_, i) => `${i}`), rev: 0 },
+    [200],
+    D(20),
+  ),
+  put('lista vazia', 'ana', { itens: [], rev: 0 }, [200], D(9)),
+  lerOrdem('o criador lê', 'ana'),
+  lerOrdem('o membro lê', 'bia'),
+  // Recusas: 400, 404, 403, 409.
+  put('sem corpo', 'ana', undefined, [400, 'corpo_invalido']),
+  put('lista no corpo', 'ana', [], [400, 'corpo_invalido']),
+  put('sem rev', 'ana', { itens: ['a'] }, [400, 'corpo_invalido']),
+  put('sem itens', 'ana', { rev: 2 }, [400, 'corpo_invalido']),
+  put('campo desconhecido', 'ana', { itens: ['a'], rev: 2, dia: D(8) }, [400, 'corpo_invalido']),
+  put('itens que não é lista', 'ana', { itens: 'a', rev: 2 }, [400, 'corpo_invalido']),
+  put('id que não é texto', 'ana', { itens: [1], rev: 2 }, [400, 'corpo_invalido']),
+  put('id vazio', 'ana', { itens: [''], rev: 2 }, [400, 'corpo_invalido']),
+  put('id repetido', 'ana', { itens: ['a', 'a'], rev: 2 }, [400, 'corpo_invalido']),
+  put('id com 65', 'ana', { itens: ['x'.repeat(65)], rev: 2 }, [400, 'corpo_invalido']),
+  put('501 ids', 'ana', { itens: Array.from({ length: 501 }, (_, i) => `${i}`), rev: 2 }, [400, 'corpo_invalido']),
+  put('rev negativa', 'ana', { itens: ['a'], rev: -1 }, [400, 'corpo_invalido']),
+  put('rev quebrada', 'ana', { itens: ['a'], rev: 1.5 }, [400, 'corpo_invalido']),
+  put('rev em texto', 'ana', { itens: ['a'], rev: '2' }, [400, 'corpo_invalido']),
+  put('30/02', 'ana', { itens: ['a'], rev: 0 }, [400, 'dia_invalido'], '2027-02-30'),
+  put('dia em outro formato', 'ana', { itens: ['a'], rev: 0 }, [400, 'dia_invalido'], '2027-2-8'),
+  put('corpo e dia inválidos', 'ana', { itens: ['a'] }, [400, 'corpo_invalido'], '2027-02-30'),
+  put('estranho, corpo inválido', 'estranho', { itens: ['a'] }, [400, 'corpo_invalido']),
+  put('membro, dia inválido', 'bia', { itens: ['a'], rev: 0 }, [400, 'dia_invalido'], '2027-02-30'),
+  ...(['ex', 'estranho'] as const).flatMap((q) => [
+    lerOrdem(`${q} lê`, q, [404, 'nao_encontrado']),
+    put(`${q} grava`, q, { itens: ['a'], rev: 9 }, [404, 'nao_encontrado']),
+  ]),
+  { ...lerOrdem('viagem inexistente', 'ana', [404, 'nao_encontrado']), viagemInexistente: true },
+  { ...put('viagem inexistente', 'ana', { itens: ['a'], rev: 0 }, [404, 'nao_encontrado']), viagemInexistente: true },
+  put('membro grava, com a rev errada', 'bia', { itens: ['b'], rev: 9 }, [403, 'sem_permissao']),
+  put('membro grava a lista igual', 'bia', { itens: ['a', 'r', 'b'], rev: 2 }, [403, 'sem_permissao']),
+  put('rev antiga', 'ana', { itens: ['b', 'a'], rev: 1 }, [409, 'ordem_mudou']),
+  put('rev adiantada', 'ana', { itens: ['b', 'a'], rev: 3 }, [409, 'ordem_mudou']),
+  put('dia sem lista, rev 1', 'ana', { itens: ['a'], rev: 1 }, [409, 'ordem_mudou'], D(10)),
+  lerOrdem('sem sessão', 'ninguem', [401, 'sem_sessao']),
+  put('sem sessão', 'ninguem', { itens: ['a'], rev: 2 }, [401, 'sem_sessao']),
+  { ...lerOrdem('X-Conta de outra', 'ana', [409, 'conta_mudou']), conta: 'bia' },
+  { ...put('sem X-Conta', 'ana', { itens: ['a'], rev: 2 }, [409, 'conta_mudou']), conta: null },
+  lerOrdem('nada mudou com as recusas', 'ana'),
+];
+
 test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', async ({ browser }) => {
   const lados = { real: await deVerdade(browser), simulado: await simulado(browser) };
   const guardados = { real: {}, simulado: {} } as Record<keyof typeof lados, Partial<Record<Lugar, string>>>;
@@ -267,7 +335,9 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
     const r = await l.pedir(
       p.quem,
       p.metodo,
-      `/api/viagens/${viagem}/lugares${alvo ? `/${alvo}` : ''}`,
+      p.ordem === undefined
+        ? `/api/viagens/${viagem}/lugares${alvo ? `/${alvo}` : ''}`
+        : `/api/viagens/${viagem}/ordem${p.ordem ? `/${p.ordem}` : ''}`,
       p.corpo,
       conta,
     );
@@ -279,7 +349,7 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
     texto = texto.replace(/"(Ana|Bia|Ex|Estranho) [0-9a-f]{6}"/g, '"$1"');
     return { status: r.status, tipo: r.tipo, corpo: texto ? (JSON.parse(texto) as unknown) : null };
   };
-  for (const [i, p] of PASSOS.entries()) {
+  for (const [i, p] of [...PASSOS, ...PASSOS_ORDEM].entries()) {
     const [real, sim] = [await rodar('real', p), await rodar('simulado', p)];
     const rotulo = `passo ${i + 1}: ${p.metodo} ${p.nome}`;
     const [status, erro] = p.espera;

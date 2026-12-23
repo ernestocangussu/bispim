@@ -510,7 +510,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
       await expect(erro(page)).toHaveCount(0);
 
       // A régua: o download do computador, com a mesma falha.
-      await page.goto('/admin/viagens/praia');
+      await page.goto('/admin/viagens/praia/reservas');
       const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
       for (let i = 0; i < vezes; i++) {
         m.regra(BAIXAR, resp);
@@ -535,7 +535,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
     expect(texto.length).toBeGreaterThan(5);
 
     m.entrarComo(ana);
-    await page.goto('/admin/viagens/praia');
+    await page.goto('/admin/viagens/praia/reservas');
     await expect(page.getByTestId(`baixar-${ids['um.pdf']}`)).toBeVisible();
     await page.waitForLoadState('networkidle');
     m.eu = null;
@@ -614,7 +614,7 @@ test.describe('Esclarecimento 8: o leitor não carrega', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 test('Esclarecimento 3: no computador (/admin) não há Abrir nem visor; o anexo continua baixando', async ({ page }) => {
   const { m, ids } = await comAnexos(page, { 'um.pdf': pdf() });
-  await page.goto('/admin/viagens/praia');
+  await page.goto('/admin/viagens/praia/reservas');
   const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
   await expect(baixar).toBeVisible();
   await expect(page.locator('[data-testid^="abrir-anexo-"]')).toHaveCount(0);

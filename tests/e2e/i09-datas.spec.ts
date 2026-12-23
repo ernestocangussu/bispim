@@ -11,7 +11,7 @@ import { expect, test } from './helpers';
 test.use({ serviceWorkers: 'block' });
 test.skip(() => test.info().project.name !== 'desktop', 'criar e editar viagem e reserva é só no computador (F16)');
 
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const LONDRES = 'Europe/London';
 const VOOS = /^GET \/api\/voos$/;
 const CRIAR_VIAGEM = /^POST \/api\/viagens$/;

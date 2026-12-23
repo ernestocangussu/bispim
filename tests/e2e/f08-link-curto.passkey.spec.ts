@@ -32,6 +32,8 @@ test('C11/C12/C13: colar, ler no servidor, salvar e abrir a rota: lugar da busca
   await page.getByTestId('salvar-viagem').click();
   await expect(page.getByTestId('titulo-viagem')).toHaveText('Exemploň');
   const viagem = new URL(page.url()).pathname.split('/').at(-1)!;
+  // F12, C11: a viagem abre no Roteiro.
+  await page.getByTestId('aba-reservas').click();
 
   const campo = page.getByTestId('campo-maps-link');
   const nova = async (titulo: string) => {

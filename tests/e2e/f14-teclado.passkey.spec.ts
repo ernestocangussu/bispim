@@ -71,7 +71,13 @@ test.describe('C17: /admin só pelo teclado', () => {
     page,
   }) => {
     await simularF14(page, (m) => void cena(m, true));
-    for (const url of ['/admin', '/admin/nova', '/admin/viagens/v1', '/admin/viagens/v1/grupo']) {
+    for (const url of [
+      '/admin',
+      '/admin/nova',
+      '/admin/viagens/v1',
+      '/admin/viagens/v1/reservas',
+      '/admin/viagens/v1/grupo',
+    ]) {
       await page.goto(url);
       await expect(page.getByTestId('abrir-conta')).toBeVisible();
       await expect(page.getByTestId('lista-viagens').locator('a').first()).toBeVisible();

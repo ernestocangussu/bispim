@@ -52,6 +52,8 @@ const existe = (d: unknown): d is string =>
 
 export class MundoF10 extends MundoF03 {
   lugares: LugarSim[] = [];
+  /** F12: a ordem de cada dia, por viagem. */
+  ordens: Record<string, Record<string, { itens: string[]; rev: number }>> = {};
   /** Link curto → link longo; fora da lista, 503. */
   links: Record<string, string> = {};
 
@@ -82,11 +84,40 @@ export class MundoF10 extends MundoF03 {
     return this.lugares.find((l) => l.id === id);
   }
 
+  /** F12, PR 1: ler as ordens da viagem e gravar a de um dia, pela tabela "API" da spec: 400, 404, 403, 409. */
+  private responderOrdem(viagemId: string, dia: string | undefined, corpo: unknown): Resp {
+    if (!this.eu) return erro(401, 'sem_sessao');
+    const c = corpo as { itens: string[]; rev: number };
+    if (dia) {
+      if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
+      if (Object.keys(c).sort().join() !== 'itens,rev') return erro(400, 'corpo_invalido');
+      if (!Number.isInteger(c.rev) || c.rev < 0) return erro(400, 'corpo_invalido');
+      if (!Array.isArray(c.itens) || c.itens.length > 500 || new Set(c.itens).size !== c.itens.length)
+        return erro(400, 'corpo_invalido');
+      if (c.itens.some((id) => typeof id !== 'string' || id === '' || id.length > 64))
+        return erro(400, 'corpo_invalido');
+      if (!existe(dia)) return erro(400, 'dia_invalido');
+    }
+    const v = this.viagemPorId(viagemId);
+    if (!v || !v.ativos.includes(this.eu.id)) return ERRO_404;
+    const daViagem = (this.ordens[v.id] ??= {});
+    if (!dia) return { status: 200, json: structuredClone(daViagem) };
+    if (v.criadorId !== this.eu.id) return erro(403, 'sem_permissao');
+    const atual = daViagem[dia];
+    if (atual && JSON.stringify(atual.itens) === JSON.stringify(c.itens))
+      return { status: 200, json: { ok: true, rev: atual.rev } };
+    if (c.rev !== (atual?.rev ?? 0)) return erro(409, 'ordem_mudou');
+    daViagem[dia] = { itens: [...c.itens], rev: c.rev + 1 };
+    return { status: 200, json: { ok: true, rev: c.rev + 1 } };
+  }
+
   override responder(metodo: string, caminho: string, corpo: unknown, req?: Request): Resp {
     if (caminho === '/api/maps/link-longo' && this.eu) {
       const link = this.links[String((corpo as { link?: unknown } | null)?.link).trim()];
       return link ? { status: 200, json: { link } } : erro(503, 'link_curto_indisponivel');
     }
+    const o = /^\/api\/viagens\/([^/]+)\/ordem(?:\/([^/]+))?$/.exec(caminho);
+    if (o && (o[2] ? metodo === 'PUT' : metodo === 'GET')) return this.responderOrdem(o[1]!, o[2], corpo);
     const m = /^\/api\/viagens\/([^/]+)\/lugares(?:\/([^/]+))?$/.exec(caminho);
     if (!m) return super.responder(metodo, caminho, corpo, req);
     const eu = this.eu;
@@ -200,6 +231,9 @@ export const LER = /^GET \/api\/viagens\/[^/]+\/lugares$/;
 export const ADICIONAR = /^POST \/api\/viagens\/[^/]+\/lugares$/;
 export const MUDAR = /^PATCH \/api\/viagens\/[^/]+\/lugares\/[^/]+$/;
 export const APAGAR = /^DELETE \/api\/viagens\/[^/]+\/lugares\/[^/]+$/;
+/** F12: ler as ordens e gravar a de um dia. */
+export const LER_ORDEM = /^GET \/api\/viagens\/[^/]+\/ordem$/;
+export const GRAVAR_ORDEM = /^PUT \/api\/viagens\/[^/]+\/ordem\/[^/]+$/;
 export const ESCRITA = /^(POST|PATCH|DELETE) \/api\/viagens\/[^/]+\/lugares/;
 
 // ---------- Cena ----------

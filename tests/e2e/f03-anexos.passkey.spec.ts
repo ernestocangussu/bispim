@@ -77,7 +77,7 @@ async function reservas(page: Page, viagem: string): Promise<Lista[]> {
 }
 
 async function criarReservaPelaTela(page: Page, viagem: string, titulo: string): Promise<string> {
-  await page.goto(`/admin/viagens/${viagem}`);
+  await page.goto(`/admin/viagens/${viagem}/reservas`);
   await page.getByTestId('nova-reserva').click();
   await page.getByTestId('campo-tipo').selectOption('voo');
   await page.getByTestId('campo-titulo').fill(titulo);
@@ -132,7 +132,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
 
     // Download pela tela: quem enviou e outro membro.
     for (const p of [ana, bia]) {
-      await p.page.goto(`/admin/viagens/${viagem}`);
+      await p.page.goto(`/admin/viagens/${viagem}/reservas`);
       const [d] = await Promise.all([
         p.page.waitForEvent('download'),
         p.page.getByTestId(`baixar-${anexo.id}`).click(),
@@ -150,7 +150,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
       await expect(bia.page.getByTestId(id), id).toHaveCount(0);
 
     // Apagar pela tela.
-    await ana.page.goto(`/admin/viagens/${viagem}`);
+    await ana.page.goto(`/admin/viagens/${viagem}/reservas`);
     await ana.page.getByTestId(`apagar-anexo-${anexo.id}`).click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`anexo-${anexo.id}`)).toHaveCount(0);
