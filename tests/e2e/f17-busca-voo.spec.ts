@@ -17,7 +17,7 @@ const PREENCHER_A_MAO = 'Você pode preencher à mão';
 
 function cena(m: MundoF03) {
   const ana = m.pessoa('Ana', 'ana');
-  const v = m.viagem({ id: 'v1', nome: 'Londres', criador: ana });
+  const v = m.viagem({ id: 'v1', nome: 'Londres', criador: ana, dataInicio: '2027-03-10', dataFim: '2027-03-20' });
   const r = (id: string, tipo: string, o: Record<string, unknown> = {}) =>
     m.reserva(v, ana, { id, tipo, titulo: `Título ${id}`, inicio: INICIO, ...o });
   r('voo', 'voo', { empresa: 'Linhas Exemplo', numero: 'AB 1234', origem: 'GRU', destino: 'LHR' });

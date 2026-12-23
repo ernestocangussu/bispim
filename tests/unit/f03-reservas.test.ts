@@ -411,7 +411,7 @@ describe('C6, C7: fusos', () => {
   it('C7: hora inexistente (Londres, 28/03/2027 01:30) → 400 hora_inexistente; hora repetida (31/10/2027 01:30) → a primeira', async () => {
     expect(localParaUtc('2027-03-28T01:30', 'Europe/London')).toBe('hora_inexistente');
     expect(localParaUtc('2027-10-31T01:30', 'Europe/London')).toBe(Date.UTC(2027, 9, 31, 0, 30));
-    const c = await cenario();
+    const c = await cenario(env, { inicio: '2027-01-01', fim: '2027-12-31' }); // cobre as duas trocas de hora (I09)
     exigir(
       await nadaMuda(() =>
         c.autor.pedir(
@@ -462,20 +462,18 @@ describe('B1, B2, B7: ordem, datas fora da viagem e duas edições', () => {
     expect(ids).toEqual([ontem, diaTodo, ...[...comHora].sort(), oito]);
   });
 
-  it('B2: reserva fora das datas da viagem é aceita', async () => {
+  it('B2 (refeito pela I09): reserva fora das datas da viagem é recusada com inicio_fora_da_viagem, nada gravado', async () => {
     const c = await cenario(); // viagem de 10/01 a 20/01/2027 (P96)
     for (const local of ['2027-01-09T23:00', '2027-01-31T23:00', '2026-12-31', '2027-03-15T10:00'])
       exigir(
-        await c.autor.pedir(
-          'POST',
-          `${V(c.viagem)}/reservas`,
-          reservaValida({ inicio: { local, fuso: 'Europe/Lisbon' } }),
+        await nadaMuda(() =>
+          c.autor.pedir('POST', `${V(c.viagem)}/reservas`, reservaValida({ inicio: { local, fuso: 'Europe/Lisbon' } })),
         ),
-        201,
-        undefined,
+        400,
+        'inicio_fora_da_viagem',
         local,
       );
-    expect(await lista(c.outro, c.viagem)).toHaveLength(4);
+    expect(await lista(c.outro, c.viagem)).toHaveLength(0);
   });
 
   it('P96: as datas do C6 e do B1 (14 e 15/01/2027) ficam dentro da viagem do cenário, e o B2 usa datas fora dela', async () => {

@@ -46,10 +46,12 @@ interface Props {
   numero: string;
   /** Data de início (`AAAA-MM-DD`), ou vazia. */
   data: string;
+  /** Por que a data não serve para esta viagem (I09); null: serve. */
+  foraDaViagem: string | null;
   aoUsar: (voo: VooEncontrado, data: string) => void;
 }
 
-export function BuscaDeVoo({ conta, numero, data, aoUsar }: Props) {
+export function BuscaDeVoo({ conta, numero, data, foraDaViagem, aoUsar }: Props) {
   const [buscando, setBuscando] = useState(false);
   const [achados, setAchados] = useState<{ voos: VooEncontrado[]; data: string } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -63,11 +65,16 @@ export function BuscaDeVoo({ conta, numero, data, aoUsar }: Props) {
     setUsado(false);
     const normalizado = normalizarNumeroDoVoo(numero);
     if (!normalizado) {
-      setErro(numero.trim() ? tv.erros.numero_invalido : tv.semNumero);
+      setErro(comSaida(numero.trim() ? tv.erros.numero_invalido : tv.semNumero));
       return;
     }
     if (!data) {
-      setErro(tv.semData);
+      setErro(comSaida(tv.semData));
+      return;
+    }
+    // Sem gastar uma busca. À mão, a data também não valeria.
+    if (foraDaViagem) {
+      setErro(foraDaViagem);
       return;
     }
     setErro(null);
@@ -78,7 +85,7 @@ export function BuscaDeVoo({ conta, numero, data, aoUsar }: Props) {
       setAchados({ voos: resposta.voos, data });
     } catch (e) {
       if (pedido !== ultima.current) return;
-      setErro(mensagemDoErro(e));
+      setErro(comSaida(mensagemDoErro(e)));
     } finally {
       if (pedido === ultima.current) setBuscando(false);
     }
@@ -93,7 +100,7 @@ export function BuscaDeVoo({ conta, numero, data, aoUsar }: Props) {
       </div>
       {erro && (
         <p role="alert" data-testid="erro-busca-voo" className="erro-do-campo">
-          {`${erro} ${tv.preencherAMao}`}
+          {erro}
         </p>
       )}
       {achados && achados.voos.length > 0 && (
@@ -126,6 +133,8 @@ export function BuscaDeVoo({ conta, numero, data, aoUsar }: Props) {
     </div>
   );
 }
+
+const comSaida = (mensagem: string) => `${mensagem} ${tv.preencherAMao}`;
 
 function mensagemDoErro(e: unknown): string {
   if (e instanceof ErroApi) {

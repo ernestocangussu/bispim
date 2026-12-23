@@ -1,6 +1,7 @@
 // Reservas e anexos (F03). Como na F14, a permissão é conferida no mesmo SQL que lê ou grava: nas escritas, a
 // primeira consulta do batch só explica a recusa; quem decide é a condição de cada comando.
 // Parâmetros fixos em todos os comandos: ?1 viagem, ?2 quem pede, ?3 reserva, ?4 lista "para quem" (JSON) ou anexo.
+import { TERMINAM_NO_DIA_SEGUINTE } from '../shared/datas-da-viagem';
 import {
   ANEXOS_POR_RESERVA_MAX,
   ANEXOS_POR_VIAGEM_MAX,
@@ -19,6 +20,8 @@ export type RecusaReserva =
   | 'nao_encontrado'
   | 'sem_permissao'
   | 'datas_invalidas'
+  | 'inicio_fora_da_viagem'
+  | 'fim_fora_da_viagem'
   | 'pessoas_invalidas'
   | 'link_obrigatorio'
   | 'link_nao_usado'
@@ -61,6 +64,21 @@ function recusaDeEdicao(d: Diagnostico | undefined): RecusaReserva | null {
 }
 
 const DIAGNOSTICO = `v.criador_id = ?2 AS criador, r.id IS NOT NULL AS existe, r.criado_por = ?2 AS autor`;
+
+// ---- Datas presas à viagem (I09) ----
+// A regra de shared/datas-da-viagem.ts em SQL, com as datas da viagem no momento da gravação. Os argumentos são
+// expressões SQL: um parâmetro ou uma coluna de `r`. Um fim nulo nunca está fora.
+
+const DIA = (local: string) => `substr(${local}, 1, 10)`;
+/** O fim passa do limite do tipo, na viagem `datas`. O dia a mais sai do fim, em vez de entrar na data da viagem. */
+const PASSA_DO_FIM = (local: string, tipo: string) =>
+  `(CASE WHEN ${tipo} IN (${TERMINAM_NO_DIA_SEGUINTE.map((t) => `'${t}'`).join(', ')})
+    THEN date(${DIA(local)}, '-1 day') ELSE ${DIA(local)} END > datas.data_fim)`;
+/** `menos`: condição do que já estava gravado e não conta. */
+const inicioFora = (inicio: string, menos = '') => `EXISTS (SELECT 1 FROM viagem datas WHERE datas.id = ?1
+    AND ${DIA(inicio)} NOT BETWEEN datas.data_inicio AND datas.data_fim ${menos})`;
+const fimFora = (fim: string, tipo: string, menos = '') => `EXISTS (SELECT 1 FROM viagem datas WHERE datas.id = ?1
+    AND ${PASSA_DO_FIM(fim, tipo)} ${menos})`;
 
 // ---- Reservas ----
 
@@ -253,8 +271,15 @@ export async function criarReserva(
     lugar?.lugar,
   ];
   const RESERVAS = `(SELECT count(*) FROM reserva WHERE viagem_id = ?1)`;
+  const INICIO_FORA = inicioFora('?7');
+  const FIM_FORA = fimFora('?10', '?5');
   const [leitura, criada] = await db.batch([
-    comando(db, `SELECT ${RESERVAS} AS reservas, ${PESSOAS_OK} AS pessoasOk FROM ${ACESSO}`, valores),
+    comando(
+      db,
+      `SELECT ${RESERVAS} AS reservas, ${INICIO_FORA} AS inicioFora, ${FIM_FORA} AS fimFora, ${PESSOAS_OK} AS pessoasOk
+       FROM ${ACESSO}`,
+      valores,
+    ),
     comando(
       db,
       `INSERT INTO reserva (id, viagem_id, criado_por, tipo, titulo, inicio_local, inicio_fuso, inicio_utc, fim_local,
@@ -262,7 +287,8 @@ export async function criarReserva(
          maps_lugar, criado_em, atualizado_em)
        SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
          ${AGORA}, ${AGORA}
-       WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX} AND ${PESSOAS_OK}`,
+       WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX}
+         AND NOT ${INICIO_FORA} AND NOT ${FIM_FORA} AND ${PESSOAS_OK}`,
       valores,
     ),
     // Só se a reserva acabou de ser criada neste batch.
@@ -273,10 +299,12 @@ export async function criarReserva(
       valores,
     ),
   ]);
-  const d = primeira<{ reservas: number; pessoasOk: number }>(leitura);
+  const d = primeira<{ reservas: number; inicioFora: number; fimFora: number; pessoasOk: number }>(leitura);
   if (!d) return 'nao_encontrado';
   if (mudou(criada)) return { id };
   if (d.reservas >= RESERVAS_POR_VIAGEM_MAX) return 'limite_de_reservas';
+  if (d.inicioFora) return 'inicio_fora_da_viagem';
+  if (d.fimFora) return 'fim_fora_da_viagem';
   return 'pessoas_invalidas';
 }
 
@@ -330,21 +358,36 @@ export async function editarReserva(
   for (const [campo, coluna] of Object.entries(COLUNAS) as [keyof typeof COLUNAS, string][]) {
     if (edicao[campo] !== undefined) sets.push(`${coluna} = ${valor(edicao[campo])}`);
   }
+  // O tipo que vai ficar: o do pedido ou o gravado.
+  const TIPO = edicao.tipo ? valor(edicao.tipo) : 'r.tipo';
   let novoInicio = 'r.inicio_utc';
+  // Fora da viagem (I09): só a data nova é conferida. A que já estava fora e não mudou de dia fica.
+  let INICIO_FORA = '0';
   if (edicao.inicio) {
     const { local, fuso, utc } = edicao.inicio;
     novoInicio = valor(utc);
-    sets.push(`inicio_local = ${valor(local)}`, `inicio_fuso = ${valor(fuso)}`, `inicio_utc = ${novoInicio}`);
+    const novoLocal = valor(local);
+    INICIO_FORA = inicioFora(novoLocal, `AND ${DIA(novoLocal)} <> ${DIA('r.inicio_local')}`);
+    sets.push(`inicio_local = ${novoLocal}`, `inicio_fuso = ${valor(fuso)}`, `inicio_utc = ${novoInicio}`);
   }
   let novoFim = 'r.fim_utc';
+  let novoFimLocal = 'r.fim_local';
   if (edicao.fim === null) {
     novoFim = 'NULL';
+    novoFimLocal = 'NULL';
     sets.push('fim_local = NULL', 'fim_fuso = NULL', 'fim_utc = NULL');
   } else if (edicao.fim) {
     const { local, fuso, utc } = edicao.fim;
     novoFim = valor(utc);
-    sets.push(`fim_local = ${valor(local)}`, `fim_fuso = ${valor(fuso)}`, `fim_utc = ${novoFim}`);
+    novoFimLocal = valor(local);
+    sets.push(`fim_local = ${novoFimLocal}`, `fim_fuso = ${valor(fuso)}`, `fim_utc = ${novoFim}`);
   }
+  // Trocar o tipo também pode deixar o fim gravado fora: o limite é o do tipo. `IS`: sem fim gravado, nada é perdoado.
+  const FIM_FORA = fimFora(
+    novoFimLocal,
+    TIPO,
+    `AND NOT (${DIA(novoFimLocal)} IS ${DIA('r.fim_local')} AND ${PASSA_DO_FIM('r.fim_local', 'r.tipo')})`,
+  );
   // Trocar para um tipo que não usa link apaga o link, o ponto e o lugar, mesmo que o pedido não os cite.
   const lugar = edicao.tipo && regraDoLink(edicao.tipo) === 'nao_usa' ? null : edicao.lugar;
   if (lugar === null) {
@@ -370,8 +413,6 @@ export async function editarReserva(
       `maps_lugar = ${valor(lugar.lugar)}`,
     );
   }
-  // O tipo e o link que vão ficar: os do pedido ou os gravados. Como em DATAS_OK, o UPDATE não muda a resposta.
-  const TIPO = edicao.tipo ? valor(edicao.tipo) : 'r.tipo';
   // Transporte (F17): trocar o tipo apaga os campos que o tipo novo não usa, mesmo que o pedido não os cite. Um
   // campo com valor num tipo que não o usa (o do pedido ou o gravado) recusa tudo: campo_nao_usado.
   const sobras: string[] = [];
@@ -385,18 +426,20 @@ export async function editarReserva(
     }
   }
   const CAMPO_SOBRA = sobras.length > 0 ? `(${sobras.join(' OR ')})` : '0';
+  // O link que vai ficar: o do pedido ou o gravado. Como em DATAS_OK, o UPDATE não muda a resposta.
   const TEM_LINK = lugar === undefined ? 'r.maps_link IS NOT NULL' : lugar ? '1' : '0';
   const LINK_FALTA = `(${TIPO} IN ${EXIGEM_LINK} AND NOT (${TEM_LINK}))`;
   const LINK_SOBRA = lugar ? `(${TIPO} IN ${NAO_USAM_LINK})` : '0';
   // Conferida aqui porque o pedido pode trazer só uma das pontas. Não muda com o UPDATE: cada ponta é a nova ou
   // a gravada, que o UPDATE não toca.
   const DATAS_OK = `(${novoFim} IS NULL OR ${novoFim} >= ${novoInicio})`;
-  const PODE = `${POSSO_EDITAR} AND ${MESMA_VERSAO} AND ${DATAS_OK} AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA}
-    AND NOT ${CAMPO_SOBRA}`;
+  const PODE = `${POSSO_EDITAR} AND ${MESMA_VERSAO} AND ${DATAS_OK} AND NOT ${INICIO_FORA} AND NOT ${FIM_FORA}
+    AND ${PESSOAS_OK} AND NOT ${LINK_FALTA} AND NOT ${LINK_SOBRA} AND NOT ${CAMPO_SOBRA}`;
   const comandos = [
     comando(
       db,
-      `SELECT ${DIAGNOSTICO}, ${MESMA_VERSAO} AS mesmaVersao, ${DATAS_OK} AS datasOk, ${PESSOAS_OK} AS pessoasOk,
+      `SELECT ${DIAGNOSTICO}, ${MESMA_VERSAO} AS mesmaVersao, ${DATAS_OK} AS datasOk,
+         ${INICIO_FORA} AS inicioFora, ${FIM_FORA} AS fimFora, ${PESSOAS_OK} AS pessoasOk,
          ${LINK_FALTA} AS linkFalta, ${LINK_SOBRA} AS linkSobra, ${CAMPO_SOBRA} AS campoSobra FROM ${COM_RESERVA}`,
       valores,
     ),
@@ -437,6 +480,8 @@ export async function editarReserva(
     Diagnostico & {
       mesmaVersao: number | null;
       datasOk: number | null;
+      inicioFora: number;
+      fimFora: number;
       pessoasOk: number;
       linkFalta: number;
       linkSobra: number;
@@ -449,6 +494,8 @@ export async function editarReserva(
   // Antes das outras recusas: elas seriam conferidas contra uma reserva que a tela não viu (P171).
   if (!d!.mesmaVersao) return 'reserva_mudou';
   if (!d!.datasOk) return 'datas_invalidas';
+  if (d!.inicioFora) return 'inicio_fora_da_viagem';
+  if (d!.fimFora) return 'fim_fora_da_viagem';
   if (d!.linkFalta) return 'link_obrigatorio';
   if (d!.linkSobra) return 'link_nao_usado';
   if (d!.campoSobra) return 'campo_nao_usado';

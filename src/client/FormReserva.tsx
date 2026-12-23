@@ -1,4 +1,12 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  fimFora,
+  inicioFora,
+  limitesDosCampos,
+  TERMINAM_NO_DIA_SEGUINTE,
+  ultimoDiaDoFim,
+  type Periodo,
+} from '../shared/datas-da-viagem';
 import { conferirNome } from '../shared/nome';
 import {
   contarTexto,
@@ -28,8 +36,9 @@ import {
 import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
 import { BuscaDeVoo, siglaDaPonta } from './BuscaDeVoo';
 import { CampoLinkMaps, useLinkMaps } from './CampoLinkMaps';
+import { datasDaReserva, formatarData } from './datas';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
-import { Botao } from './ui';
+import { Botao, ErroDoCampo, useAoSairDoCampo } from './ui';
 
 /** Todos os campos, conferidos. Opcionais vazios são null; `pessoas` vazio = o grupo todo. */
 export interface DadosCompletos {
@@ -58,8 +67,11 @@ const TESTIDS_DO_LINK = {
   lido: 'lugar-lido',
 };
 
-/** Mostra no campo do link (ou do telefone) a recusa da API. false: não é do link, ou não cabe no campo, e vale o erro geral. */
-export type RecusarNoCampo = (codigo: string | null) => boolean;
+/**
+ * Mostra no campo do link, do telefone ou da data a recusa da API. false: não é de um deles, ou não cabe no campo, e
+ * vale o erro geral. `viagem`: as datas relidas depois de uma recusa de data (I09).
+ */
+export type RecusarNoCampo = (codigo: string | null, viagem?: Periodo) => boolean;
 
 const iguaisPonta = (a: PontaDigitada | null, b: PontaDigitada | null) =>
   a === b || (a !== null && b !== null && a.local === b.local && a.fuso === b.fuso);
@@ -193,6 +205,8 @@ interface Props {
   conta: string;
   /** Reserva sendo editada; sem ela, criar. */
   reserva?: Reserva;
+  /** As datas da viagem: mudam se ela for relida com o formulário aberto. */
+  viagem: Periodo;
   /** Membros ativos da viagem: as opções de "para quem". */
   membros: Membro[];
   /** Fuso com que o formulário de criar começa. */
@@ -212,6 +226,7 @@ interface Props {
 export function FormReserva({
   conta,
   reserva,
+  viagem,
   membros,
   fusoInicial,
   ocupado,
@@ -232,6 +247,44 @@ export function FormReserva({
   const [fimFuso, setFimFuso] = useState(reserva?.fim?.fuso ?? reserva?.inicio.fuso ?? fusoInicial);
   // Enquanto o fuso do fim não foi escolhido, ele acompanha o do início.
   const [fimFusoEscolhido, setFimFusoEscolhido] = useState(!!reserva?.fim);
+  // Datas presas à viagem (I09). A mensagem aparece ao sair de um dos campos de data, ao trocar o tipo ou ao salvar, e
+  // some assim que a data fica certa. Depois disso, só volta numa nova conferência: nunca no meio da digitação do ano.
+  const campoInicioData = useRef<HTMLInputElement>(null);
+  const campoFimData = useRef<HTMLInputElement>(null);
+  const [cobrado, setCobrado] = useState({ inicio: false, fim: false });
+  const gravada = reserva && datasDaReserva(reserva);
+  const foraDe = (v: Periodo, doTipo: TipoReserva) => ({
+    inicio: inicioData !== '' && inicioFora(v, inicioData, gravada),
+    fim: fimFora(v, { tipo: doTipo, fim: fimData || null }, gravada),
+  });
+  const fora = foraDe(viagem, tipo);
+  if ((cobrado.inicio && !fora.inicio) || (cobrado.fim && !fora.fim)) {
+    setCobrado({ inicio: cobrado.inicio && fora.inicio, fim: cobrado.fim && fora.fim });
+  }
+  const aoSairDaData = useAoSairDoCampo(() => setCobrado(fora));
+  // Os campos continuam livres durante o envio: a recusa é conferida com o que está neles quando ela chega.
+  const foraAgora = useRef((v: Periodo) => foraDe(v, tipo));
+  useEffect(() => {
+    foraAgora.current = (v) => foraDe(v, tipo);
+  });
+  const limites = limitesDosCampos(viagem, tipo, inicioData);
+  const mensagemDoInicio = t.inicioFora(formatarData(viagem.dataInicio), formatarData(viagem.dataFim));
+  const erroDoInicio = cobrado.inicio && fora.inicio ? mensagemDoInicio : null;
+  const erroDoFim =
+    cobrado.fim && fora.fim
+      ? (TERMINAM_NO_DIA_SEGUINTE.includes(tipo) ? t.fimForaNoTransporte : t.fimFora)(
+          formatarData(ultimoDiaDoFim(viagem, tipo)),
+        )
+      : null;
+
+  /** Mostra o que está fora e leva o foco ao primeiro campo errado. false: as datas estão na viagem. */
+  function recusarDatas(problema: { inicio: boolean; fim: boolean }): boolean {
+    setCobrado(problema);
+    if (problema.inicio) campoInicioData.current?.focus();
+    else if (problema.fim) campoFimData.current?.focus();
+    return problema.inicio || problema.fim;
+  }
+
   const [origem, setOrigem] = useState(reserva?.origem ?? '');
   const [destino, setDestino] = useState(reserva?.destino ?? '');
   const [localizador, setLocalizador] = useState(reserva?.localizador ?? '');
@@ -291,6 +344,7 @@ export function FormReserva({
     setCobrarTelefone(false);
     setRecusaTelefone(false);
     setTipo(novo);
+    setCobrado(foraDe(viagem, novo));
   }
 
   /** Dados conferidos, ou a mensagem do que está errado. */
@@ -360,6 +414,11 @@ export function FormReserva({
     linkMaps.cobrar();
     setCobrarTelefone(true);
     setRecusaTelefone(false);
+    if (recusarDatas(fora)) {
+      // A mensagem fica no campo.
+      aoErrar(null);
+      return;
+    }
     const dados = conferir();
     if (typeof dados === 'string') {
       aoErrar(dados);
@@ -378,7 +437,8 @@ export function FormReserva({
     }
     const envioDoLink = linkMaps.registrarEnvio();
     const telefoneEnviado = mudancasTelefone.current;
-    aoSalvar(dados, (codigo) => {
+    aoSalvar(dados, (codigo, viagemRelida) => {
+      if (viagemRelida) return recusarDatas(foraAgora.current(viagemRelida));
       if (codigo === 'telefone_invalido') {
         if (!campoTelefone.current || mudancasTelefone.current !== telefoneEnviado || envioDoLink.mudou()) {
           return false;
@@ -519,27 +579,43 @@ export function FormReserva({
           )}
         </div>
       )}
-      {tipo === 'voo' && <BuscaDeVoo conta={conta} numero={transporte.numero} data={inicioData} aoUsar={usarVoo} />}
+      {tipo === 'voo' && (
+        <BuscaDeVoo
+          conta={conta}
+          numero={transporte.numero}
+          data={inicioData}
+          foraDaViagem={inicioData && inicioFora(viagem, inicioData) ? mensagemDoInicio : null}
+          aoUsar={usarVoo}
+        />
+      )}
 
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
-        <div className="dois-campos">
-          <Rotulado rotulo={t.data}>
-            <input
-              type="date"
-              data-testid="campo-inicio-data"
-              value={inicioData}
-              onChange={(e) => setInicioData(e.target.value)}
-            />
-          </Rotulado>
-          <Rotulado rotulo={t.hora}>
-            <input
-              type="time"
-              data-testid="campo-inicio-hora"
-              value={inicioHora}
-              onChange={(e) => setInicioHora(e.target.value)}
-            />
-          </Rotulado>
+        <div>
+          <div className="dois-campos">
+            <Rotulado rotulo={t.data}>
+              <input
+                ref={campoInicioData}
+                type="date"
+                data-testid="campo-inicio-data"
+                value={inicioData}
+                {...limites.inicio}
+                aria-invalid={erroDoInicio !== null}
+                aria-describedby={erroDoInicio ? `${id}-erro-inicio` : undefined}
+                onBlur={aoSairDaData}
+                onChange={(e) => setInicioData(e.target.value)}
+              />
+            </Rotulado>
+            <Rotulado rotulo={t.hora}>
+              <input
+                type="time"
+                data-testid="campo-inicio-hora"
+                value={inicioHora}
+                onChange={(e) => setInicioHora(e.target.value)}
+              />
+            </Rotulado>
+          </div>
+          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={erroDoInicio} />
         </div>
         <CampoFuso
           momento={t.inicio.toLowerCase()}
@@ -551,23 +627,31 @@ export function FormReserva({
 
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.fim}</legend>
-        <div className="dois-campos">
-          <Rotulado rotulo={t.data}>
-            <input
-              type="date"
-              data-testid="campo-fim-data"
-              value={fimData}
-              onChange={(e) => setFimData(e.target.value)}
-            />
-          </Rotulado>
-          <Rotulado rotulo={t.hora}>
-            <input
-              type="time"
-              data-testid="campo-fim-hora"
-              value={fimHora}
-              onChange={(e) => setFimHora(e.target.value)}
-            />
-          </Rotulado>
+        <div>
+          <div className="dois-campos">
+            <Rotulado rotulo={t.data}>
+              <input
+                ref={campoFimData}
+                type="date"
+                data-testid="campo-fim-data"
+                value={fimData}
+                {...limites.fim}
+                aria-invalid={erroDoFim !== null}
+                aria-describedby={erroDoFim ? `${id}-erro-fim` : undefined}
+                onBlur={aoSairDaData}
+                onChange={(e) => setFimData(e.target.value)}
+              />
+            </Rotulado>
+            <Rotulado rotulo={t.hora}>
+              <input
+                type="time"
+                data-testid="campo-fim-hora"
+                value={fimHora}
+                onChange={(e) => setFimHora(e.target.value)}
+              />
+            </Rotulado>
+          </div>
+          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={erroDoFim} />
         </div>
         <CampoFuso
           momento="fim"

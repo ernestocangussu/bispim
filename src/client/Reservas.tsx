@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { foraDasDatas, type Periodo } from '../shared/datas-da-viagem';
 import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, TIPOS_ARQUIVO, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import {
@@ -19,6 +20,7 @@ import {
 import { Confirmacao } from './camadas';
 import { ComoChegar } from './ComoChegar';
 import { DadosDoTransporte } from './DadosDoTransporte';
+import { datasDaReserva } from './datas';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
@@ -93,13 +95,19 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
   return corpo;
 }
 
+interface Props extends LeituraReservas {
+  viagem: Periodo;
+  /** Relê a viagem (as datas mudaram com a tela aberta); null se não deu. */
+  relerViagem: () => Promise<Periodo | null>;
+}
+
 /**
  * Seção "Reservas" da viagem aberta no computador (F03): lista por dia local, criar, editar, excluir, anexar
  * (escolher ou arrastar), baixar e apagar anexos. Quem não pode editar uma reserva não vê os botões dela; a proteção
  * de verdade é o servidor.
  */
-export function Reservas(props: LeituraReservas) {
-  const { viagemId, conta, membros } = props;
+export function Reservas(props: Props) {
+  const { viagemId, conta, membros, viagem, relerViagem } = props;
   const { erro, aviso } = useMensagens();
   const raiz = useRef<HTMLElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
@@ -202,6 +210,13 @@ export function Reservas(props: LeituraReservas) {
         }
         erro(e instanceof ErroRespostaPerdida ? semResposta : mensagemDe(e));
         if (!(e instanceof ErroRespostaPerdida)) setPedido(null);
+        return false;
+      }
+      if (e instanceof ErroApi && (e.codigo === 'inicio_fora_da_viagem' || e.codigo === 'fim_fora_da_viagem')) {
+        // A viagem mudou com o formulário aberto (I09): a mensagem do campo diz as datas de agora.
+        const relida = await relerViagem();
+        if (!vivo.current) return false;
+        if (!relida || !noCampo?.(e.codigo, relida)) erro(mensagemDe(e));
         return false;
       }
       if (e instanceof ErroApi && noCampo?.(e.codigo)) return false;
@@ -530,6 +545,11 @@ export function Reservas(props: LeituraReservas) {
             <p data-testid={`horario-${r.id}`} className="horario">
               {horarioDaReserva(r)}
             </p>
+            {foraDasDatas(viagem, datasDaReserva(r)) && (
+              <p data-testid={`fora-da-viagem-${r.id}`} className="leve">
+                {textos.lugares.foraDaViagem}
+              </p>
+            )}
             {(r.origem || r.destino) && (
               <p>{r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino)}</p>
             )}
@@ -691,6 +711,7 @@ export function Reservas(props: LeituraReservas) {
             reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
             conflito={modo.tipo === 'editar' && !!modo.conflito}
             aoVerVersaoNova={pedirVersaoNova}
+            viagem={viagem}
             membros={membros}
             fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
             ocupado={ocupado}

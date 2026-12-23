@@ -90,8 +90,12 @@ export async function api(page: Page, metodo: string, caminho: string, corpo?: u
   );
 }
 
-export async function criarViagem(page: Page, nome: string): Promise<string> {
-  const r = await api(page, 'POST', '/api/viagens', { nome, dataInicio: '2027-05-01', dataFim: '2027-05-09' });
+export async function criarViagem(
+  page: Page,
+  nome: string,
+  datas = { dataInicio: '2027-05-01', dataFim: '2027-05-09' },
+): Promise<string> {
+  const r = await api(page, 'POST', '/api/viagens', { nome, ...datas });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   return r.json.id as string;
 }

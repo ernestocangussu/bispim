@@ -500,7 +500,11 @@ test.describe('C17: formulário (fusos e validação)', () => {
   });
 
   test('C7 pela tela: hora que não existe (salto do horário de verão) → erro e nada gravado', async ({ page }) => {
-    const m = await simularF03(page, (m) => m.entrarComo(cena(m).ana));
+    const m = await simularF03(page, (m) => {
+      const c = cena(m);
+      c.v.dataFim = '2027-03-31'; // cobre a troca de hora de 28/03 (I09)
+      m.entrarComo(c.ana);
+    });
     await abrir(page, m.viagemPorId('v1')!);
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-titulo').fill('Madrugada');

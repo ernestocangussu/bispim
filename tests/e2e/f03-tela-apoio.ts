@@ -115,6 +115,28 @@ export function utcDe(local: string, fuso: string): number | 'hora_inexistente' 
   return candidatos[0] ?? 'hora_inexistente';
 }
 
+/**
+ * I09: o que está fora da viagem. Pela spec, e não pelo código do app. Início num dia da viagem; fim até o último dia, ou
+ * até o dia seguinte no transporte. Com `gravada`, a data que já estava fora e não mudou de dia não conta.
+ */
+type DatasSim = Pick<ReservaSim, 'tipo' | 'inicio' | 'fim'>;
+export function foraDaViagemSim(
+  v: Pick<ViagemSim, 'dataInicio' | 'dataFim'>,
+  nova: DatasSim,
+  gravada?: DatasSim,
+): 'inicio_fora_da_viagem' | 'fim_fora_da_viagem' | null {
+  const dia = (p: Ponta | null | undefined) => p?.local.slice(0, 10) ?? null;
+  const limite = (tipo: string) =>
+    ['voo', 'trem', 'onibus', 'traslado'].includes(tipo)
+      ? new Date(Date.parse(`${v.dataFim}T00:00:00Z`) + 864e5).toISOString().slice(0, 10)
+      : v.dataFim;
+  const ini = dia(nova.inicio)!;
+  if ((ini < v.dataInicio || ini > v.dataFim) && dia(gravada?.inicio) !== ini) return 'inicio_fora_da_viagem';
+  const fim = dia(nova.fim);
+  if (fim === null || fim <= limite(nova.tipo)) return null;
+  return gravada && dia(gravada.fim) === fim && fim > limite(gravada.tipo) ? null : 'fim_fora_da_viagem';
+}
+
 const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
 const OPCIONAIS = ['origem', 'destino', 'localizador', 'detalhes'] as const;
 const MAX: Record<(typeof OPCIONAIS)[number], number> = { origem: 120, destino: 120, localizador: 40, detalhes: 2000 };
@@ -273,7 +295,7 @@ export class MundoF03 extends Mundo {
   }
 
   /** Confere e aplica o corpo de POST/PATCH; devolve o erro ou null. */
-  private aplicar(v: ViagemSim, r: ReservaSim, c: Record<string, unknown>, novo: boolean): Resp | null {
+  private aplicar(v: ViagemSim, r: ReservaSim, c: Record<string, unknown>, novo: boolean, pode = true): Resp | null {
     if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
     for (const k of Object.keys(c)) if (!CAMPOS.has(k)) return erro(400, 'corpo_invalido');
     const x = structuredClone({ ...r, anexos: [] }) as ReservaSim;
@@ -335,9 +357,18 @@ export class MundoF03 extends Mundo {
       Object.assign(x, { ponto: lido.ponto, lugarMaps: lido.lugarMaps });
       return null;
     };
+    // I09. No POST, depois do limite e antes de "para quem"; no PATCH, depois das datas e antes das outras regras que
+    // dependem do banco, e só para quem pode editar (os outros recebem 403).
+    const datas = (): Resp | null => {
+      const fora = foraDaViagemSim(v, x, novo ? undefined : r);
+      return fora && erro(400, fora);
+    };
     if (novo) {
       const l = link();
       if (l) return l;
+    } else if (pode) {
+      const d = datas();
+      if (d) return d;
     }
     // F17: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido (nesta ordem); vazio ou null apaga.
     const transporte: Partial<Record<CampoTransporte, string | null>> = {};
@@ -369,6 +400,11 @@ export class MundoF03 extends Mundo {
     for (const k of TRANSPORTE) {
       if (k in transporte) x[k] = transporte[k] ?? null;
       if (!usados.includes(k)) x[k] = null;
+    }
+    if (novo) {
+      if (this.reservas.filter((y) => y.viagemId === v.id).length >= 300) return erro(409, 'limite_de_reservas');
+      const d = datas();
+      if (d) return d;
     }
     if ('pessoas' in c) {
       const p = c.pessoas;
@@ -423,7 +459,6 @@ export class MundoF03 extends Mundo {
       };
       const e = this.aplicar(v, r, c, true);
       if (e) return e;
-      if (this.reservas.filter((x) => x.viagemId === v.id).length >= 300) return erro(409, 'limite_de_reservas');
       this.reservas.push(r);
       return { status: 201, json: { id: r.id } };
     }
@@ -489,7 +524,7 @@ export class MundoF03 extends Mundo {
       if (pode && versao !== r.versao) return erro(409, 'reserva_mudou');
       // Corpo antes da permissão (regras gerais da F14).
       const copia = structuredClone({ ...r, anexos: [] }) as ReservaSim;
-      const e = this.aplicar(v, copia, resto, false);
+      const e = this.aplicar(v, copia, resto, false, pode);
       if (e) return e;
       if (!pode) return erro(403, 'sem_permissao');
       Object.assign(r, { ...copia, anexos: r.anexos, versao: this.proximaVersao(r) });

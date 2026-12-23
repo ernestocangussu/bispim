@@ -364,7 +364,7 @@ describe('C11: limites, inclusive com pedidos simultâneos', () => {
   });
 
   it('C11: 300 reservas por viagem, com 2 criações simultâneas para a última vaga', async () => {
-    const c = await cenario();
+    const c = await cenario(env, { inicio: '2027-01-10', fim: '2027-02-10' }); // cobre 02/02 (I09)
     await emLotes(Array.from({ length: 299 }, () => linhaReserva(c.viagem, c.autor.id)));
     const rs = await Promise.all(
       [c.autor, c.outro].map((p) =>
