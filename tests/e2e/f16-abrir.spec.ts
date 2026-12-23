@@ -238,6 +238,8 @@ test.describe('C36: conta sem código, com a abertura automática', () => {
       await page.getByTestId('gerar-codigo').click();
       await expect(page.getByTestId('erro')).toBeVisible();
       await page.getByTestId('fechar-folha').click();
+      // I08: a folha desce antes de sumir; até lá, "Sua conta" ainda parece aberta.
+      await expect(page.getByTestId('folha')).toHaveCount(0);
       if (base === '/') await expect(page.getByTestId('avisar-codigo')).toBeVisible();
       await expect(page.getByTestId('abrir-conta')).toHaveAttribute('aria-label', COM_PONTO);
       await abrirConta(page);

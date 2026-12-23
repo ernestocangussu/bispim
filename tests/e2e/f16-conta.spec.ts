@@ -60,6 +60,7 @@ test.describe('C5: a conta no avatar', () => {
       await expect(page.getByTestId('codigo')).toHaveText(CODIGO);
       expect(await m.contarEnviadosDepois(GERAR)).toBe(1);
       await page.getByTestId('codigo-guardado').click();
+      await expect(page.locator('dialog[open]')).toHaveCount(0);
       await abrirConta(page);
       await page.getByTestId('sair').click();
       await naEntrada(page);

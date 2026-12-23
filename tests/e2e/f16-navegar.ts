@@ -47,11 +47,15 @@ export async function abrirConta(page: Page): Promise<void> {
   await esperarParada(page);
 }
 
-/** Se o código de recuperação está na tela, toca "Já guardei": até lá, a folha da conta mostra só o código. */
+/**
+ * Se o código de recuperação está na tela, toca "Já guardei": até lá, a folha da conta mostra só o código. Espera a folha
+ * sumir (I08: ela desce antes), para o próximo `abrirConta` não a tomar por aberta.
+ */
 export async function guardarCodigo(page: Page): Promise<void> {
   if (!(await page.getByTestId('codigo').isVisible())) return;
   await page.getByTestId('codigo-guardado').click();
   await expect(page.getByTestId('codigo')).toHaveCount(0);
+  await expect(camada(page)).toHaveCount(0);
 }
 
 /** Fecha a folha ou o menu aberto. */
