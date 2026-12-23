@@ -83,7 +83,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   const { lista, falhou, desatualizada, lendo, reler } = useReservas(leitura);
   const lugares = useLugares({ ...leitura, ...leituraDosLugares });
   const lugaresVelhos = lugares.falhou || lugares.desatualizada;
-  // Se falhar, o Roteiro mostra as reservas e depois os lugares, sem dizer nada.
+  // Se falhar na abertura, o Roteiro mostra as reservas e depois os lugares; numa releitura, fica a última ordem lida. Sem mensagem.
   const ordem = useParteDaViagem<OrdemDaViagem>(lerOrdem, { ...leitura, ...leituraDaOrdem });
   const ordemVelha = ordem.falhou || ordem.desatualizada;
   // Na abertura, os lugares esperam a ordem: apareceriam no fim do dia e mudariam de posição debaixo do dedo.
@@ -176,7 +176,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
             usuarioId={leitura.conta}
             reservas={lista}
             lugares={lugaresNoRoteiro}
-            ordem={ordem.desatualizada ? null : ordem.lista}
+            ordem={ordem.lista}
             memoria={{ anterioresAbertos, abrirAnteriores: () => setAnterioresAbertos(true), tocado }}
           />
         ) : (
