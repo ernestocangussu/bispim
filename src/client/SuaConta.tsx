@@ -43,6 +43,7 @@ export function SuaConta(props: Props) {
       testid="folha"
       alca={!props.noComputador}
       travada={ocupado && !props.relendo}
+      pergunta={gerado !== null}
       aoFechar={() => (gerado === null ? aoFechar() : setPerguntando(true))}
     >
       {gerado !== null ? (

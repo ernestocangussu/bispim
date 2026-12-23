@@ -539,8 +539,11 @@ test.describe('C39, C6: Sair com as telas novas', () => {
     await montar(page);
     await page.goto('/viagens/praia/reservas?reserva=r1');
     await page.getByTestId('fechar-detalhe').click();
+    await expect(detalhe(page)).toHaveCount(0);
     await page.getByTestId('abrir-reserva-r2').click();
+    await expect(detalhe(page)).toBeVisible();
     await page.goBack();
+    await expect(detalhe(page)).toHaveCount(0);
     await page.getByTestId('aba-grupo').click();
     await naAba(page, 'grupo');
     await vigiarTela(page);

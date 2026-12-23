@@ -188,6 +188,7 @@ test.describe('C14: o cartão', () => {
         for (const t of ['22:00 BRT', 'qui, 14 de jan', '11:00 WET', 'sex, 15 de jan'])
           await expect(detalhe(page)).toContainText(t);
         await page.getByTestId('fechar-detalhe').click();
+        await expect(detalhe(page)).toHaveCount(0);
         await page.getByTestId('abrir-reserva-feira').click();
         await expect(detalhe(page)).toContainText('qua, 20 de jan');
         expect(
@@ -498,6 +499,7 @@ test.describe('C22 e a lista de anexos', () => {
       await expect(detalhe(page)).toBeVisible();
       await nadaDeEscrita(page, 'detalhe');
       await page.getByTestId('fechar-detalhe').click();
+      await expect(detalhe(page)).toHaveCount(0);
       await irParaGrupo(page);
       await nadaDeEscrita(page, 'Grupo');
       expect(await m.contarEnviadosDepois(/^(POST|PATCH|DELETE) /)).toBe(0);
