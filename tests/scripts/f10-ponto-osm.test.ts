@@ -287,6 +287,55 @@ describe('C16 (F12): a rua, o CEP repetido e o CEP com "L-"', () => {
   });
 });
 
+describe('C16 (P342): a resposta do serviço com o CEP "L-1234" ou "1234"', () => {
+  const { nome, cep, endereco } = partesDoTexto(
+    'Bistrô Exemplo Central, Rua Exemplo 12, L-1234 Cidade, País Inventado',
+  );
+  const predio = (doServico: string) => ({
+    edificio: true,
+    numero: '12',
+    rua: 'Rua Exemplo',
+    cep: doServico,
+    lat: 1.5,
+    lng: 2.5,
+  });
+  /** Nome só contido no pedido: serve apenas com o CEP batendo. */
+  const contido = (doServico: string) => cand('Bistrô Exemplo', { cep: doServico, categoria: 'catering' });
+  /** Duas filiais distantes de nome igual: serve a única do CEP pedido. */
+  const filiais = (doServico: string) => [
+    cand(nome, { cep: '9999', lat: 1.5 }),
+    cand(nome, { cep: doServico, lat: 1.6 }),
+  ];
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherEndereco, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    expect(cep).toBe('1234');
+    const p = predio(doServico);
+    expect(escolherEndereco(endereco!, cep, [p])).toEqual(serve ? p : null);
+  });
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherCandidato, nome contido, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    const c = contido(doServico);
+    expect(semEComRecusa(nome, cep, [c])).toEqual(serve ? c : null);
+  });
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherCandidato, filiais, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    const lista = filiais(doServico);
+    expect(semEComRecusa(nome, cep, lista)).toEqual(serve ? lista[1] : null);
+  });
+});
+
 describe('C28: escolherCandidato', () => {
   it('C28: aceita o nome igual, em qualquer idioma, sem acento, maiúscula nem pontuação', () => {
     for (const [texto, nomes, cep] of [
