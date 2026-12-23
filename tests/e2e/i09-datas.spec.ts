@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { CRIAR, EDITAR, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
 import { abrirEdicao } from './f16-navegar';
-import { digitarData, digitarParteDaData, expect, test } from './helpers';
+import { digitarData, digitarDiaEMes, expect, test } from './helpers';
 
 // I09, telas de /admin (só no computador), com a API simulada: o que só existe na tela. C1 e C2 (fim da viagem no campo),
 // C5 (min e max, troca de tipo), C9 (marca na lista), C10 (viagem mudou com o formulário aberto), C11 (buscar voo) e
@@ -158,8 +158,7 @@ test.describe('C14: teclado', () => {
     const m = await abrir(page);
     await novaReserva(page, 'voo');
     await campo(page, 'inicio-data').focus();
-    await digitarParteDaData(page, '09');
-    await digitarParteDaData(page, '01');
+    await digitarDiaEMes(page, '09', '01');
     const vistos: string[] = [];
     for (const algarismo of '2027') {
       await page.keyboard.type(algarismo);
