@@ -1794,12 +1794,13 @@
     border-radius: 1rem;
     background: color-mix(in srgb, var(--ink2) 35%, transparent);
   }
-  /* Arrastada para cima, a folha não deixa vão no pé. */
+  /* Arrastada para cima, a folha não deixa vão no pé. Entra 1 px na folha: encostadas numa fração de pixel, as duas bordas
+     ficam meio transparentes, e o fundo escurecido aparece como um risco. */
   .com-alca[data-gesto] > .camada-caixa::after {
     content: '';
     position: absolute;
-    inset: 100% 0 auto;
-    height: 16px;
+    inset: calc(100% - 1px) 0 auto;
+    height: 17px;
     background: var(--bg);
   }
   /* O arrasto (folha.ts) move a caixa, e não o <dialog>, que tem a animação de entrada. */
