@@ -127,6 +127,12 @@ export const CASOS: Caso[] = [
     r('outro', '2027-01-05', '2027-01-07'),
     null,
   ),
+  editar(
+    'C7: reserva sem fim ganha um fim fora da viagem',
+    r('outro', '2027-01-12'),
+    r('outro', '2027-01-12', '2027-01-25'),
+    FIM,
+  ),
 
   // C8: troca de tipo.
   editar(
@@ -157,6 +163,12 @@ export const CASOS: Caso[] = [
     'C8: hospedagem que já terminava no dia seguinte vira voo',
     r('hospedagem', '2027-01-20', '2027-01-21'),
     r('voo', '2027-01-20', '2027-01-21'),
+    null,
+  ),
+  editar(
+    'C8: voo que termina no dia seguinte vira hospedagem sem fim, no mesmo pedido',
+    r('voo', '2027-01-20', '2027-01-21'),
+    r('hospedagem', '2027-01-20'),
     null,
   ),
 
