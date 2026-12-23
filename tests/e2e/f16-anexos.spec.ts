@@ -356,7 +356,7 @@ test.describe('Fechar e cancelar', () => {
     expect(await semRecarregar(page)).toBe(true);
   });
 
-  test('Esclarecimento 9: sair da tela de uma vez, com o visor aberto, não deixa visor, detalhe nem leitor', async ({
+  test('Esclarecimentos 5 e 9: voltar dois passos com o visor aberto fecha só o visor; o salto seguinte vai à lista, sem deixar visor, detalhe nem leitor', async ({
     page,
   }) => {
     const { botao } = await comAnexos(page, { 'um.pdf': pdf() });

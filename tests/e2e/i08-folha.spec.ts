@@ -17,8 +17,8 @@ import {
   voltou,
 } from './i08-apoio';
 
-// I08 no WebKit, o motor do iPhone. O Playwright não gera toque real nele: aqui o toque é fabricado, e só prova que o gesto
-// responde e fecha. O toque real, e o fundo que não rola, estão em i08-folha.passkey.spec.ts, no Chromium.
+// I08 no iphone-pro (WebKit, o motor do iPhone) e no desktop (Chromium). O Playwright não gera toque real no WebKit: aqui o
+// toque é fabricado, nos dois, e só prova que o gesto responde e fecha. O toque real, e o fundo que não rola, estão em i08-folha.passkey.spec.ts, no Chromium.
 
 test.use({ serviceWorkers: 'block', viewport: { width: 393, height: 852 } });
 

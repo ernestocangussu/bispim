@@ -43,7 +43,7 @@ test.describe('Telas: medidas', () => {
         const e = page.getByTestId(id);
         if (id === 'status') {
           // Só para o leitor de tela: recortado por inteiro, não há o que ver. O Chromium dá a ele proporção visível 0, e o
-          // WebKit, 1. Confere que está lá, com o texto, e recortado: se voltar a ser visto, cai na medida dos outros.
+          // WebKit, 1. Confere que está lá, com o texto, e recortado: se voltar a ser visto, o teste falha.
           await expect(e).toHaveAttribute('role', 'status');
           await expect(e).toHaveText(/^(Sem sessão|Conectado como .+)$/);
           const recorte = await e.evaluate((x) => {
