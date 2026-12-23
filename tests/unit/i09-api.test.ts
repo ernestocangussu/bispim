@@ -20,7 +20,7 @@ import {
   versaoGravada,
   type Env,
 } from './f03-apoio';
-import { CASOS, VIAGEM, type Caso, type Tipo } from './i09-casos';
+import { ALHEIA, CASOS, RECUSAS, VIAGEM, VOO_DO_POST, VOO_GRAVADO, type Caso, type Tipo } from './i09-casos';
 
 // I09 pela API, como caixa-preta: a tabela de i09-casos.ts (a mesma da função, em tests/scripts/i09-datas.test.ts), nada
 // gravado na recusa (C6), viagem encurtada (C9), ordem das recusas (C12) e permissões (C13).
@@ -314,6 +314,27 @@ describe('C12: ordem das recusas', () => {
     exigir(await patch(c.autor, { fim: FORA, mapsLink: LINK }), 400, FIM, 'antes de link_nao_usado do tipo gravado');
     exigir(await patch(c.autor, { fim: FORA, telefone: '+44 20 7946 0000' }), 400, FIM, 'antes de campo_nao_usado');
     exigir(await patch(c.autor, { fim: em('2027-01-21'), pessoas: ninguem }), 400, 'pessoas_invalidas');
+  });
+});
+
+describe('P315: ordem das recusas na tabela comum ao servidor falso das telas', () => {
+  it('C12/P315: cada caso de `RECUSAS` dá na API o esperado, sem gravar nada', async () => {
+    const c = await cenario();
+    const id = await criarReserva(c.autor, c.viagem, VOO_GRAVADO);
+    const obtido: [string, number, unknown][] = [];
+    for (const x of RECUSAS) {
+      const corpo = { ...x.corpo, ...(x.corpo.pessoas === ALHEIA ? { pessoas: [c.estranho.id] } : {}) };
+      const r = await nadaMuda(async () =>
+        x.metodo === 'POST'
+          ? c[x.quem].pedir('POST', `${V(c.viagem)}/reservas`, { ...VOO_DO_POST, ...corpo })
+          : editarReserva(c[x.quem], c.viagem, id, {
+              ...corpo,
+              ...(x.velha ? { versao: (await versaoGravada(id)) - 1 } : {}),
+            }),
+      );
+      obtido.push([`${x.metodo} ${x.nome}`, r.status, r.json]);
+    }
+    expect(obtido).toEqual(RECUSAS.map((x) => [`${x.metodo} ${x.nome}`, x.esperado[0], { erro: x.esperado[1] }]));
   });
 });
 

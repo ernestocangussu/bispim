@@ -56,7 +56,7 @@ export async function contrastes(page: Page): Promise<Medida[]> {
         return;
       if (!noTopo(e, x, y)) return;
       const dono = e.closest<HTMLElement>('[data-testid]')?.dataset.testid ?? '';
-      const daBarra = !!e.closest('nav')?.querySelector('[data-testid="aba-roteiro"]');
+      const daBarra = !!e.closest('.abas');
       itens.push({ o, dono, cor, op: opacidade(e), minimo, daBarra, x: r.left, y: r.top, w: r.width, h: r.height });
     };
     const minimoDoTexto = (c: CSSStyleDeclaration) =>
@@ -183,8 +183,8 @@ export async function contrastesForaDaBarra(page: Page): Promise<Medida[]> {
   const antes = await contrastes(page);
   // Sem a barra medida (outra tela, ou camada aberta por cima), não há o que mudar.
   if (!antes.some((m) => m.daBarra)) return antes;
-  const barra = await page.getByTestId('aba-roteiro').evaluate((e) => {
-    const r = e.closest('nav')!.getBoundingClientRect();
+  const barra = await page.locator('.abas').evaluate((e) => {
+    const r = e.getBoundingClientRect();
     return { topo: r.top, altura: innerHeight - r.top };
   });
   const y = await rolagem(page).catch(() => null);

@@ -213,7 +213,7 @@ function Cartao({ reserva: r }: { reserva: Reserva }) {
 }
 
 /** "Hospedagem: X" ou, no último dia, a saída. */
-function textoDaHospedagem(r: Reserva, dia: string): string {
+export function textoDaHospedagem(r: Reserva, dia: string): string {
   if (r.fim?.local.slice(0, 10) !== dia) return tr.hospedagem(r.titulo);
   return diaTodo(r.fim.local) ? tr.saidaNoDia(r.titulo) : tr.saidaAs(r.titulo, horaComSigla(r.fim));
 }

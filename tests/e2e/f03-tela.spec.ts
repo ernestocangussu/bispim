@@ -63,7 +63,7 @@ async function abrir(page: Page, v: ViagemSim) {
   const lista = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/viagens/${v.id}/reservas`,
   );
-  await page.goto(`/admin/viagens/${v.id}`);
+  await page.goto(`/admin/viagens/${v.id}/reservas`);
   await lista;
   await expect(page.getByTestId('titulo-viagem')).toHaveText(v.nome);
   await expect(page.getByTestId('reservas')).toBeVisible();
@@ -860,7 +860,7 @@ test.describe('Casos de borda na tela', () => {
   test('Lista que não carrega → aviso na seção e "carregar de novo" traz as reservas', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).cris));
     m.regra(LISTA, SEM_REDE);
-    await page.goto('/admin/viagens/v1');
+    await page.goto('/admin/viagens/v1/reservas');
     await expect(page.getByTestId('carregar-reservas')).toBeVisible();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
     await page.getByTestId('carregar-reservas').click();

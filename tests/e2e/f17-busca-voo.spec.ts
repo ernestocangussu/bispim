@@ -11,7 +11,7 @@ import { expect, test } from './helpers';
 test.use({ serviceWorkers: 'block' });
 
 const IPHONE = '/viagens/v1/reservas';
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const INICIO = { local: '2027-03-10T22:00', fuso: 'America/Sao_Paulo' };
 const PREENCHER_A_MAO = 'Você pode preencher à mão';
 

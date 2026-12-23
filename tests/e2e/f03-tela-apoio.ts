@@ -294,130 +294,101 @@ export class MundoF03 extends Mundo {
       );
   }
 
-  /** Confere e aplica o corpo de POST/PATCH; devolve o erro ou null. */
-  private aplicar(v: ViagemSim, r: ReservaSim, c: Record<string, unknown>, novo: boolean, pode = true): Resp | null {
+  /**
+   * O que só depende do corpo de POST/PATCH: sai antes do 404, da permissão e de tudo o que está gravado, inclusive as
+   * datas da viagem (P315; a mesma tabela roda na API: `RECUSAS`, em tests/unit/i09-casos.ts). Devolve o erro ou null.
+   */
+  private corpoRuim(c: Record<string, unknown>, novo: boolean): Resp | null {
     if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
     for (const k of Object.keys(c)) if (!CAMPOS.has(k)) return erro(400, 'corpo_invalido');
-    const x = structuredClone({ ...r, anexos: [] }) as ReservaSim;
-    if (novo || 'tipo' in c) {
-      if (!TIPOS_RESERVA.includes(c.tipo as never)) return erro(400, 'tipo_invalido');
-      x.tipo = c.tipo as string;
-    }
+    const tipo = novo || 'tipo' in c ? (c.tipo as string) : null;
+    if (tipo !== null && !TIPOS_RESERVA.includes(tipo as never)) return erro(400, 'tipo_invalido');
     if (novo || 'titulo' in c) {
       const t = typeof c.titulo === 'string' ? c.titulo.trim() : '';
       const n = [...new Intl.Segmenter('pt', { granularity: 'grapheme' }).segment(t)].length;
       if (n < 1 || n > 80) return erro(400, 'titulo_invalido');
-      x.titulo = t;
     }
-    const ponta = (p: unknown): (Ponta & { utc: number }) | Resp => {
-      const q = p as Ponta | null;
+    const utc: Partial<Record<'inicio' | 'fim', number>> = {};
+    for (const k of ['inicio', 'fim'] as const) {
+      if (k === 'fim' ? !('fim' in c) || c.fim === null : !novo && !('inicio' in c)) continue;
+      const q = c[k] as Ponta | null;
       if (!q || typeof q !== 'object' || typeof q.local !== 'string' || typeof q.fuso !== 'string')
         return erro(400, 'datas_invalidas');
       const u = utcDe(q.local, q.fuso);
       if (u === null) return erro(400, 'datas_invalidas');
       if (u === 'hora_inexistente') return erro(400, 'hora_inexistente');
-      return { local: q.local, fuso: q.fuso, utc: u };
-    };
-    if (novo || 'inicio' in c) {
-      const p = ponta(c.inicio);
-      if (!p || 'status' in p) return p;
-      x.inicio = p;
+      utc[k] = u;
     }
-    if ('fim' in c) {
-      if (c.fim === null) x.fim = null;
-      else {
-        const p = ponta(c.fim);
-        if (!p || 'status' in p) return p;
-        x.fim = p;
-      }
-    }
-    if (x.fim && x.fim.utc < x.inicio.utc) return erro(400, 'datas_invalidas');
+    if (utc.inicio !== undefined && utc.fim !== undefined && utc.fim < utc.inicio) return erro(400, 'datas_invalidas');
     for (const k of OPCIONAIS) {
-      if (!(k in c)) continue;
-      const val = c[k];
-      if (val === null || val === undefined) x[k] = null;
-      else if (typeof val !== 'string') return erro(400, 'corpo_invalido');
-      else if (val.length > MAX[k]) return erro(400, 'texto_longo');
-      else x[k] = val;
-    }
-    // Link (F03/F08). Esclarecimento 3 da F17: no POST, o link (inclusive link_obrigatorio) vem antes dos campos de
-    // transporte; no PATCH, link e tipo gravados dependem do banco e ficam depois.
-    const link = (): Resp | null => {
-      if ('mapsLink' in c) {
-        if (c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
-        x.mapsLink = c.mapsLink || null;
-      }
-      if (SEM_LINK.includes(x.tipo)) {
-        if (c.mapsLink) return erro(400, 'link_nao_usado');
-        x.mapsLink = null;
-      }
-      if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
-      const lido = x.mapsLink ? lidoDe(x.mapsLink) : { ponto: null, lugarMaps: null };
-      if (typeof lido === 'string') return erro(400, lido);
-      Object.assign(x, { ponto: lido.ponto, lugarMaps: lido.lugarMaps });
-      return null;
-    };
-    // I09. No POST, depois do limite e antes de "para quem"; no PATCH, depois das datas e antes das outras regras que
-    // dependem do banco, e só para quem pode editar (os outros recebem 403).
-    const datas = (): Resp | null => {
-      const fora = foraDaViagemSim(v, x, novo ? undefined : r);
-      return fora && erro(400, fora);
-    };
-    if (novo) {
-      const l = link();
-      if (l) return l;
-    } else if (pode) {
-      const d = datas();
-      if (d) return d;
-    }
-    // F17: corpo_invalido, campo_nao_usado, texto_longo, telefone_invalido (nesta ordem); vazio ou null apaga.
-    const transporte: Partial<Record<CampoTransporte, string | null>> = {};
-    for (const k of TRANSPORTE) {
-      if (!(k in c)) continue;
-      const val = c[k];
-      if (val !== null && typeof val !== 'string') return erro(400, 'corpo_invalido');
-      const t = typeof val === 'string' ? val.trim() : '';
-      transporte[k] = t === '' ? null : t;
-    }
-    // Esclarecimento 3 da F17, para o corpo inteiro. No POST (e no PATCH com tipo): campo_nao_usado antes do formato.
-    // No PATCH sem tipo: o formato (texto_longo, telefone_invalido) antes do tipo gravado.
-    const usados = camposDoTipoSim(x.tipo);
-    const naoUsado = () => TRANSPORTE.some((k) => transporte[k] && !usados.includes(k));
-    const formato = (): Resp | null => {
-      for (const k of TRANSPORTE) if ((transporte[k]?.length ?? 0) > MAX_TRANSPORTE[k]) return erro(400, 'texto_longo');
-      if (transporte.telefone && !telefoneValido(transporte.telefone)) return erro(400, 'telefone_invalido');
-      return null;
-    };
-    if (!novo && !('tipo' in c)) {
-      const f = formato();
-      if (f) return f;
-      if (naoUsado()) return erro(400, 'campo_nao_usado');
-    } else {
-      if (naoUsado()) return erro(400, 'campo_nao_usado');
-      const f = formato();
-      if (f) return f;
-    }
-    for (const k of TRANSPORTE) {
-      if (k in transporte) x[k] = transporte[k] ?? null;
-      if (!usados.includes(k)) x[k] = null;
-    }
-    if (novo) {
-      if (this.reservas.filter((y) => y.viagemId === v.id).length >= 300) return erro(409, 'limite_de_reservas');
-      const d = datas();
-      if (d) return d;
+      const val = c[k] ?? null;
+      if (val === null) continue;
+      if (typeof val !== 'string') return erro(400, 'corpo_invalido');
+      if (val.length > MAX[k]) return erro(400, 'texto_longo');
     }
     if ('pessoas' in c) {
       const p = c.pessoas;
       if (!Array.isArray(p) || p.length > 20 || new Set(p).size !== p.length) return erro(400, 'pessoas_invalidas');
-      for (const id of p)
-        if (typeof id !== 'string' || !(v.ativos.includes(id) || r.pessoas.includes(id)))
-          return erro(400, 'pessoas_invalidas');
-      x.pessoas = p as string[];
+      if (p.some((id) => typeof id !== 'string')) return erro(400, 'pessoas_invalidas');
     }
-    if (!novo) {
-      const l = link();
-      if (l) return l;
+    // Link (F03/F08). Esclarecimento 3 da F17: o link (no POST, inclusive link_obrigatorio) vem antes dos campos de
+    // transporte.
+    if ('mapsLink' in c && c.mapsLink !== null && typeof c.mapsLink !== 'string') return erro(400, 'corpo_invalido');
+    if (tipo && SEM_LINK.includes(tipo) && c.mapsLink) return erro(400, 'link_nao_usado');
+    if (novo && !c.mapsLink && COM_LINK_OBRIGATORIO.includes(tipo!)) return erro(400, 'link_obrigatorio');
+    const lido = c.mapsLink ? lidoDe(c.mapsLink as string) : null;
+    if (typeof lido === 'string') return erro(400, lido);
+    // F17: corpo_invalido, campo_nao_usado (com o tipo no pedido), texto_longo, telefone_invalido, nesta ordem.
+    for (const k of TRANSPORTE)
+      if ((c[k] ?? null) !== null && typeof c[k] !== 'string') return erro(400, 'corpo_invalido');
+    const texto = (k: CampoTransporte) => ((c[k] as string | null | undefined) ?? '').trim();
+    if (tipo && TRANSPORTE.some((k) => texto(k) && !camposDoTipoSim(tipo).includes(k)))
+      return erro(400, 'campo_nao_usado');
+    for (const k of TRANSPORTE) if (texto(k).length > MAX_TRANSPORTE[k]) return erro(400, 'texto_longo');
+    if (texto('telefone') && !telefoneValido(texto('telefone'))) return erro(400, 'telefone_invalido');
+    return null;
+  }
+
+  /**
+   * Aplica um corpo que passou em `corpoRuim`; devolve o erro que depende do que está gravado, ou null. I09, C12: as
+   * datas da viagem vêm logo depois do limite (POST) e do fim antes do início (PATCH), antes das outras.
+   */
+  private aplicar(v: ViagemSim, r: ReservaSim, c: Record<string, unknown>, novo: boolean): Resp | null {
+    const x = structuredClone({ ...r, anexos: [] }) as ReservaSim;
+    if ('tipo' in c) x.tipo = c.tipo as string;
+    if ('titulo' in c) x.titulo = (c.titulo as string).trim();
+    const ponta = ({ local, fuso }: Ponta) => ({ local, fuso, utc: utcDe(local, fuso) as number });
+    if ('inicio' in c) x.inicio = ponta(c.inicio as Ponta);
+    if ('fim' in c) x.fim = c.fim ? ponta(c.fim as Ponta) : null;
+    for (const k of OPCIONAIS) if (k in c) x[k] = (c[k] as string | null | undefined) ?? null;
+    if ('mapsLink' in c) x.mapsLink = (c.mapsLink as string | null) || null;
+
+    if (novo && this.reservas.filter((y) => y.viagemId === v.id).length >= 300) return erro(409, 'limite_de_reservas');
+    if (x.fim && x.fim.utc < x.inicio.utc) return erro(400, 'datas_invalidas');
+    const fora = foraDaViagemSim(v, x, novo ? undefined : r);
+    if (fora) return erro(400, fora);
+
+    const usados = camposDoTipoSim(x.tipo);
+    for (const k of TRANSPORTE) {
+      const t = k in c ? ((c[k] as string | null) ?? '').trim() : '';
+      if (t && !usados.includes(k)) return erro(400, 'campo_nao_usado');
+      if (k in c) x[k] = t || null;
+      if (!usados.includes(k)) x[k] = null;
     }
+    if ('pessoas' in c) {
+      x.pessoas = c.pessoas as string[];
+      if (x.pessoas.some((id) => !v.ativos.includes(id) && !r.pessoas.includes(id)))
+        return erro(400, 'pessoas_invalidas');
+    }
+    // O link e o tipo gravados dependem do banco (F17, esclarecimento 3): ficam no fim.
+    if (SEM_LINK.includes(x.tipo)) {
+      if (c.mapsLink) return erro(400, 'link_nao_usado');
+      x.mapsLink = null;
+    }
+    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
+    const lido = x.mapsLink ? lidoDe(x.mapsLink) : { ponto: null, lugarMaps: null };
+    if (typeof lido === 'string') return erro(400, lido);
+    Object.assign(x, { ponto: lido.ponto, lugarMaps: lido.lugarMaps });
     Object.assign(r, { ...x, anexos: r.anexos });
     return null;
   }
@@ -427,10 +398,18 @@ export class MundoF03 extends Mundo {
     if (!m) return super.responder(metodo, caminho, corpo, req);
     const eu = this.eu;
     if (!eu) return { status: 401, json: { erro: 'sem_sessao' } };
-    const v = this.viagemPorId(m[1]!);
-    if (!v || !v.ativos.includes(eu.id)) return ERRO_404;
     const [, , reservaId, anexoId] = m;
     const c = (corpo ?? {}) as Record<string, unknown>;
+    // O corpo antes do 404 e da permissão (regras gerais da F14). F17, PR 3: PATCH sem `versao` → corpo_invalido.
+    const { versao, ...resto } = c;
+    if (metodo === 'PATCH' && typeof versao !== 'number') return erro(400, 'corpo_invalido');
+    const ruim =
+      (metodo === 'POST' && !reservaId) || metodo === 'PATCH'
+        ? this.corpoRuim(metodo === 'PATCH' ? resto : c, metodo === 'POST')
+        : null;
+    if (ruim) return ruim;
+    const v = this.viagemPorId(m[1]!);
+    if (!v || !v.ativos.includes(eu.id)) return ERRO_404;
 
     if (!reservaId) {
       if (metodo === 'GET') return { status: 200, json: this.ordenadas(v).map((r) => this.item(v, r, eu.id)) };
@@ -516,17 +495,13 @@ export class MundoF03 extends Mundo {
       return { status: 204 };
     }
     if (metodo === 'PATCH') {
-      // F17, PR 3: sem `versao` → corpo_invalido; versão antiga → 409 reserva_mudou, sem gravar nada. A versão é
-      // conferida antes das regras que dependem do que está gravado (C18 b: 409, e não link_nao_usado).
-      if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
-      const { versao, ...resto } = c;
-      if (typeof versao !== 'number') return erro(400, 'corpo_invalido');
-      if (pode && versao !== r.versao) return erro(409, 'reserva_mudou');
-      // Corpo antes da permissão (regras gerais da F14).
-      const copia = structuredClone({ ...r, anexos: [] }) as ReservaSim;
-      const e = this.aplicar(v, copia, resto, false, pode);
-      if (e) return e;
+      // F17, PR 3: versão antiga → 409 reserva_mudou, sem gravar nada. A versão é conferida antes das regras que dependem
+      // do que está gravado (C18 b: 409, e não link_nao_usado).
       if (!pode) return erro(403, 'sem_permissao');
+      if (versao !== r.versao) return erro(409, 'reserva_mudou');
+      const copia = structuredClone({ ...r, anexos: [] }) as ReservaSim;
+      const e = this.aplicar(v, copia, resto, false);
+      if (e) return e;
       Object.assign(r, { ...copia, anexos: r.anexos, versao: this.proximaVersao(r) });
       return { status: 200, json: { ok: true } };
     }

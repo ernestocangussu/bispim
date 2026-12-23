@@ -55,7 +55,7 @@ test('C17 de ponta a ponta: duas abas editam a mesma reserva → a segunda vê o
 
   const outra = await ctx.newPage();
   for (const p of [page, outra]) {
-    await p.goto(`/admin/viagens/${viagem}`);
+    await p.goto(`/admin/viagens/${viagem}/reservas`);
     await p.getByTestId(`editar-reserva-${id}`).click();
     await expect(p.getByTestId('campo-titulo')).toHaveValue('Trem original');
   }

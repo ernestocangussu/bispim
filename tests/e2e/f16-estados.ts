@@ -5,6 +5,7 @@ import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { ESTADOS_F15 } from './f15-apoio';
 import { comAnexos, pdf, PNG } from './f16-anexos-apoio';
 import { ESTADOS_F10, ESTADOS_F10_IPHONE } from './f10-apoio';
+import { ESTADOS_F12 } from './f12-apoio';
 import { gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
 import { abrirConta, abrirEdicao, abrirMembro, abrirOpcoes, irParaGrupo } from './f16-navegar';
@@ -38,7 +39,7 @@ async function cena(page: Page, caminho: string, opcoes: { membro?: boolean; tem
   await expect(page.getByTestId('reserva-r1')).toBeAttached();
   return m;
 }
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 
 /**
  * O iPhone com uma reserva de cada tipo, todos os campos e nomes no limite (B6): viagem e pessoa com 60 caracteres,
@@ -318,6 +319,7 @@ export const ESTADOS_F16: Estado[] = [
     nome: `F10: ${e.nome}`,
     abrir: (page: Page) => e.abrir(page),
   })),
+  ...ESTADOS_F12.map((e) => ({ nome: `F12: ${e.nome}`, abrir: (page: Page) => e.abrir(page) })),
   ...ESTADOS_F15.map((e) => ({ nome: `F15: ${e.nome}`, abrir: (page: Page) => e.abrir(page) })),
   ...ESTADOS_F14.map((e) => ({ nome: `F14: ${e.nome}`, abrir: (page: Page) => e.abrir(page) })),
 ];

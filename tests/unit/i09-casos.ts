@@ -211,3 +211,141 @@ export const CASOS: Caso[] = [
     fusoInicio: 'Pacific/Auckland',
   }),
 ];
+
+/**
+ * C12 e P315: a ordem das recusas, numa tabela comum à API (i09-api.test.ts) e ao servidor falso das telas
+ * (i09-simulado.spec.ts). A viagem é `VIAGEM`; a reserva do PATCH é um voo do `autor`, de 12/01 a 15/01, sem link.
+ */
+export interface Recusa {
+  nome: string;
+  metodo: 'POST' | 'PATCH';
+  quem: 'autor' | 'outro' | 'estranho';
+  /** No POST, por cima de `VOO_DO_POST`. `pessoas: ALHEIA`: alguém que não está na viagem. */
+  corpo: Record<string, unknown>;
+  /** PATCH com a versão anterior à gravada. */
+  velha?: boolean;
+  esperado: [status: number, erro: string];
+}
+const londres = (local: string) => ({ local, fuso: 'Europe/London' });
+export const VOO_DO_POST = { tipo: 'voo', titulo: 'Voo', inicio: londres('2027-01-12T10:00') };
+export const VOO_GRAVADO = { ...VOO_DO_POST, inicio: londres('2027-01-12'), fim: londres('2027-01-15') };
+export const ALHEIA = ['<alheia>'];
+const CURTO = 'https://maps.app.goo.gl/AbCdEf123';
+const DO_PINO = 'https://maps.google.com/?q=12.3456,-45.6789';
+const fora = { inicio: londres('2027-01-25'), fim: londres('2027-01-28') };
+const fimFora = { fim: londres('2027-01-25') };
+/** Erros que só dependem do corpo e valem para POST e PATCH: saem antes das datas da viagem, da permissão e do 404. */
+const DO_CORPO: [string, Record<string, unknown>, string][] = [
+  ['título vazio', { titulo: '' }, 'titulo_invalido'],
+  ['hora que não existe', { inicio: londres('2027-03-28T01:30') }, 'hora_inexistente'],
+  ['número do voo longo', { numero: 'x'.repeat(21) }, 'texto_longo'],
+  ['link que não é texto', { mapsLink: 5 }, 'corpo_invalido'],
+  ['"para quem" que não é lista', { pessoas: 'x' }, 'pessoas_invalidas'],
+  ['"para quem" repetido', { pessoas: ['x', 'x'] }, 'pessoas_invalidas'],
+];
+export const RECUSAS: Recusa[] = [
+  ...(['POST', 'PATCH'] as const).flatMap((metodo) =>
+    DO_CORPO.flatMap(([nome, corpo, erro]) =>
+      (['autor', 'outro', 'estranho'] as const).map((quem): Recusa => ({
+        nome: `${nome}, com as datas fora, por ${quem}`,
+        metodo,
+        quem,
+        corpo: { ...fora, ...corpo },
+        velha: true,
+        esperado: [400, erro],
+      })),
+    ),
+  ),
+  ...(
+    [
+      ['telefone inválido no traslado', { tipo: 'traslado', telefone: '12' }, 'telefone_invalido'],
+      ['telefone no voo', { tipo: 'voo', telefone: '+44 20 7946 0000' }, 'campo_nao_usado'],
+      ['link no voo', { tipo: 'voo', mapsLink: DO_PINO }, 'link_nao_usado'],
+      ['hospedagem com link curto', { tipo: 'hospedagem', mapsLink: CURTO }, 'link_curto'],
+    ] as const
+  ).map(([nome, corpo, erro]): Recusa => ({
+    nome: `${nome}, com as datas fora`,
+    metodo: 'POST',
+    quem: 'autor',
+    corpo: { ...fora, ...corpo },
+    esperado: [400, erro],
+  })),
+  {
+    nome: 'vira trem, com link',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fora, tipo: 'trem', mapsLink: DO_PINO },
+    esperado: [400, 'link_nao_usado'],
+  },
+  {
+    nome: 'vira hospedagem, sem link',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fora, tipo: 'hospedagem' },
+    esperado: [400, INICIO],
+  },
+  {
+    nome: 'telefone inválido',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fora, telefone: '12' },
+    esperado: [400, 'telefone_invalido'],
+  },
+  {
+    nome: 'link curto',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fora, mapsLink: CURTO },
+    esperado: [400, 'link_curto'],
+  },
+  ...(['POST', 'PATCH'] as const).flatMap((metodo): Recusa[] => [
+    {
+      nome: 'datas fora, estranho',
+      metodo,
+      quem: 'estranho',
+      corpo: fora,
+      velha: true,
+      esperado: [404, 'nao_encontrado'],
+    },
+    { nome: 'início e fim fora', metodo, quem: 'autor', corpo: { ...fora, pessoas: ALHEIA }, esperado: [400, INICIO] },
+    { nome: 'fim fora', metodo, quem: 'autor', corpo: { ...fimFora, pessoas: ALHEIA }, esperado: [400, FIM] },
+    { nome: 'só "para quem"', metodo, quem: 'autor', corpo: { pessoas: ALHEIA }, esperado: [400, 'pessoas_invalidas'] },
+  ]),
+  {
+    nome: 'datas fora, outro membro',
+    metodo: 'PATCH',
+    quem: 'outro',
+    corpo: fora,
+    velha: true,
+    esperado: [403, 'sem_permissao'],
+  },
+  {
+    nome: 'versão antiga, com as datas fora',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: fora,
+    velha: true,
+    esperado: [409, 'reserva_mudou'],
+  },
+  {
+    nome: 'início depois do fim gravado',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { inicio: fora.inicio },
+    esperado: [400, 'datas_invalidas'],
+  },
+  {
+    nome: 'link no voo gravado',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fimFora, mapsLink: DO_PINO },
+    esperado: [400, FIM],
+  },
+  {
+    nome: 'telefone no voo gravado',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { ...fimFora, telefone: '+44 20 7946 0000' },
+    esperado: [400, FIM],
+  },
+];

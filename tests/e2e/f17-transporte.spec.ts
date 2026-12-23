@@ -11,7 +11,7 @@ import { expect, test } from './helpers';
 test.use({ serviceWorkers: 'block' });
 
 const IPHONE = '/viagens/v1/reservas';
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const INICIO = { local: '2027-01-15T09:01', fuso: 'Europe/London' };
 const TELEFONE = '+44 20 7946 0958';
 const LINK = linkDoLugar('Hotel do Farol', 12.3456, -45.6789);

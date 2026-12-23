@@ -24,9 +24,8 @@ import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { Icone } from './icones';
-import { Reservas } from './Reservas';
 import { ReservasNoIphone } from './ReservasNoIphone';
-import { SecaoLugares } from './SecaoLugares';
+import { SecoesNoComputador } from './SecoesNoComputador';
 import { deixarViagem, navegar, useLocal } from './rota';
 import { useReleitura } from './useReleitura';
 import { telaSemConta, type AcoesReservas } from './useReservas';
@@ -159,8 +158,10 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const [lidaEm, setLidaEm] = useState<number | null>(null);
   const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
   const [lugaresLidosEm, setLugaresLidosEm] = useState<number | null>(null);
+  const [ordemLidaEm, setOrdemLidaEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
   const lugares = useRef<AcoesReservas>(null);
+  const ordem = useRef<AcoesReservas>(null);
   // Leituras a caminho: da viagem (com ou sem os convites) e de tudo, em sequência.
   const [lendo, setLendo] = useState(0);
   const [relendoTudo, setRelendoTudo] = useState(false);
@@ -383,14 +384,14 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
   /**
    * Relê tudo o que está na tela, sem apagar nada dela. Se a viagem não veio, as listas não são pedidas: um aviso
-   * de tela desatualizada basta, e quem foi removido já está a caminho da lista.
+   * de tela desatualizada basta, e quem foi removido já está a caminho da lista. true: veio tudo.
    */
-  async function relerTudo(): Promise<void> {
+  async function relerTudo(): Promise<boolean> {
     setRelendoTudo(true);
     try {
-      if ((await reler()) === 'ok' && vivo.current) {
-        await Promise.all([reservas.current?.reler(), lugares.current?.reler()]);
-      }
+      if ((await reler()) !== 'ok' || !vivo.current) return false;
+      const partes = await Promise.all([reservas, lugares, ordem].map((parte) => parte.current?.reler()));
+      return partes.every((r) => r === undefined || r === 'ok');
     } finally {
       setRelendoTudo(false);
     }
@@ -412,7 +413,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
   // O que está na tela é tão velho quanto a parte lida há mais tempo.
   const leitura =
-    lidaEm === null ? null : Math.min(lidaEm, ...[reservasLidasEm, lugaresLidosEm].filter((quando) => quando !== null));
+    lidaEm === null
+      ? null
+      : Math.min(lidaEm, ...[reservasLidasEm, lugaresLidosEm, ordemLidaEm].filter((quando) => quando !== null));
   useReleitura(leitura, relerTudo);
 
   if (!atual) {
@@ -828,37 +831,19 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       )}
 
       {admin ? (
-        // Fora da vista, e não desmontada: ver outra seção não apaga o que está sendo digitado nem corta um envio.
-        <>
-          <div hidden={secao !== 'reservas'}>
-            <Reservas
-              ref={reservas}
-              viagemId={id}
-              conta={conta}
-              membros={v.membros}
-              aoLer={setReservasLidasEm}
-              aoPerderViagem={() => {
-                void reler();
-              }}
-              viagem={v}
-              relerViagem={relerViagem}
-            />
-          </div>
-          <div hidden={secao !== 'lugares'}>
-            <SecaoLugares
-              ref={lugares}
-              viagemId={id}
-              conta={conta}
-              membros={v.membros}
-              aoLer={setLugaresLidosEm}
-              aoPerderViagem={() => {
-                void reler();
-              }}
-              viagem={v}
-              relerViagem={relerViagem}
-            />
-          </div>
-        </>
+        <SecoesNoComputador
+          secao={secao}
+          viagem={v}
+          conta={conta}
+          leituraDasReservas={{ ref: reservas, aoLer: setReservasLidasEm }}
+          leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
+          leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
+          aoPerderViagem={() => {
+            void reler();
+          }}
+          relerViagem={relerViagem}
+          relerTudo={relerTudo}
+        />
       ) : (
         <ReservasNoIphone
           ref={reservas}

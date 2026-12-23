@@ -21,7 +21,7 @@ test.use({ serviceWorkers: 'block' });
 const LINK = linkDoLugar('Museu do Farol', 12.3456, -45.6789);
 const ROTA = 'https://www.google.com/maps/dir/?api=1&destination=';
 const IPHONE = '/viagens/v1/reservas';
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const INICIO = { local: '2027-01-12T10:00', fuso: 'Europe/Lisbon' };
 const NOME_DIFICIL = 'Café & Estação São João, nº #1 + Farol';
 

@@ -65,7 +65,7 @@ async function reservas(page: Page, viagem: string): Promise<Item[]> {
 
 /** Abre o formulário de reserva nova, tipo voo, e busca o número na data. */
 async function buscarNaTela(page: Page, viagem: string, numero: string) {
-  await page.goto(`/admin/viagens/${viagem}`);
+  await page.goto(`/admin/viagens/${viagem}/reservas`);
   await page.getByTestId('nova-reserva').click();
   await page.getByTestId('campo-tipo').selectOption('voo');
   await page.getByTestId('campo-numero').fill(numero);
@@ -228,7 +228,7 @@ test.describe('F17 PR 2 de ponta a ponta: buscar o voo pela tela', () => {
     const ana = await pessoaNova(browser);
     const { page } = ana;
     const viagem = await criarViagemPelaTela(page);
-    await page.goto(`/admin/viagens/${viagem}`);
+    await page.goto(`/admin/viagens/${viagem}/reservas`);
     await page.getByTestId('nova-reserva').click();
     await page.getByTestId('campo-tipo').selectOption('voo');
     await page.getByTestId('campo-inicio-data').fill(DATA_BUSCA);

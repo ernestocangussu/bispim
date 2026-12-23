@@ -108,7 +108,7 @@ test('Aparência 1: cada aba tem o título grande e o período por extenso; o no
 });
 
 test('Aparência: no computador, o nome da viagem continua à vista, e os anexos, por extenso', async ({ page }) => {
-  await abrir(page, '/admin/viagens/praia');
+  await abrir(page, '/admin/viagens/praia/reservas');
   expect((await caixa(page.getByTestId('titulo-viagem'))).height).toBeGreaterThan(16);
   await expect(linha(page, 'ida')).toContainText('bilhete.pdf');
   await expect(page.getByText('10 a 20 de janeiro de 2027', { exact: true })).toHaveCount(0);

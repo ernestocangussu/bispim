@@ -9,7 +9,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
-const ADMIN = '/admin/viagens/v1';
+const ADMIN = '/admin/viagens/v1/reservas';
 const INICIO = { local: '2027-01-15T09:00', fuso: 'Europe/London' };
 const MUDOU = /Esta reserva mudou desde que você abriu\. Seu texto continua aqui/;
 
