@@ -64,6 +64,46 @@ export function diasDoRoteiro(viagem: Datas, reservas: Reserva[], hoje: string, 
   });
 }
 
+export type ItemDoDia = { tipo: 'reserva'; reserva: Reserva } | { tipo: 'lugar'; lugar: Lugar };
+
+export const idDoItem = (i: ItemDoDia): string => (i.tipo === 'reserva' ? i.reserva.id : i.lugar.id);
+
+/**
+ * Reservas e lugares de um dia numa lista só. As reservas ficam na ordem recebida (a de `diasDoRoteiro`), qualquer que
+ * seja a `ordem` gravada (ids; null: nenhuma). Cada lugar vem depois da reserva que o antecede nela e ainda está no dia,
+ * ou no começo, se não há nenhuma; o que não está nela vai para o fim. Um id que não está no dia é ignorado.
+ */
+export function ordenarDia(reservas: Reserva[], lugares: Lugar[], ordem: string[] | null): ItemDoDia[] {
+  const doDia = new Set(reservas.map((r) => r.id));
+  const porId = new Map(lugares.map((l) => [l.id, l]));
+  // Os lugares que seguem cada reserva; null: os do começo.
+  const depoisDe = new Map<string | null, Lugar[]>();
+  let anterior: string | null = null;
+  for (const id of ordem ?? []) {
+    const lugar = porId.get(id);
+    if (lugar) {
+      depoisDe.set(anterior, [...(depoisDe.get(anterior) ?? []), lugar]);
+      porId.delete(id);
+    } else if (doDia.has(id)) anterior = id;
+  }
+  const seguintes = (id: string | null) =>
+    (depoisDe.get(id) ?? []).map((lugar): ItemDoDia => ({ tipo: 'lugar', lugar }));
+  return [
+    ...seguintes(null),
+    ...reservas.flatMap((reserva): ItemDoDia[] => [{ tipo: 'reserva', reserva }, ...seguintes(reserva.id)]),
+    ...[...porId.values()].map((lugar): ItemDoDia => ({ tipo: 'lugar', lugar })),
+  ];
+}
+
+/** Cópia da lista com o lugar na posição `para` (de 0 à última; fora disso, a mais perto). */
+export function moverLugar(itens: ItemDoDia[], lugarId: string, para: number): ItemDoDia[] {
+  const lugar = itens.find((i) => i.tipo === 'lugar' && i.lugar.id === lugarId);
+  if (!lugar) return [...itens];
+  const outros = itens.filter((i) => i !== lugar);
+  const posicao = Math.min(Math.max(para, 0), outros.length);
+  return [...outros.slice(0, posicao), lugar, ...outros.slice(posicao)];
+}
+
 export type Contagem =
   { tipo: 'faltam'; dias: number } | { tipo: 'dia'; n: number; total: number } | { tipo: 'encerrada' };
 

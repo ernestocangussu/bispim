@@ -788,6 +788,68 @@
   .recebendo {
     outline: 2px dashed var(--azul);
   }
+
+  /* Roteiro no computador: o nome do lugar e, ao lado, as setas e a alça. */
+  .lugar-movel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.8125rem;
+  }
+  .reserva:has(> .lugar-movel) {
+    align-items: center;
+  }
+  .lugar-movel > :first-child {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+  .mover {
+    display: flex;
+    flex: none;
+    margin-inline-end: -0.5rem;
+    color: var(--ink2);
+  }
+  .mover > .redondo {
+    /* O fundo cobriria o contorno do foco do botão vizinho. */
+    background: transparent;
+  }
+  .mover > [aria-disabled='true'] {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .alca {
+    display: grid;
+    place-items: center;
+    width: max(44px, 2.75rem);
+    height: max(44px, 2.75rem);
+    cursor: grab;
+    user-select: none;
+  }
+  .arrastado {
+    opacity: 0.5;
+  }
+  .cai-antes,
+  .cai-depois {
+    position: relative;
+  }
+  /* No meio do espaço entre dois cartões. */
+  .cai-antes::before,
+  .cai-depois::before {
+    content: '';
+    position: absolute;
+    right: 0.5rem;
+    left: 0.5rem;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--azul);
+    pointer-events: none;
+  }
+  .cai-antes::before {
+    top: calc(-0.3125rem - 1.5px);
+  }
+  .cai-depois::before {
+    bottom: calc(-0.3125rem - 1.5px);
+  }
   .anexos li {
     display: flex;
     flex-wrap: wrap;

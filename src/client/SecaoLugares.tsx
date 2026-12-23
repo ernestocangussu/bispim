@@ -32,11 +32,15 @@ import {
   useTrava,
   type DestinoDeFoco,
 } from './ui';
-import { telaSemConta, useLugares, type LeituraReservas } from './useReservas';
+import { telaSemConta, type ParteDaViagem } from './useReservas';
 
 const t = textos.lugares;
 
-interface Props extends LeituraReservas {
+interface Props {
+  viagemId: string;
+  /** A conta que a tela mostra (P64): vai em todo pedido. */
+  conta: string;
+  leitura: ParteDaViagem<Lugar[]>;
   viagem: Viagem;
   /** Relê a viagem (datas e papel); null se não deu. */
   relerViagem: () => Promise<Viagem | null>;
@@ -73,7 +77,7 @@ export function SecaoLugares(props: Props) {
     if (destinos) pedirFoco(destinos, true);
     else pedirFoco([seletorDe('cancelar'), titulo, 'main']);
   });
-  const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = useLugares(props);
+  const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
   const [formAberto, setFormAberto] = useState(false);
   // Muda depois de salvar: o formulário recomeça vazio, com o foco no link.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);

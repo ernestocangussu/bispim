@@ -53,7 +53,7 @@ function Cartao({ viagem: v }: { viagem: ResumoViagem }) {
   );
 }
 
-const ICONE_DA_SECAO = { reservas: 'tickets', lugares: 'map-pin', grupo: 'users' } as const;
+const ICONE_DA_SECAO = { roteiro: 'route', reservas: 'tickets', lugares: 'map-pin', grupo: 'users' } as const;
 
 function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) {
   return (
@@ -74,7 +74,7 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
       </Link>
       {aberta && (
         <ul className="lado-secoes">
-          {(['reservas', 'lugares', 'grupo'] as const).map((s) => (
+          {(['roteiro', 'reservas', 'lugares', 'grupo'] as const).map((s) => (
             <li key={s}>
               <Link
                 para={caminhoDaSecao(v.id, s, true)}

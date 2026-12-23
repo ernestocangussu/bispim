@@ -15,6 +15,7 @@ import {
   mensagemDe,
   type AnexoReserva,
   type DadosReserva,
+  type Membro,
   type Reserva,
 } from './api';
 import { Confirmacao } from './camadas';
@@ -25,7 +26,7 @@ import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarN
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type DestinoDeFoco } from './ui';
-import { telaSemConta, useReservas, type LeituraReservas } from './useReservas';
+import { telaSemConta, type ParteDaViagem } from './useReservas';
 
 // A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
 // meio, que faria o campo não tocado desfazer uma edição gravada depois. A versão dela vai no PATCH (F17, PR 3):
@@ -95,7 +96,13 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
   return corpo;
 }
 
-interface Props extends LeituraReservas {
+interface Props {
+  viagemId: string;
+  /** A conta que a tela mostra (P64): vai em todo pedido. */
+  conta: string;
+  /** Membros ativos da viagem. */
+  membros: Membro[];
+  leitura: ParteDaViagem<Reserva[]>;
   viagem: Periodo;
   /** Relê a viagem (as datas mudaram com a tela aberta); null se não deu. */
   relerViagem: () => Promise<Periodo | null>;
@@ -124,7 +131,7 @@ export function Reservas(props: Props) {
   const focarAoTerminar = (destinos: DestinoDeFoco[], sempre = false) => {
     focoAoTerminar.current = { destinos, sempre };
   };
-  const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = useReservas(props);
+  const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
   const [modo, setModo] = useState<Modo>(null);
   // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);

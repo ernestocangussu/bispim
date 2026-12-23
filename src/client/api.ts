@@ -400,6 +400,26 @@ export const editarLugar = (conta: string, id: string, lugarId: string, dados: P
 export const excluirLugar = (conta: string, id: string, lugarId: string) =>
   pedir<void>(conta, 'DELETE', rotaLugar(id, lugarId));
 
+// ---- Ordem do dia no Roteiro (F12) ----
+
+export interface OrdemDoDia {
+  /** Ids de reservas e lugares. Pode ter algum que já saiu do dia. */
+  itens: string[];
+  /** Sobe a cada gravação que muda a lista. */
+  rev: number;
+}
+
+/** Por dia (AAAA-MM-DD), só os que têm ordem gravada. */
+export type OrdemDaViagem = Record<string, OrdemDoDia>;
+
+export const lerOrdem = (conta: string, id: string) => pedir<OrdemDaViagem>(conta, 'GET', `${rota(id)}/ordem`);
+/**
+ * `rev`: a lida pela tela (0: o dia não tem ordem). Se não é a atual, a API responde 409 `ordem_mudou`, a não ser que a
+ * lista seja igual à gravada: repetir o pedido dá o mesmo resultado.
+ */
+export const gravarOrdem = (conta: string, id: string, dia: string, itens: string[], rev: number) =>
+  pedir<{ ok: true; rev: number }>(conta, 'PUT', `${rota(id)}/ordem/${encodeURIComponent(dia)}`, { itens, rev });
+
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>
   pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link });

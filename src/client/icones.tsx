@@ -38,6 +38,8 @@ const RETO = { strokeLinecap: 'butt', strokeLinejoin: 'miter' } as const;
 const DESENHOS = {
   // nav-arrow-down
   'chevron-down': <path d="M6 9L12 15L18 9" />,
+  // nav-arrow-up
+  'chevron-up': <path d="M6 15L12 9L18 15" />,
   // nav-arrow-right
   'chevron-right': <path d="M9 6L15 12L9 18" />,
   // arrow-right
@@ -65,6 +67,8 @@ const DESENHOS = {
       />
     </>
   ),
+  // desenho próprio (o Iconoir não tem a alça de seis pontos)
+  alca: <path d="M9 6H9.01M15 6H15.01M9 12H9.01M15 12H15.01M9 18H9.01M15 18H15.01" strokeWidth="2.5" />,
   // copy
   copy: (
     <>

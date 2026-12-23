@@ -136,6 +136,7 @@ export const textos = {
     dia_invalido: 'Um dos dias não é válido. Escolha até 60 dias, sem repetir.',
     dia_fora_da_viagem: 'Um dos dias está fora das datas da viagem.',
     lugar_repetido: 'Este lugar já está na viagem.',
+    ordem_mudou: 'A ordem deste dia mudou em outro lugar. A tela mostra a de agora: confira antes de mover de novo.',
     limite_de_lugares: 'A viagem já tem o máximo de 300 lugares.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
@@ -294,6 +295,19 @@ export const textos = {
     hospedagem: (titulo: string) => `Hospedagem: ${titulo}`,
     saidaAs: (titulo: string, hora: string) => `${titulo}: saída às ${hora}`,
     saidaNoDia: (titulo: string) => `${titulo}: saída neste dia`,
+    // No computador, onde o criador da viagem muda a ordem (F12).
+    titulo: 'Roteiro',
+    carregando: 'Carregando o roteiro…',
+    naoCarregou: 'Não foi possível carregar o roteiro.',
+    carregarDeNovo: 'Carregar o roteiro de novo',
+    comoMover: 'Arraste um lugar pelos seis pontos, ou use as setas, para mudar a posição dele no dia.',
+    arraste: 'Arraste para mudar a posição',
+    subir: (nome: string) => `Subir ${nome}`,
+    descer: (nome: string) => `Descer ${nome}`,
+    posicao: (nome: string, n: number, total: number) => `${nome}: posição ${n} de ${total}`,
+    soCriador: 'Só quem criou a viagem muda a ordem dos lugares.',
+    mudouSemAtualizar:
+      'A ordem deste dia mudou em outro lugar, e não foi possível atualizar a tela: toque em Atualizar antes de mover de novo.',
   },
   participar: {
     titulo: 'Convite para uma viagem',

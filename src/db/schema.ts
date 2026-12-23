@@ -268,6 +268,22 @@ export const lugarDia = sqliteTable(
   (t) => [primaryKey({ columns: [t.lugarId, t.dia] })],
 );
 
+// A ordem de um dia do Roteiro (F12): uma linha por dia, só para os dias em que alguém moveu um lugar. `itens` é um JSON com
+// os ids das reservas e dos lugares; um id que não está mais no dia é ignorado na leitura. `rev` sobe a cada mudança.
+export const ordemDia = sqliteTable(
+  'ordem_dia',
+  {
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    dia: text('dia').notNull(),
+    itens: text('itens').notNull(),
+    rev: integer('rev').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viagemId, t.dia] })],
+);
+
 // "Para quem" é a reserva. Sem linhas = o grupo todo.
 export const reservaPessoa = sqliteTable(
   'reserva_pessoa',
