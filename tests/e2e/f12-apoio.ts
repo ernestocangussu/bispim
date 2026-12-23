@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test';
-import { abrirLugares, barra, D, GRAVAR_ORDEM, type MundoF10 } from './f10-apoio';
+import { abrirIphone, abrirLugares, barra, D, GRAVAR_ORDEM, J, type MundoF10 } from './f10-apoio';
 import type { Estado } from './f14-estados';
 import type { ViagemSim } from './f14-tela-apoio';
 import { esperarLeitura } from './f16-navegar';
 import { expect } from './helpers';
 
-// F12, PR 1: o Roteiro no computador, com a API simulada (as rotas da ordem estão em MundoF10). Tudo inventado.
+// F12, PRs 1 e 2: o Roteiro no computador e no iPhone, com a API simulada (as rotas da ordem estão em MundoF10). Tudo
+// inventado.
 
 /** O endereço da viagem, sem seção: abre no Roteiro (C11). */
 export const SEM_SECAO = '/admin/viagens/v1';
@@ -118,5 +119,72 @@ export const ESTADOS_F12: Estado[] = [
       await subir(page, 'cafe', D(8)).click();
       await expect(page.getByTestId('erro')).toBeVisible();
     },
+  },
+];
+
+// ---------- iPhone (PR 2) ----------
+
+/**
+ * A viagem de `abrirIphone` ("hoje" é 15/06/2027, 12:00), com, em 15/06, as reservas `museu` (14:15) e `teatro` (20:00) e os
+ * lugares `cafe` e `praca`; em 17/06, só os lugares `cafe`, `bar` e `praca`; e a hospedagem `hotel`, de 12 a 18/06.
+ */
+export function abrirRoteiroNoIphone(
+  page: Page,
+  o: { eu?: 'ana' | 'bia'; mais?: (m: MundoF10, v: ViagemSim) => void } = {},
+) {
+  return abrirIphone(page, {
+    ...o,
+    mais: (m, v) => {
+      const ana = m.pessoas.get('ana')!;
+      const em = (local: string) => ({ local, fuso: 'America/Sao_Paulo' });
+      m.reserva(v, ana, {
+        id: 'hotel',
+        tipo: 'hospedagem',
+        titulo: 'Hotel Exemplo',
+        inicio: em(`${J(12)}T15:00`),
+        fim: em(`${J(18)}T11:00`),
+        mapsLink: barra('0x0:0x0', 'Hotel'),
+      });
+      m.reserva(v, ana, {
+        id: 'teatro',
+        tipo: 'evento',
+        titulo: 'Teatro',
+        inicio: em(`${J(15)}T20:00`),
+        mapsLink: barra('0x0:0x0', 'Teatro', 5.5, 6.5),
+      });
+      m.lugar(v, ana, {
+        id: 'praca',
+        nome: 'Praça Velha',
+        mapsLink: barra('0xc1:0x1', 'Praça', 7.5, 8.5),
+        dias: [J(15), J(17)],
+      });
+      o.mais?.(m, v);
+    },
+  });
+}
+
+/** Lugares e reservas alternados em 15/06, com nomes no limite; a ordem esperada na tela. */
+export const ALTERNADA = 'longo museu cafe teatro largo praca';
+export const NOMES_ALTERNADOS = [LONGO, 'T'.repeat(80), 'Café & Pão', 'Teatro', 'W'.repeat(120), 'Praça Velha'];
+export async function abrirAlternadoNoIphone(page: Page) {
+  const r = await abrirRoteiroNoIphone(page, {
+    mais: (m, v) => {
+      const ana = m.pessoas.get('ana')!;
+      m.porId('museu')!.titulo = 'T'.repeat(80);
+      const dias = [J(15)];
+      m.lugar(v, ana, { id: 'longo', nome: LONGO, mapsLink: barra('0xc3:0x1'), dias, tipoLugar: 'cafe' });
+      m.lugar(v, ana, { id: 'largo', nome: 'W'.repeat(120), mapsLink: barra('0xc4:0x1'), dias });
+      m.ordens.v1 = { [J(15)]: { itens: ALTERNADA.split(' '), rev: 1 } };
+    },
+  });
+  await naOrdem(page, J(15), ALTERNADA);
+  return r;
+}
+
+/** O Roteiro do iPhone com a ordem gravada, medido em f16-visual.spec.ts. */
+export const ESTADOS_F12_IPHONE: Estado[] = [
+  {
+    nome: 'iPhone, Roteiro com lugares entre as reservas e nomes longos',
+    abrir: async (page) => void (await abrirAlternadoNoIphone(page)),
   },
 ];

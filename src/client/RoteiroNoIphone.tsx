@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { flushSync } from 'react-dom';
 import { diasEntre, diaTodo } from '../shared/reserva';
 import { textos } from '../shared/textos';
-import type { Lugar, Reserva } from './api';
+import type { Lugar, OrdemDaViagem, Reserva } from './api';
 import { CreditoOsm } from './CreditoOsm';
 import { diaCurto, diaPorExtenso, hojeLocal, semanaCurta, tempoAte } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
@@ -10,7 +10,7 @@ import { horaComSigla, horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
-import { aSeguir, diasDoRoteiro, type DiaDoRoteiro } from './roteiro';
+import { aSeguir, diasDoRoteiro, ordenarDia, type DiaDoRoteiro } from './roteiro';
 import { Botao, useMensagens } from './ui';
 import { useAgora } from './useAgora';
 
@@ -171,7 +171,7 @@ function Cartao({ reserva: r }: { reserva: Reserva }) {
   const [inicio, ...fim] = horarioDaReserva(r).split(/(?= → )/);
   const para = paraQuem(r);
   return (
-    <li data-testid={`reserva-${r.id}`}>
+    <li data-testid={`reserva-${r.id}`} className="dia-reserva">
       <IconeDoTipo tipo={r.tipo} />
       <button
         type="button"
@@ -222,11 +222,14 @@ interface PropsDia {
   dia: DiaDoRoteiro;
   total: number;
   hoje: string;
+  /** Ids na ordem gravada; null: não há, ou não foi lida. */
+  ordem: string[] | null;
   /** Os lugares da viagem são conhecidos: sem eles, não dá para dizer que não há nada no dia. */
   lugaresLidos: boolean;
 }
 
-function Dia({ dia: d, total, hoje, lugaresLidos }: PropsDia) {
+function Dia({ dia: d, total, hoje, ordem, lugaresLidos }: PropsDia) {
+  const itens = ordenarDia(d.reservas, d.lugares, ordem);
   const id = `titulo-dia-${d.dia}`;
   const posicao = d.numero !== null && tr.diaDeTotal(d.numero, total).join('');
   return (
@@ -253,22 +256,18 @@ function Dia({ dia: d, total, hoje, lugaresLidos }: PropsDia) {
           })}
         </ul>
       )}
-      {d.reservas.length > 0 && (
-        <ul className="dia-reservas">
-          {d.reservas.map((r) => (
-            <Cartao key={r.id} reserva={r} />
-          ))}
-        </ul>
-      )}
-      {d.lugares.length > 0 && (
-        <ul data-testid={`lugares-do-dia-${d.dia}`} aria-label={textos.lugares.titulo} className="grupo linhas">
-          {d.lugares.map((l) => (
-            <LinhaDoLugar key={l.id} lugar={l} dia={d.dia} />
-          ))}
-        </ul>
-      )}
-      {d.reservas.length === 0 && d.lugares.length === 0 && (
+      {itens.length === 0 ? (
         <p className="dia-livre">{lugaresLidos ? tr.nadaNoDia : tr.semReservasNoDia}</p>
+      ) : (
+        <ol data-testid={d.lugares.length > 0 ? `lugares-do-dia-${d.dia}` : undefined} className="dia-itens">
+          {itens.map((item) =>
+            item.tipo === 'reserva' ? (
+              <Cartao key={item.reserva.id} reserva={item.reserva} />
+            ) : (
+              <LinhaDoLugar key={item.lugar.id} lugar={item.lugar} dia={d.dia} />
+            ),
+          )}
+        </ol>
       )}
     </section>
   );
@@ -282,11 +281,13 @@ interface Props {
   reservas: Reserva[];
   /** null: ainda não lidos, ou a leitura falhou. */
   lugares: Lugar[] | null;
+  /** A ordem gravada de cada dia; null: não foi lida, e valem as reservas e depois os lugares. */
+  ordem: OrdemDaViagem | null;
   memoria: MemoriaDoRoteiro;
 }
 
 /** A viagem dia a dia, só para ler. Com ela em andamento, começa em hoje, e os dias anteriores abrem num toque. */
-export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, memoria }: Props) {
+export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem, memoria }: Props) {
   const agora = useAgora();
   const hoje = hojeLocal(agora);
   const lista = useRef<HTMLDivElement>(null);
@@ -341,7 +342,14 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, memor
       )}
       <div ref={lista} className="dias">
         {naTela.map((d) => (
-          <Dia key={d.dia} dia={d} total={total} hoje={hoje} lugaresLidos={lugares !== null} />
+          <Dia
+            key={d.dia}
+            dia={d}
+            total={total}
+            hoje={hoje}
+            ordem={ordem?.[d.dia]?.itens ?? null}
+            lugaresLidos={lugares !== null}
+          />
         ))}
       </div>
       <CreditoOsm lugares={naTela.flatMap((d) => d.lugares)} />

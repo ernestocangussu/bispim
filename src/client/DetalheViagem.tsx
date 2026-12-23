@@ -849,6 +849,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           ref={reservas}
           aba={secao}
           leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
+          leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
           viagem={v}
           lendoViagem={lendo > 0 || relendoTudo}
           viagemId={id}

@@ -348,4 +348,19 @@ export const RECUSAS: Recusa[] = [
     corpo: { ...fimFora, telefone: '+44 20 7946 0000' },
     esperado: [400, FIM],
   },
+  // P321: depois das datas, com elas dentro da viagem: link, campo de transporte, "para quem".
+  {
+    nome: 'link e telefone no voo gravado, com as datas certas',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { mapsLink: DO_PINO, telefone: '+44 20 7946 0000' },
+    esperado: [400, 'link_nao_usado'],
+  },
+  {
+    nome: 'vira hospedagem sem link e com pessoa alheia, com as datas certas',
+    metodo: 'PATCH',
+    quem: 'autor',
+    corpo: { tipo: 'hospedagem', pessoas: ALHEIA },
+    esperado: [400, 'link_obrigatorio'],
+  },
 ];

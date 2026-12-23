@@ -1306,7 +1306,7 @@
     line-height: 1.35;
   }
   .a-seguir:active,
-  .dia-reservas .cartao:active {
+  .dia-reserva .cartao:active {
     background: color-mix(in srgb, var(--ink) 6%, var(--card));
   }
   .faixa {
@@ -1411,17 +1411,17 @@
   .dia-hospedagens .icone {
     color: var(--hospedagem);
   }
-  .dia-reservas > li {
+  .dia-reserva {
     position: relative;
     padding: 0 0 0.75rem 3.0625rem;
   }
-  .dia-reservas > li > .ladrilho {
+  .dia-reserva > .ladrilho {
     position: absolute;
     top: 0.6875rem;
     left: 0;
   }
   /* O fio que liga uma reserva à seguinte. */
-  .dia-reservas > li:not(:last-child)::before {
+  .dia-reserva:has(+ .dia-reserva)::before {
     content: '';
     position: absolute;
     top: 1.25rem;
@@ -1429,7 +1429,7 @@
     left: 1.1875rem;
     border-left: 2px dashed var(--lin);
   }
-  .dia-reservas .cartao {
+  .dia-reserva .cartao {
     position: relative;
     display: block;
     width: 100%;
@@ -1451,7 +1451,7 @@
     font-size: 1.1875rem;
     font-weight: 600;
   }
-  .dia-reservas .linha-titulo {
+  .dia-reserva .linha-titulo {
     font-weight: 600;
   }
   .cartao-trajeto {
@@ -1469,6 +1469,30 @@
     color: var(--ink2);
     font-size: 0.8125rem;
   }
+  /* Lugares seguidos formam um bloco só, com a aparência de `.grupo.linhas`. */
+  .dia-itens > .linha-lugar {
+    position: relative;
+    background: var(--card);
+  }
+  .dia-itens > .linha-lugar:not(.linha-lugar + *) {
+    border-start-start-radius: 1.375rem;
+    border-start-end-radius: 1.375rem;
+  }
+  .dia-itens > .linha-lugar:not(:has(+ .linha-lugar)) {
+    border-end-start-radius: 1.375rem;
+    border-end-end-radius: 1.375rem;
+  }
+  .dia-itens > .linha-lugar:has(+ .dia-reserva) {
+    margin-bottom: 0.75rem;
+  }
+  .dia-itens > .linha-lugar + .linha-lugar::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 2.875rem;
+    border-top: 0.5px solid var(--lin);
+  }
   .dia-livre {
     padding: 0.875rem 1rem;
     border-radius: 1.375rem;
@@ -1478,13 +1502,13 @@
   }
   /* Com a letra grande, o cartão toma a largura toda, com o ícone em cima. */
   @container (max-width: 16rem) {
-    .dia-reservas > li {
+    .dia-reserva {
       padding-left: 0;
     }
-    .dia-reservas > li::before {
+    .dia-reserva:has(+ .dia-reserva)::before {
       display: none;
     }
-    .dia-reservas > li > .ladrilho {
+    .dia-reserva > .ladrilho {
       position: static;
       margin-bottom: 0.375rem;
     }
