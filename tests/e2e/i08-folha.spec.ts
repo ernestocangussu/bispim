@@ -13,6 +13,7 @@ import {
   sumiu,
   topo,
   toqueFabricado,
+  ultima,
   voltou,
 } from './i08-apoio';
 
@@ -63,11 +64,14 @@ test.describe('C9: saída com animação', () => {
       const gravado = await gravar(page);
       await fechar(page, f.x);
       await sumiu(page);
-      const { topos, duracoes } = await gravado();
-      expect(topos.filter((y) => y > t + 2 && y < t + h).length, 'quadros descendo').toBeGreaterThan(1);
-      expect(Math.max(...topos), 'desce quase toda').toBeGreaterThan(t + h * 0.6);
+      const g = await gravado();
+      const { duracoes } = g;
+      const { percurso, viveu, duracao } = ultima(g);
+      expect(percurso.filter((y) => y > t + 2 && y < t + h).length, 'momentos descendo').toBeGreaterThan(1);
+      expect(Math.max(...percurso), 'desce quase toda').toBeGreaterThan(t + h * 0.6);
       expect(duracoes.length, 'há animação').toBeGreaterThan(0);
       expect(Math.max(...duracoes), 'duração').toBeLessThanOrEqual(300);
+      expect(viveu, 'só some no fim da animação').toBeGreaterThanOrEqual(duracao);
       await expect.poll(async () => (await estado(page)).foco).toBe(f.foco);
     });
 

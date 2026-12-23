@@ -102,29 +102,90 @@ export async function voltou(alvo: Locator, t: number, onde = ''): Promise<void>
   expect(Math.abs((await topo(alvo)) - t), `${onde}: parada no lugar`).toBeLessThan(1);
 }
 
-/** Anota, a cada quadro, o alto da folha aberta (null: nenhuma aberta) e as durações de animação em curso. */
-export async function gravar(page: Page): Promise<() => Promise<{ topos: number[]; duracoes: number[] }>> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __i08: { topos: number[]; duracoes: number[] } };
-    w.__i08 = { topos: [], duracoes: [] };
-    const g = w.__i08;
-    const olhar = () => {
-      if (w.__i08 !== g) return;
-      const e = document.querySelector('dialog[open] > :first-child');
-      if (e) {
-        g.topos.push(e.getBoundingClientRect().top);
-        for (const a of document.getAnimations()) {
-          const alvo = (a.effect as KeyframeEffect | null)?.target;
-          const ms = Number(a.effect?.getComputedTiming().activeDuration);
-          if (ms > 1 && (alvo === e || alvo === e.parentElement)) g.duracoes.push(ms);
-        }
-      }
-      requestAnimationFrame(olhar);
-    };
-    olhar();
-  });
-  return () => page.evaluate(() => (window as unknown as { __i08: { topos: number[]; duracoes: number[] } }).__i08);
+interface Gravado {
+  /** O alto da folha aberta, a cada quadro e a cada mudança na página. */
+  topos: number[];
+  /** As durações de animação em curso, na folha ou no fundo escurecido. */
+  duracoes: number[];
+  /** As animações que movem a folha. */
+  animacoes: {
+    duracao: number;
+    /** O alto da folha em cinco momentos da animação, do começo ao fim. */
+    percurso: number[];
+    /** Quanto ela durou, em ms, desde o toque ou a tecla que a pediu. Se chegou ao fim, não é menos que `duracao`. */
+    viveu: number;
+  }[];
 }
+
+/**
+ * Anota por onde a folha passa. O navegador lento pode não desenhar nenhum quadro nos 0,3 s da animação (P309): por isso
+ * a medida vem também de cada mudança na página, e o percurso, da própria animação, levada a cada momento e devolvida.
+ */
+export async function gravar(page: Page): Promise<() => Promise<Gravado>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __i08: Gravado & { olhar: () => void } };
+    const g: typeof w.__i08 = { topos: [], duracoes: [], animacoes: [], olhar };
+    const vistas = new Set<Animation>();
+    const seguidas = new Map<Animation, { desde: number; nota: Gravado['animacoes'][number] }>();
+    let pedido: number | null = null;
+    w.__i08 = g;
+    function olhar() {
+      const e = document.querySelector('dialog[open] > :first-child');
+      const emCurso = document.getAnimations();
+      const agora = performance.now();
+      for (const [a, { desde, nota }] of seguidas) {
+        nota.viveu = a.playState === 'finished' ? Math.max(agora - desde, nota.duracao) : agora - desde;
+        if (!emCurso.includes(a)) seguidas.delete(a);
+      }
+      if (!e) return;
+      const alto = () => e.getBoundingClientRect().top;
+      g.topos.push(alto());
+      for (const a of emCurso) {
+        const efeito = a.effect as KeyframeEffect | null;
+        const ms = Number(efeito?.getComputedTiming().activeDuration);
+        if (!(ms > 1) || (efeito?.target !== e && efeito?.target !== e.parentElement)) continue;
+        g.duracoes.push(ms);
+        const fim = Number(efeito.getComputedTiming().endTime);
+        if (vistas.has(a) || a.playState !== 'running' || !Number.isFinite(fim)) continue;
+        vistas.add(a);
+        const antes = a.currentTime ?? 0;
+        const percurso = [0.1, 0.25, 0.5, 0.75, 0.99].map((parte) => {
+          a.currentTime = fim * parte;
+          return alto();
+        });
+        a.currentTime = antes;
+        // A do fundo escurecido não move a folha.
+        if (percurso.every((y) => y === percurso[0])) continue;
+        const nota = { duracao: fim, percurso, viveu: 0 };
+        g.animacoes.push(nota);
+        seguidas.set(a, { desde: pedido ?? agora, nota });
+      }
+    }
+    // Antes de o app ouvir: a demora dele não encurta o tempo medido.
+    for (const tipo of ['click', 'keydown', 'touchend'])
+      window.addEventListener(tipo, () => (pedido = performance.now()), { capture: true });
+    const mudancas = new MutationObserver(() => {
+      if (w.__i08 === g) olhar();
+      else mudancas.disconnect();
+    });
+    mudancas.observe(document, { attributes: true, childList: true, subtree: true });
+    const quadro = () => {
+      if (w.__i08 !== g) return;
+      olhar();
+      requestAnimationFrame(quadro);
+    };
+    quadro();
+  });
+  return () =>
+    page.evaluate(() => {
+      const g = (window as unknown as { __i08: Gravado & { olhar: () => void } }).__i08;
+      g.olhar();
+      return { topos: g.topos, duracoes: g.duracoes, animacoes: g.animacoes };
+    });
+}
+
+/** A última animação que moveu a folha; sem nenhuma, um percurso vazio. */
+export const ultima = (g: Gravado) => g.animacoes.at(-1) ?? { duracao: Infinity, percurso: [], viveu: 0 };
 
 const espera = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 

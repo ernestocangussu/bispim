@@ -18,6 +18,7 @@ import {
   naAlca,
   sumiu,
   topo,
+  ultima,
   voltou,
 } from './i08-apoio';
 
@@ -124,9 +125,12 @@ test.describe('C2: fecha', () => {
       const gravado = await gravar(page);
       await d.paraESobe();
       await sumiu(page);
-      const { topos } = await gravado();
-      expect(Math.min(...topos), 'não volta para cima ao soltar').toBeGreaterThanOrEqual(solta - 1);
-      expect(Math.max(...topos), 'desce').toBeGreaterThan(solta + 20);
+      const g = await gravado();
+      const { topos } = g;
+      const { percurso, viveu, duracao } = ultima(g);
+      expect(Math.min(...topos, ...percurso), 'não volta para cima ao soltar').toBeGreaterThanOrEqual(solta - 1);
+      expect(Math.max(...percurso), 'desce').toBeGreaterThan(solta + 20);
+      expect(viveu, 'só some no fim da animação').toBeGreaterThanOrEqual(duracao);
       expect(topos, 'só desce').toEqual([...topos].sort((a, b) => a - b));
       await expect.poll(() => estado(page)).toEqual(peloX);
     });
@@ -159,8 +163,9 @@ test.describe('C3: volta', () => {
     const gravado = await gravar(page);
     await d.paraESobe();
     await voltou(alvo, t);
-    const { topos } = await gravado();
-    expect(topos.filter((y) => y > t + 2 && y < solta - 2).length, 'quadros no caminho').toBeGreaterThan(1);
+    const { percurso, viveu, duracao } = ultima(await gravado());
+    expect(percurso.filter((y) => y > t + 2 && y < solta - 2).length, 'momentos no caminho').toBeGreaterThan(1);
+    expect(viveu, 'a animação vai até o fim').toBeGreaterThanOrEqual(duracao);
     await expect(page).toHaveURL(/\?reserva=r8$/);
   });
 
