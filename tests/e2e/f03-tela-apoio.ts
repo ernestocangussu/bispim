@@ -35,6 +35,8 @@ export interface ReservaSim {
   ponto: { lat: number; lng: number } | null;
   /** F08, PR 2: nome e endereço do lugar da busca (link sem coordenadas); com ele, `ponto` é null. */
   lugarMaps: string | null;
+  /** F10, PR 3: o ponto que a busca achou; null até ela achar. */
+  pontoAproximado: { lat: number; lng: number } | null;
   /** F17, PR 1: campos de transporte. */
   empresa: string | null;
   numero: string | null;
@@ -208,6 +210,7 @@ export class MundoF03 extends Mundo {
       mapsLink: o.mapsLink ?? null,
       ponto: o.ponto ?? lido?.ponto ?? null,
       lugarMaps: o.lugarMaps ?? lido?.lugarMaps ?? null,
+      pontoAproximado: o.pontoAproximado ?? null,
       empresa: o.empresa ?? null,
       numero: o.numero ?? null,
       telefone: o.telefone ?? null,
@@ -269,8 +272,7 @@ export class MundoF03 extends Mundo {
       mapsLink: r.mapsLink,
       ponto: r.ponto,
       lugarMaps: r.lugarMaps,
-      // F10, PR 3: a tela não usa; nulo, como na API sem a busca ligada.
-      pontoAproximado: null,
+      pontoAproximado: r.pontoAproximado,
       empresa: r.empresa ?? null,
       numero: r.numero ?? null,
       telefone: r.telefone ?? null,
@@ -431,6 +433,7 @@ export class MundoF03 extends Mundo {
         mapsLink: null,
         ponto: null,
         lugarMaps: null,
+        pontoAproximado: null,
         empresa: null,
         numero: null,
         telefone: null,

@@ -132,7 +132,6 @@ const SEM_ENDERECO = [
   'Catedral de São Paulo',
   'Museu de Orsay',
   'Arco do Triunfo',
-  'Mosteiro dos Jerónimos',
   'Tate Modern',
   'Ponte da Torre',
   'Palácio de Buckingham',
@@ -143,6 +142,11 @@ const SEM_ENDERECO = [
   'Elevador de Santa Justa',
   'Oceanário de Lisboa',
 ];
+/**
+ * F12 (P291): o CEP está escrito também na rua, e lá conta como número. A amostra foi gravada antes disso e não tem a
+ * resposta do endereço: aqui, a busca segue pelo nome, como num endereço recusado.
+ */
+const SEM_RESPOSTA_DO_ENDERECO = ['Mosteiro dos Jerónimos'];
 /** O serviço respondeu com outro CEP: a busca segue pelo nome. */
 const ENDERECO_RECUSADO = [
   'Fortnum & Mason',
@@ -152,7 +156,14 @@ const ENDERECO_RECUSADO = [
   'Casa de Anne Frank',
 ];
 /** Nenhum resultado tem o nome, nem as palavras com o CEP, nem o CEP com um tipo que combine. */
-const SEM_PONTO = ['Jardim de Luxemburgo', 'Catedral de São Paulo', 'Ponte da Torre', 'Panteão'];
+const SEM_PONTO = [
+  'Jardim de Luxemburgo',
+  'Catedral de São Paulo',
+  'Ponte da Torre',
+  'Panteão',
+  // F12 (P298): vários com o nome igual, a mais de 150 m, e o texto não tem número: nenhum serve.
+  'Castelo de São Jorge',
+];
 /** Os que só o endereço salva: pelo nome, ficam sem ponto. */
 const SEM_PONTO_PELO_NOME = [...SEM_PONTO, 'Galerias Lafayette Haussmann', 'Basílica de Sacré-Cœur'];
 /**
@@ -185,7 +196,6 @@ const MAIS_DE_UM_PERTO: [nome: string, lat: number, lng: number][] = [
   ['Borough Market', 51.50558, -0.0902],
   ['The Savoy', 51.5103, -0.1209],
   ['Mosteiro dos Jerónimos', 38.69801, -9.20574],
-  ['Castelo de São Jorge', 38.71393, -9.13348],
 ];
 /** Metros até o pino. O endereço do Coliseu é a praça, a 166 m. */
 const limite = (nome: string) => (nome === 'Coliseu' ? 170 : 150);
@@ -233,6 +243,8 @@ const peloEndereco = (a: Pick<Amostra, 'texto' | 'buscaEndereco'>) => {
     a.buscaEndereco.map((r) => ({
       edificio: ['building', 'amenity'].includes(r.result_type),
       numero: r.housenumber ?? null,
+      // A amostra não guardou a rua: vale a regra de antes.
+      rua: null,
       cep: r.postcode,
       lat: r.lat,
       lng: r.lon,
@@ -289,7 +301,8 @@ describe('C28: amostra gravada, os 56 lugares', () => {
   });
 
   it('C28: escolherEndereco recusa só os de outro CEP; os aceitos ficam a até 150 m do pino (Coliseu: 166)', () => {
-    const comEndereco = lugares.filter((a) => !SEM_ENDERECO.includes(nomeDe(a)));
+    const comEndereco = lugares.filter((a) => ![...SEM_ENDERECO, ...SEM_RESPOSTA_DO_ENDERECO].includes(nomeDe(a)));
+    for (const a of lugares) expect(a.buscaEndereco !== null, nomeDe(a)).toBe(comEndereco.includes(a));
     expect(nomesOnde(comEndereco, (a) => !peloEndereco(a))).toEqual(ordenar(ENDERECO_RECUSADO));
     for (const a of comEndereco) {
       const p = peloEndereco(a);
@@ -297,7 +310,7 @@ describe('C28: amostra gravada, os 56 lugares', () => {
     }
   });
 
-  it('C28: endereço primeiro e nome depois: 52 pontos certos, nenhum errado, 4 sem ponto', () => {
+  it('C28: endereço primeiro e nome depois: 51 pontos certos, nenhum errado, 5 sem ponto', () => {
     const ponto = (a: Amostra) => peloEndereco(a) ?? pelaBusca(a);
     expect(nomesOnde(lugares, (a) => !ponto(a))).toEqual(ordenar(SEM_PONTO));
     for (const a of lugares) {
@@ -317,7 +330,7 @@ describe('C28: amostra gravada, os 56 lugares', () => {
   });
 
   // Os outros têm um candidato só a até 150 m do pino, ou o único do pedido do endereço: o teste acima já fixa qual é.
-  it('C39: os 4 com mais de um candidato perto do pino continuam no mesmo ponto: o primeiro da lista perto dele', () => {
+  it('C39: os 3 com mais de um candidato perto do pino continuam no mesmo ponto: o primeiro da lista perto dele', () => {
     for (const [nome, lat, lng] of MAIS_DE_UM_PERTO) {
       const a = lugares.find((x) => nomeDe(x) === nome)!;
       expect(peloEndereco(a), nome).toBeNull();
@@ -425,8 +438,10 @@ describe('C35: amostra gravada, a busca pelo nome depois do endereço recusado (
     const longe = outras.filter((r) => metros([primeira!.lat, primeira!.lon], { lat: r.lat, lng: r.lon }) > 150);
     expect(longe.length).toBeGreaterThan(0);
     expect(escolherCandidato(nome, cep, candidatos(a), true)).toBeNull();
-    // Controle: sem o endereço recusado, serve a primeira da lista.
-    expect(escolherCandidato(nome, cep, candidatos(a))).toEqual(candidatos(a)[0]);
+    // F12 (P298): também sem o endereço recusado, como num texto sem número.
+    expect(escolherCandidato(nome, cep, candidatos(a))).toBeNull();
+    const semNumero = partesDoTexto(texto.replace(/, \d[\d-]* /, ', '));
+    expect(semNumero).toMatchObject({ nome, cep, endereco: null });
   });
 
   it.each(['Pret A Manger', 'Franco Manca', 'Five Guys', 'Waterstones'])(
@@ -437,8 +452,9 @@ describe('C35: amostra gravada, a busca pelo nome depois do endereço recusado (
       const outras = candidatos(a).filter((c) => c.cep !== cep);
       expect(outras.length).toBeGreaterThan(1);
       expect(escolherCandidato(nome, cep, outras, true)).toBeNull();
-      // Controle: sem o endereço recusado, o nome igual basta.
-      expect(escolherCandidato(nome, cep, outras)).toEqual(outras[0]);
+      // F12 (P298): também sem o endereço recusado. Controle: uma filial sozinha serve pelo nome.
+      expect(escolherCandidato(nome, cep, outras)).toBeNull();
+      expect(escolherCandidato(nome, cep, [outras[0]!])).toEqual(outras[0]);
     },
   );
 });
@@ -536,10 +552,9 @@ describe('C39: amostra gravada, 31 lugares públicos de 10 países', () => {
       const a = paises.find((x) => x.texto.startsWith(inicio))!;
       const candidatos = { texto: a.texto, busca: a.busca! };
       expect(pelaBusca({ ...candidatos, buscaEndereco: [] })).toBeNull();
-      // Controle: com o endereço aceito, `enderecoRecusado` é falso, e o nome daria a primeira, longe do prédio.
-      const primeira = pelaBusca({ ...candidatos, buscaEndereco: a.buscaEndereco });
-      expect(primeira).toMatchObject({ lat: a.busca![0]!.lat, lng: a.busca![0]!.lon });
-      expect(metros(a.pino, primeira!)).toBeGreaterThan(300);
+      // F12 (P298): também com `enderecoRecusado` falso; antes, o nome dava a primeira, longe do prédio.
+      expect(pelaBusca({ ...candidatos, buscaEndereco: a.buscaEndereco })).toBeNull();
+      expect(metros(a.pino, { lat: a.busca![0]!.lat, lng: a.busca![0]!.lon })).toBeGreaterThan(300);
     },
   );
 

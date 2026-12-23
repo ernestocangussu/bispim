@@ -147,6 +147,59 @@ for (const [nome, resp] of [
   });
 }
 
+test('P335: ao abrir, com a leitura da ordem presa: as reservas já aparecem; os lugares e os trechos entram com ela, na posição gravada', async ({
+  page,
+}) => {
+  let liberar!: () => void;
+  // Sem abrirRoteiroNoIphone: ele espera as leituras acabarem.
+  const abrindo = abrirRoteiroNoIphone(page, {
+    mais: (m) => {
+      m.ordens.v1 = ordem('cafe museu praca teatro');
+      liberar = m.segurar(LER_ORDEM);
+    },
+  });
+  await naOrdem(page, DIA, 'museu teatro');
+  await expect(page.locator('[data-testid^="trecho-"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="erro"], [data-testid^="carregar-"]')).toHaveCount(0);
+  liberar();
+  await abrindo;
+  await naOrdem(page, DIA, 'cafe museu praca teatro');
+  await expect(page.locator('[data-testid^="trecho-"]').first()).toBeVisible();
+  await semMensagem(page);
+});
+
+test('P263: ao abrir, só as reservas falham: o Roteiro mostra só o erro, e a aba Lugares funciona; tentar de novo traz os dois', async ({
+  page,
+}) => {
+  await abrirRoteiroNoIphone(page, { mais: (m) => m.regra(LISTA, SEM_REDE) });
+  const deNovo = page.getByTestId('carregar-reservas').filter({ visible: true });
+  await expect(deNovo).toBeVisible();
+  const roteiro = page.getByTestId('roteiro');
+  await expect(roteiro).toContainText('Não foi possível carregar as reservas');
+  await expect(roteiro.locator('[data-testid^="lugar-"], [data-testid^="trecho-"]')).toHaveCount(0);
+  await expect(roteiro).not.toContainText(/Nada marcado/);
+  await page.getByTestId('aba-lugares').click();
+  await expect(cartao(page, 'cafe', DIA)).toBeVisible();
+  await page.getByTestId('aba-roteiro').click();
+  await deNovo.click();
+  await naOrdem(page, DIA, INICIAL);
+  await semMensagem(page);
+});
+
+test('P264: viagem com mais de 60 dias, que ainda não começou, só com lugares sem dia: "Nada marcado nos dias da viagem."', async ({
+  page,
+}) => {
+  await abrirIphone(page, {
+    mais: (m, v) => {
+      Object.assign(v, { dataInicio: '2027-08-01', dataFim: '2027-12-01' });
+      m.reservas = [];
+      m.lugares = m.lugares.filter((l) => l.id === 'farol');
+    },
+  });
+  await expect(page.getByTestId('roteiro')).toContainText('Nada marcado nos dias da viagem.');
+  await expect(page.locator('[data-testid^="trecho-"], [data-testid^="faixa-2"]')).toHaveCount(0);
+});
+
 test('P2-3: com lugares entre as reservas: "hospedado em" no topo, "A seguir", faixa de dias, detalhe da reserva e "Como chegar" como antes', async ({
   page,
 }) => {

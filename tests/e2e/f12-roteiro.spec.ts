@@ -471,9 +471,25 @@ test.describe('C7: falhas, resposta perdida e outra aba', () => {
     await naOrdem(page, DIA, 'praca museu jantar cafe');
     await naOrdem(page, D(9), 'trem cafe');
     await expect(erro(page)).toContainText(/mudou/i);
+    // P336: a mensagem conta também o que aconteceu com os outros movimentos.
+    await expect(erro(page)).toContainText(/ainda não.*desfeit|desfeit.*ainda não/is);
     expect(await m.contarEnviadosDepois(GRAVAR_ORDEM)).toBe(1);
     expect(m.ordens.v1).toEqual(gravado);
   });
+});
+
+test('P336: 409 e a releitura também falha: a mensagem diz que os movimentos ainda não gravados foram desfeitos', async ({
+  page,
+}) => {
+  const { m } = await abrirRoteiro(page);
+  const liberar = m.segurar(GRAVAR_ORDEM);
+  for (let i = 0; i < 2; i++) await subir(page, 'cafe', DIA).click();
+  m.ordens.v1 = { [DIA]: { itens: ['museu', 'praca', 'jantar', 'cafe'], rev: 1 } };
+  m.regra(LER_ORDEM, null, 'resposta', 9);
+  liberar();
+  await expect(erro(page)).toContainText(/ainda não.*desfeit|desfeit.*ainda não/is);
+  await naOrdem(page, DIA, INICIAL);
+  expect(await m.contarEnviadosDepois(GRAVAR_ORDEM), 'o segundo movimento não sai').toBe(1);
 });
 
 test.describe('C8: teclado', () => {

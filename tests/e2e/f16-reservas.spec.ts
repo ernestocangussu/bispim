@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { LISTA, simularF03, TIPOS_RESERVA, type MundoF03, type Ponta } from './f03-tela-apoio';
-import { LER } from './f10-apoio';
+import { LER, LER_ORDEM } from './f10-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
@@ -631,9 +631,9 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reser
   await irParaGrupo(page);
   await expect.poll(() => m.contar(/^GET .*\/convites$/)).toBe(1);
   expect(
-    [await m.contarEnviadosDepois(VIAGENS), m.contarEnviados(LISTA), m.contarEnviados(LER)],
-    'trocar de aba não relê a lista, as reservas nem os lugares',
-  ).toEqual([1, 1, 1]);
+    [await m.contarEnviadosDepois(VIAGENS), ...[LISTA, LER, LER_ORDEM].map((c) => m.contarEnviados(c))],
+    'trocar de aba não relê a lista, as reservas, os lugares nem a ordem',
+  ).toEqual([1, 1, 1, 1]);
 });
 
 test('Esclarecimento 4: no computador, a seção Reservas não muda: por dia, com editar e excluir, sem filtros nem detalhe', async ({

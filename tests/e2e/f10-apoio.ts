@@ -61,7 +61,14 @@ export class MundoF10 extends MundoF03 {
   lugar(
     v: ViagemSim,
     autor: Pessoa,
-    o: { id?: string; nome?: string; mapsLink?: string; dias?: string[]; tipoLugar?: TipoSim } = {},
+    o: {
+      id?: string;
+      nome?: string;
+      mapsLink?: string;
+      dias?: string[];
+      tipoLugar?: TipoSim;
+      pontoAproximado?: { lat: number; lng: number };
+    } = {},
   ) {
     const mapsLink = o.mapsLink ?? barra(`0x${(this.lugares.length + 0x100).toString(16)}:0x9`);
     const lido = lidoDe(aberto(mapsLink)) as LidoDoLink;
@@ -74,7 +81,7 @@ export class MundoF10 extends MundoF03 {
       ...lido,
       chave: chaveSim(mapsLink, lido),
       dias: [...(o.dias ?? [])].sort(),
-      pontoAproximado: null,
+      pontoAproximado: o.pontoAproximado ?? null,
       tipoLugar: o.tipoLugar ?? null,
     };
     this.lugares.push(l);

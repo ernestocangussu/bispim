@@ -47,7 +47,7 @@ test('C2/C7 de ponta a ponta: arrastar e mover ficam depois de recarregar; na ou
   const lugar = (nome: string, mapsLink: string) =>
     pedir(page, 'POST', `/api/viagens/${viagem}/lugares`, { nome, mapsLink, dias: [D(8)] });
   const [jantar, museu] = [await reserva('Jantar', '20:00'), await reserva('Museu', '10:00')];
-  const farol = await lugar('Farol', barra('0xd1:0x1'));
+  const farol = await lugar('Farol', barra('0xd1:0x1', 'Farol', 12.3556, -45.6789));
   const praca = await lugar('Praça', PINO_SOLTO);
 
   await page.goto(`/admin/viagens/${viagem}`);
@@ -77,4 +77,20 @@ test('C2/C7 de ponta a ponta: arrastar e mover ficam depois de recarregar; na ou
   await expect(outra.getByTestId('erro')).toContainText(/mudou/i);
   await page.reload();
   await naOrdem(page, D(8), `${farol} ${museu} ${praca} ${jantar}`);
+
+  // P334 e C14: o iPhone, com a mesma API, mostra a mesma ordem e os mesmos trechos. Só o farol fica longe dos outros.
+  const trechos = (p: Page) =>
+    p
+      .locator(`[data-testid^="trecho-${D(8)}-"]`)
+      .evaluateAll((es) =>
+        es.map((e) => [e.getAttribute('data-testid'), e.getAttribute('href'), e.textContent.trim()]),
+      );
+  await expect.poll(async () => (await trechos(page)).length).toBe(1);
+  const noComputador = await trechos(page);
+  expect(noComputador[0]![2]).toContain('cerca de 20 min a pé');
+  await esperarLeitura(outra);
+  await outra.setViewportSize({ width: 393, height: 852 });
+  await outra.goto(`/viagens/${viagem}`);
+  await naOrdem(outra, D(8), `${farol} ${museu} ${praca} ${jantar}`);
+  await expect.poll(() => trechos(outra)).toEqual(noComputador);
 });
