@@ -133,6 +133,46 @@ export function useTrava(aoTerminar?: () => void) {
   return { ocupado, rodar, vivo };
 }
 
+/**
+ * Para a conferência que mostra uma mensagem ao sair de um campo: chame o que ela devolve no `onBlur`. Se a pessoa saiu
+ * clicando, `conferir` só roda depois do clique: a mensagem empurra o que está embaixo, e o botão apertado sairia do
+ * lugar antes de o clique terminar.
+ */
+export function useAoSairDoCampo(conferir: () => void) {
+  const atual = useRef(conferir);
+  const apertado = useRef(false);
+  const pendente = useRef(false);
+  useEffect(() => {
+    atual.current = conferir;
+  });
+  useEffect(() => {
+    const apertar = () => {
+      apertado.current = true;
+    };
+    // O clique vem logo depois de soltar, antes do setTimeout.
+    const soltar = () => {
+      setTimeout(() => {
+        apertado.current = false;
+        if (!pendente.current) return;
+        pendente.current = false;
+        atual.current();
+      });
+    };
+    window.addEventListener('pointerdown', apertar, true);
+    window.addEventListener('pointerup', soltar, true);
+    window.addEventListener('pointercancel', soltar, true);
+    return () => {
+      window.removeEventListener('pointerdown', apertar, true);
+      window.removeEventListener('pointerup', soltar, true);
+      window.removeEventListener('pointercancel', soltar, true);
+    };
+  }, []);
+  return useCallback(() => {
+    if (apertado.current) pendente.current = true;
+    else atual.current();
+  }, []);
+}
+
 interface PropsBotao extends ComponentProps<'button'> {
   /** `cheio`: a ação principal da tela; `suave`: as outras; `perigo`: a que apaga ou tira; `texto`: sem fundo; `linha`: linha de um bloco. */
   tipo?: 'linha' | 'cheio' | 'suave' | 'perigo' | 'perigo-cheio' | 'texto';
@@ -278,6 +318,18 @@ interface CampoProps {
   aoTeclar?: (e: KeyboardEvent<HTMLInputElement>) => void;
   /** Outros atributos do campo (nome, dica, preenchimento automático). */
   extras?: ComponentProps<'input'>;
+}
+
+/** Mensagem embaixo do campo; o `id` vai no `aria-describedby` dele. Sem mensagem, nada. */
+export function ErroDoCampo({ id, testid, mensagem }: { id: string; testid: string; mensagem: string | null }) {
+  if (!mensagem) return null;
+  return (
+    <div className="notas-do-campo">
+      <p id={id} role="alert" data-testid={testid} className="erro-do-campo">
+        {mensagem}
+      </p>
+    </div>
+  );
 }
 
 /** Campo de texto com o rótulo em cima. */

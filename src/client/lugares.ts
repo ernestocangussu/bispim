@@ -1,5 +1,6 @@
 // Contas dos lugares (F10), sem tela.
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
+import type { Periodo } from '../shared/datas-da-viagem';
 import { textos } from '../shared/textos';
 import type { Lugar } from './api';
 import { diaEMesCurto } from './datas';
@@ -26,10 +27,7 @@ export const blocoDe = (dia: string | null | undefined) => dia ?? 'para-visitar'
 export const ondeEsta = (dias: string[]): string =>
   dias.length === 0 ? textos.lugares.paraVisitar : textos.lugares.dias(dias.map(diaEMesCurto));
 
-export interface Periodo {
-  dataInicio: string;
-  dataFim: string;
-}
+export type { Periodo };
 
 export const foraDaViagem = (dia: string, v: Periodo) => dia < v.dataInicio || dia > v.dataFim;
 

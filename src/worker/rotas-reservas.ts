@@ -41,6 +41,8 @@ const STATUS = {
   nao_encontrado: 404,
   sem_permissao: 403,
   datas_invalidas: 400,
+  inicio_fora_da_viagem: 400,
+  fim_fora_da_viagem: 400,
   pessoas_invalidas: 400,
   link_obrigatorio: 400,
   link_nao_usado: 400,

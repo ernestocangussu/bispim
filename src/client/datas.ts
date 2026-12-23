@@ -1,4 +1,5 @@
 // Datas de viagem são texto AAAA-MM-DD, sem fuso: só se comparam e se formatam como texto.
+import type { DatasDaReserva } from '../shared/datas-da-viagem';
 import { diaTodo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import type { Reserva, ResumoViagem } from './api';
@@ -58,6 +59,13 @@ export function periodoPorExtenso(inicio: string, fim: string): string {
   if (i.ano !== f.ano) return periodo(comAno(primeiro, i.ano), ultimo);
   return periodo(i.mes === f.mes ? String(i.dia) : primeiro, ultimo);
 }
+
+/** As datas da reserva, para conferir com as da viagem (I09). */
+export const datasDaReserva = (r: Pick<Reserva, 'tipo' | 'inicio' | 'fim'>): DatasDaReserva => ({
+  tipo: r.tipo,
+  inicio: r.inicio.local,
+  fim: r.fim?.local ?? null,
+});
 
 /** Minutos (mais de zero) como "45 min", "2 h", "11 h 15 min". */
 function horasEMinutos(total: number): string {

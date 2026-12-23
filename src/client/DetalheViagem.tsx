@@ -396,6 +396,13 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     }
   }
 
+  /** Relê a viagem para uma seção que descobriu que ela mudou; null se não deu. */
+  async function relerViagem(): Promise<Viagem | null> {
+    let lida: Viagem | null = null;
+    await reler((nova) => (lida = nova));
+    return lida;
+  }
+
   function atualizar() {
     void rodar(async () => {
       erro(null);
@@ -833,6 +840,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
               aoPerderViagem={() => {
                 void reler();
               }}
+              viagem={v}
+              relerViagem={relerViagem}
             />
           </div>
           <div hidden={secao !== 'lugares'}>
@@ -846,11 +855,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
                 void reler();
               }}
               viagem={v}
-              relerViagem={async () => {
-                let lida: Viagem | null = null;
-                await reler((nova) => (lida = nova));
-                return lida;
-              }}
+              relerViagem={relerViagem}
             />
           </div>
         </>

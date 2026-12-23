@@ -129,6 +129,9 @@ export const textos = {
     // Edição simultânea (F17, PR 3): nada foi gravado.
     reserva_mudou: 'Esta reserva mudou desde que você abriu. Seu texto continua aqui',
     telefone_invalido: 'Digite o telefone só com números (de 6 a 15), espaço, +, parênteses, hífen ou ponto.',
+    // Datas presas à viagem (I09): só quando a releitura da viagem falha; senão, a mensagem do campo diz as datas.
+    inicio_fora_da_viagem: 'O início está fora das datas da viagem.',
+    fim_fora_da_viagem: 'O fim passa das datas da viagem.',
     // Lugares (F10).
     dia_invalido: 'Um dos dias não é válido. Escolha até 60 dias, sem repetir.',
     dia_fora_da_viagem: 'Um dos dias está fora das datas da viagem.',
@@ -432,6 +435,10 @@ export const textos = {
       dataInvalida: 'A data ou a hora não é válida.',
       fusoInvalido: 'Escolha um fuso da lista.',
       fimAntes: 'O fim não pode ser antes do início.',
+      // Datas presas à viagem (I09), já formatadas.
+      inicioFora: (inicio: string, fim: string) => `Escolha um dia da viagem: de ${inicio} a ${fim}.`,
+      fimFora: (ultimo: string) => `O fim pode ser até ${ultimo}, o último dia da viagem.`,
+      fimForaNoTransporte: (ultimo: string) => `O fim pode ser até ${ultimo}, um dia depois do fim da viagem.`,
       longo: (campo: string, max: number) => `${campo}: no máximo ${max} caracteres.`,
       // Busca do voo pelo código e pela data (F17).
       voo: {
