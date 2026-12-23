@@ -380,6 +380,38 @@ test('C6: para cima, pela alça e pelo título, sobe no máximo 16 px, sem vão 
   }
 });
 
+for (const [nome, abrir, ondes] of [
+  // Esclarecimento da spec: conteúdo que cabe inteiro, puxado para cima, tem a mesma resistência.
+  [FOLHAS[0].nome, FOLHAS[0].abrir, ['conteúdo']],
+  [FOLHAS[1].nome, FOLHAS[1].abrir, ['alça', 'título']],
+  [FOLHAS[2].nome, FOLHAS[2].abrir, ['alça', 'título']],
+] as const)
+  for (const onde of ondes)
+    test(`C6: ${nome}: para cima, por ${onde}, sobe no máximo 16 px, sem vão no pé da tela, e volta`, async ({
+      page,
+    }) => {
+      await montar(page);
+      const alvo = await abrir(page);
+      const t = await topo(alvo);
+      const d = await Dedo.em(page);
+      const pe = async () => (await cor(page, { x: 2, y: 812, width: 6, height: 40 })).minimo;
+      const antes = await pe();
+      const ponto = {
+        alça: () => naAlca(alvo),
+        título: () => meio(alvo.locator('h2')),
+        conteúdo: () => meio(alvo.locator('h3').first()),
+      }[onde];
+      await d.desce(...(await ponto()));
+      await d.anda(0, -220);
+      const subiu = t - (await topo(alvo));
+      expect(subiu, 'sobe').toBeGreaterThan(4);
+      expect(subiu, 'teto').toBeLessThanOrEqual(16);
+      const escureceu = Math.max(...(await pe()).map((c, i) => antes[i]! - c));
+      expect(escureceu, 'sem vão no pé (quanto a linha mais escura difere da folha)').toBeLessThanOrEqual(3);
+      await d.sobe();
+      await voltou(alvo, t);
+    });
+
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C7: quando não pode fechar', () => {
   test('C7: com uma ação em curso, desce no máximo 48 px e volta; o deslize rápido também não fecha', async ({
