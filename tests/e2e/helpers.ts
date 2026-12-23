@@ -100,6 +100,56 @@ export async function estourarLimite(page: Page): Promise<number[]> {
   return status;
 }
 
+/** Por navegador: se o campo de data começa pelo dia. */
+const diaPrimeiro = new WeakMap<Browser, Promise<boolean>>();
+
+/**
+ * Descobre a ordem das partes do campo de data. No Chromium ela segue o idioma do sistema, e não o `locale` do contexto:
+ * dia/mês num Mac em português, mês/dia no CI. A sonda usa um contexto à parte, para não tocar na página testada: seta
+ * para cima em 01/01/2027 muda a primeira parte.
+ */
+async function sondarDiaPrimeiro(browser: Browser): Promise<boolean> {
+  const contexto = await browser.newContext({ locale: 'pt-BR' });
+  try {
+    const sonda = await contexto.newPage();
+    await sonda.setContent('<input type="date" value="2027-01-01">');
+    await sonda.locator('input').focus();
+    await sonda.keyboard.press('ArrowUp');
+    const data = await sonda.locator('input').inputValue();
+    if (data === '2027-01-02') return true;
+    if (data === '2027-02-01') return false;
+    throw new Error(`Ordem do campo de data não reconhecida: a seta para cima em 2027-01-01 deu "${data}".`);
+  } finally {
+    await contexto.close();
+  }
+}
+
+/**
+ * Digita, no teclado, o dia e o mês (dois algarismos cada) no campo de data que está com o foco, na ordem dele, e deixa o
+ * foco no ano. O Chromium passa sozinho depois do segundo algarismo, e um Tab pularia uma parte; no WebKit, só o Tab
+ * passa, e o dia vem primeiro.
+ */
+export async function digitarDiaEMes(page: Page, dia: string, mes: string): Promise<void> {
+  const browser = page.context().browser()!;
+  if (browser.browserType().name() === 'webkit') {
+    for (const parte of [dia, mes]) {
+      await page.keyboard.type(parte);
+      await page.keyboard.press('Tab');
+    }
+    return;
+  }
+  let ordem = diaPrimeiro.get(browser);
+  if (!ordem) diaPrimeiro.set(browser, (ordem = sondarDiaPrimeiro(browser)));
+  for (const parte of (await ordem) ? [dia, mes] : [mes, dia]) await page.keyboard.type(parte);
+}
+
+/** Digita a data (AAAA-MM-DD) no campo de data que está com o foco. */
+export async function digitarData(page: Page, data: string): Promise<void> {
+  const [ano, mes, dia] = data.split('-') as [string, string, string];
+  await digitarDiaEMes(page, dia, mes);
+  await page.keyboard.type(ano);
+}
+
 export interface Convite {
   /** Link completo (impresso pelo comando, ou montado pelo teste). */
   link: string;

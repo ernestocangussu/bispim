@@ -4,7 +4,7 @@ import { abrirConta, abrirLista, abrirSairDaViagem, irParaGrupo } from './f16-na
 
 // F14, C28 (P64): a aba antiga, que mostra a Ana, depois que outra aba do mesmo navegador trocou a sessão para a Bia.
 // Os percursos valem para o servidor de verdade (f14-conta-esperada.passkey.spec.ts) e para a API simulada nos perfis
-// WebKit (f14-conta-esperada.spec.ts). Nenhum percurso recarrega a aba A: a troca precisa aparecer sozinha.
+// iphone-pro (WebKit) e desktop (Chromium) (f14-conta-esperada.spec.ts). Nenhum percurso recarrega a aba A: a troca precisa aparecer sozinha.
 
 /** Pedidos ("MÉTODO /caminho") que conferem a conta esperada (spec, API, "Conta esperada"; `consultar` só com sessão, P69). */
 export const COM_CONTA =

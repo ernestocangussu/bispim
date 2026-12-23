@@ -1,8 +1,8 @@
 import { percorrerNoTeclado } from './f10-apoio';
 import { test } from './helpers';
 
-// F10, C13: Lugares só com o teclado, com 1280 px e com 899 px (barra lateral atrás de um botão), no Chromium. No WebKit:
-// f10-teclado.spec.ts. API simulada (o nome .passkey só escolhe o projeto do Chromium).
+// F10, C13: Lugares só com o teclado, com 1280 px e com 899 px (barra lateral atrás de um botão), no Chromium. No perfil
+// desktop: f10-teclado.spec.ts. API simulada (o nome .passkey só escolhe o projeto do Chromium).
 
 test.use({ serviceWorkers: 'block' });
 

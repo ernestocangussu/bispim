@@ -28,7 +28,7 @@ import { irEVoltar } from './f16-apoio';
 import { esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
-// F10, PR 1, telas do computador com a API simulada (WebKit): os caminhos principais e o que só existe na tela (mensagens,
+// F10, PR 1, telas do computador com a API simulada (perfil desktop, Chromium): os caminhos principais e o que só existe na tela (mensagens,
 // foco, formulário e diálogos). Regra e cálculo: tests/scripts/f10-lugares.test.ts e tests/unit/f10-lugares.test.ts.
 // Sessão e conta trocada: f10-sessao.spec.ts; teclado: f10-teclado*.spec.ts; 899 px: f10-largura.spec.ts; o simulado
 // contra a API de verdade: f10-contrato.passkey.spec.ts.

@@ -18,7 +18,7 @@ import {
   visor,
 } from './f16-anexos-apoio';
 import { irEVoltar } from './f16-apoio';
-import { esperarParada } from './f16-navegar';
+import { esperarParada, voltarALista } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F16, PR 2b: abrir anexos no iPhone (C21, C23 e esclarecimentos 3 a 9). API simulada, com os arquivos, a política de
@@ -356,17 +356,41 @@ test.describe('Fechar e cancelar', () => {
     expect(await semRecarregar(page)).toBe(true);
   });
 
-  test('Esclarecimento 9: sair da tela de uma vez, com o visor aberto, não deixa visor, detalhe nem leitor', async ({
+  test('Esclarecimentos 5 e 9: voltar dois passos com o visor aberto fecha só o visor; o salto seguinte vai à lista, sem deixar visor, detalhe nem leitor', async ({
     page,
   }) => {
     const { botao } = await comAnexos(page, { 'um.pdf': pdf() });
+    // Lista → viagem → detalhe, tudo dentro do app: com o detalhe na primeira visita, dois passos para trás sairiam do
+    // app (about:blank), onde nada poderia sobrar.
+    await page.getByTestId('fechar-detalhe').click();
+    await expect(detalhe(page)).toHaveCount(0);
+    await voltarALista(page);
+    await page.getByTestId('viagem-praia').click();
+    await expect(page).toHaveURL(/\/viagens\/praia$/);
+    await abrirDetalhe(page);
     await botao('um.pdf').click();
     await paginaDesenhada(page, 1);
-    await page.evaluate(() => history.go(-2));
-    await expect(visor(page)).toHaveCount(0);
+    expect(leitores(page), 'controle: o leitor está aberto').toBe(1);
+    // O setTimeout deixa o evaluate terminar antes da navegação.
+    const doisParaTras = () => page.evaluate(() => void setTimeout(() => history.go(-2)));
+    const nadaDoAnexo = async (onde: string) => {
+      await expect(visor(page), onde).toHaveCount(0);
+      await expect.poll(() => leitores(page), `${onde}: leitor encerrado`).toBe(0);
+      expect(
+        await page.evaluate(() => document.querySelectorAll('canvas, img[src^="blob:"]').length),
+        `${onde}: restos do anexo`,
+      ).toBe(0);
+    };
+    // Voltar com o visor aberto fecha só o visor (esclarecimento 5), também num salto de dois.
+    await doisParaTras();
+    await voltouAoDetalhe(page, botao('um.pdf'), 'primeiro salto');
+    await nadaDoAnexo('primeiro salto');
+    await doisParaTras();
+    await expect(page).toHaveURL(/:\d+\/$/);
+    await expect(page.getByTestId('viagem-praia')).toBeVisible();
     await expect(detalhe(page)).toHaveCount(0);
-    await expect.poll(() => leitores(page)).toBe(0);
-    expect(await page.evaluate(() => document.querySelectorAll('canvas, img[src^="blob:"]').length)).toBe(0);
+    await nadaDoAnexo('na lista');
+    expect(await semRecarregar(page), 'sem recarregar').toBe(true);
   });
 
   test('Esclarecimento 9: o endereço blob da imagem é liberado ao fechar', async ({ page }) => {

@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { CRIAR, EDITAR, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
 import { abrirEdicao } from './f16-navegar';
-import { expect, test } from './helpers';
+import { digitarData, digitarDiaEMes, expect, test } from './helpers';
 
 // I09, telas de /admin (só no computador), com a API simulada: o que só existe na tela. C1 e C2 (fim da viagem no campo),
 // C5 (min e max, troca de tipo), C9 (marca na lista), C10 (viagem mudou com o formulário aberto), C11 (buscar voo) e
@@ -47,15 +47,10 @@ async function novaReserva(page: Page, tipo: string) {
   await campo(page, 'titulo').fill('Meu título');
 }
 
-/** Digita dia, mês e ano no teclado (Tab entre eles, exigido pelo WebKit) e confere que o campo recebeu a data. */
+/** Digita dia, mês e ano no teclado e confere que o campo recebeu a data. */
 async function digitar(page: Page, nome: string, data: string) {
-  const [ano, mes, dia] = data.split('-') as [string, string, string];
   await campo(page, nome).focus();
-  await page.keyboard.type(dia);
-  await page.keyboard.press('Tab');
-  await page.keyboard.type(mes);
-  await page.keyboard.press('Tab');
-  await page.keyboard.type(ano);
+  await digitarData(page, data);
   await expect(campo(page, nome), 'a digitação chegou ao campo').toHaveValue(data);
 }
 /** A mensagem está no campo: visível, com role="alert" e ligada por aria-describedby. */
@@ -163,10 +158,7 @@ test.describe('C14: teclado', () => {
     const m = await abrir(page);
     await novaReserva(page, 'voo');
     await campo(page, 'inicio-data').focus();
-    await page.keyboard.type('09');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('01');
-    await page.keyboard.press('Tab');
+    await digitarDiaEMes(page, '09', '01');
     const vistos: string[] = [];
     for (const algarismo of '2027') {
       await page.keyboard.type(algarismo);

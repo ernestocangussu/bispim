@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
 import { DATA_FIXA_MS, lerHojeDoMac, lerSemDataFixa, relogioDoNavegador } from './i01-data';
 
-// I01, C28: o relógio do navegador dos testes, nos dois motores. Chamado por i01-data.spec.ts (WebKit: iPhone e
-// computador) e i01-data.passkey.spec.ts (Chromium, onde os testes com passkey criam o próprio contexto).
+// I01, C28: o relógio do navegador dos testes, nos dois motores. Chamado por i01-data.spec.ts (iPhone no
+// WebKit e computador no Chromium) e i01-data.passkey.spec.ts (Chromium, onde os testes com passkey criam o próprio contexto).
 // O que o navegador tem de ver depende das variáveis do processo, para o mesmo teste valer nas três rodadas:
 //   sem variável ou só E2E_HOJE_DO_MAC: a data fixa;
 //   E2E_SEM_DATA_FIXA=1 com E2E_HOJE_DO_MAC: o dia simulado do Mac (controle do C27: a simulação pega).

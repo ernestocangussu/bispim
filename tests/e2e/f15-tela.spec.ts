@@ -15,7 +15,7 @@ import { expect, test } from './helpers';
 import { conferirFaixa, ORIGEM_TESTE, TEM_SERVIDOR_TESTE } from './i01-apoio';
 import { abrirConta, esperarParada } from './f16-navegar';
 
-// F15 nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada: textos, medidas e mensagens.
+// F15 nos perfis iphone-pro (WebKit) e desktop (Chromium), com a API simulada: textos, medidas e mensagens.
 // O fluxo de verdade, com passkey e banco, está em f15-recuperacao.passkey.spec.ts (Chromium) e em tests/unit.
 
 // Um service worker poderia atender as requisições sem passar pelo page.route.
@@ -41,8 +41,20 @@ test.describe('Telas: medidas', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       for (const id of [...estado.textos, ...estado.controles]) {
         const e = page.getByTestId(id);
-        await e.scrollIntoViewIfNeeded();
-        await expect(e, id).toBeInViewport({ ratio: 1 });
+        if (id === 'status') {
+          // Só para o leitor de tela: recortado por inteiro, não há o que ver. O Chromium dá a ele proporção visível 0, e o
+          // WebKit, 1. Confere que está lá, com o texto, e recortado: se voltar a ser visto, o teste falha.
+          await expect(e).toHaveAttribute('role', 'status');
+          await expect(e).toHaveText(/^(Sem sessão|Conectado como .+)$/);
+          const recorte = await e.evaluate((x) => {
+            const c = getComputedStyle(x);
+            return `${c.clipPath} | ${c.clip} | ${c.position}`;
+          });
+          expect(recorte, 'status recortado').toMatch(/inset\(50%\)|rect\(0px, 0px, 0px, 0px\)/);
+        } else {
+          await e.scrollIntoViewIfNeeded();
+          await expect(e, id).toBeInViewport({ ratio: 1 });
+        }
         // As letras, e não só a caixa, ficam dentro da tela; e nada é cortado com reticências.
         const letras = await e.evaluate((x) => {
           const r = document.createRange();

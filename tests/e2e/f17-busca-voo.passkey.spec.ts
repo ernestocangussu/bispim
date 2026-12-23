@@ -4,7 +4,7 @@ import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_B
 // F17, PR 2, de ponta a ponta: a tela do computador busca o voo no servidor de verdade (wrangler dev, e2e:server),
 // que consulta a AeroDataBox falsa (aerodatabox-falso.ts, na 8790). Chromium com passkey virtual, porque o servidor de
 // verdade exige sessão. Cobre C9, C10, C13 (pela tela) e C15 (atribuição no formulário). Regra e cálculo, sem tela:
-// tests/unit/f17-busca-voo.test.ts. Mensagens de erro de cada caso e o detalhe: f17-busca-voo.spec.ts (WebKit).
+// tests/unit/f17-busca-voo.test.ts. Mensagens de erro de cada caso e o detalhe: f17-busca-voo.spec.ts (API simulada).
 
 test.skip(!TEM_BANCO, 'precisa dos servidores locais (app e AeroDataBox falsa)');
 

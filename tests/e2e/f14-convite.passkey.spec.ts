@@ -46,7 +46,7 @@ import { abrirConta, abrirLista } from './f16-navegar';
 
 // F14, entrada por convite de viagem, pela tela, no Chromium com o servidor e o banco de verdade.
 // Testes de caixa-preta escritos pela spec (C5–C8, C11, C13, C15, C24, B1, B2, B5 e "O que muda na F02").
-// As variações de tela com a API simulada (WebKit, 3 perfis) estão em f14-convite.spec.ts.
+// As variações de tela com a API simulada (iphone-pro (WebKit) e desktop (Chromium)) estão em f14-convite.spec.ts.
 
 test.skip(!TEM_BANCO, 'lê o banco local dos testes');
 test.describe.configure({ timeout: 120_000 });

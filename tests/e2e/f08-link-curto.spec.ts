@@ -5,7 +5,7 @@ import { recuperacaoSimulada } from './f16-apoio';
 import { contrastes } from './f16-contraste';
 import { expect, test } from './helpers';
 
-// F08, PR 2, telas com a API simulada (WebKit): o link do botão Compartilhar no formulário do computador (C11 a C14, C19
+// F08, PR 2, telas com a API simulada (iphone-pro (WebKit) e desktop (Chromium)): o link do botão Compartilhar no formulário do computador (C11 a C14, C19
 // a C23) e "Como chegar" de um lugar da busca no iPhone (C12). POST /api/maps/link-longo é respondido aqui, no formato da
 // spec. Regra e cálculo: tests/scripts/f08-rota-maps.test.ts e tests/unit/f08-link-curto.test.ts; de ponta a ponta, com o
 // encurtador falso: f08-link-curto.passkey.spec.ts. Lugares públicos.
