@@ -3,7 +3,8 @@ import { ESTADOS_F15 } from './f15-apoio';
 import { expect, test } from './helpers';
 import { ESTADOS, ORIGEM_TESTE, TEM_SERVIDOR_TESTE } from './i01-apoio';
 
-// F14, C26: cabeçalhos servidos de verdade e telas atuais sem nada bloqueado, no WebKit.
+// F14, C26: cabeçalhos servidos de verdade e telas atuais sem nada bloqueado, nos perfis
+// iphone-pro (WebKit) e desktop (Chromium).
 // Com o service worker e passkey de verdade: f14-cabecalhos.passkey.spec.ts (Chromium).
 
 const lerCsp = (csp: string) =>
@@ -56,7 +57,8 @@ test('C26: páginas e arquivos levam CSP, no-referrer e nosniff; a API leva nosn
 });
 
 test('C14/C26: no WebKit, com no-referrer, a escrita feita pela página leva a origem certa', async ({ page }, info) => {
-  test.skip(info.project.name !== 'desktop', 'não depende do tamanho da tela');
+  // Só no iPhone, que é o WebKit. No Chromium, a escrita pela página está nos testes .passkey.spec.ts.
+  test.skip(info.project.name !== 'iphone-pro', 'confere o motor do iPhone; não depende do tamanho da tela');
   await page.goto('/');
   const r = await page.evaluate(async () => {
     const resposta = await fetch('/api/convites/consultar', {

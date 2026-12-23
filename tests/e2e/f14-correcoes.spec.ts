@@ -38,7 +38,7 @@ import {
   naBarra,
 } from './f16-navegar';
 
-// F14, telas: defeitos já corrigidos, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
+// F14, telas: defeitos já corrigidos, nos perfis iphone-pro (WebKit) e desktop (Chromium), com a API simulada.
 // Cada teste fixa um comportamento para o defeito não voltar. Spec: F14 (Telas, API, B5, B5a, B5b) e F15 (B2).
 
 // Um service worker poderia atender as requisições sem passar pelo page.route.

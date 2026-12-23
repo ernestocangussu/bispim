@@ -3,8 +3,8 @@ import path from 'node:path';
 import { expect, test } from './helpers';
 import { conferirFaixa, ESTADOS, ORIGEM_TESTE, sobreposicoes, TEM_SERVIDOR_TESTE } from './i01-apoio';
 
-// I01, C7 e C8 nos perfis WebKit. Produção: 8787 (baseURL). Ambiente de teste: 8788.
-// No WebKit do Playwright a área segura vale 0; a emulada fica em i01-faixa.passkey.spec.ts (Chromium).
+// I01, C7 e C8 nos perfis iphone-pro (WebKit) e desktop (Chromium). Produção: 8787 (baseURL). Ambiente de teste: 8788.
+// Aqui a área segura vale 0; a emulada fica em i01-faixa.passkey.spec.ts (Chromium).
 
 // Um service worker poderia atender as requisições sem passar pelo page.route.
 test.use({ serviceWorkers: 'block' });

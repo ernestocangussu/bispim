@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './helpers';
+import { digitarData, expect, test } from './helpers';
 import { painel, SEM_CONEXAO, SEM_REDE, type Pessoa, type ViagemSim } from './f14-tela-apoio';
 import {
   APAGAR_ANEXO,
@@ -19,7 +19,7 @@ import {
   type ReservaSim,
 } from './f03-tela-apoio';
 
-// F03, telas (C17, C18, C19 e casos de borda da tela), nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a
+// F03, telas (C17, C18, C19 e casos de borda da tela), nos perfis iphone-pro (WebKit) e desktop (Chromium), com a
 // API simulada (o WebKit do Playwright não simula passkey). O envio e o download contra o servidor de verdade estão em
 // f03-anexos.passkey.spec.ts; a API em si, em tests/unit/f03-*.
 
@@ -693,13 +693,10 @@ test.describe('C19: só com o teclado', () => {
     await expect(page.getByTestId('form-reserva')).toBeVisible();
     await tabAte(page, 'campo-titulo');
     await page.keyboard.type('Barco');
-    // Data e hora pelos campos nativos: no WebKit, cada parte (dia, mês, ano) é um passo do Tab.
+    // Data pelo campo nativo, digitada parte por parte (dia, mês, ano).
     await tabAte(page, 'campo-inicio-data');
-    await page.keyboard.type('15');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('01');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('2027');
+    await digitarData(page, '2027-01-15');
+    await expect(page.getByTestId('campo-inicio-data'), 'a digitação chegou ao campo').toHaveValue('2027-01-15');
     await tabAte(page, 'campo-inicio-fuso-busca');
     await page.keyboard.type('Lisbon');
     await expect(page.getByTestId('campo-inicio-fuso')).toHaveValue('Europe/Lisbon');

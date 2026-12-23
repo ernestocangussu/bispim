@@ -29,7 +29,7 @@ import { irEVoltar } from './f16-apoio';
 import { esperarAcaoAcabar, esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
-// F12, PR 1, telas do computador com a API simulada (WebKit): os caminhos principais e o que só existe na tela (arrastar,
+// F12, PR 1, telas do computador com a API simulada (perfil desktop, Chromium): os caminhos principais e o que só existe na tela (arrastar,
 // botões, foco, anúncio, fila e mensagens). Regra da ordem: tests/scripts/f12-ordem.test.ts; API: tests/unit/f12-ordem.test.ts;
 // 899 px: f12-largura.spec.ts; de ponta a ponta com a API de verdade: f12-roteiro.passkey.spec.ts.
 

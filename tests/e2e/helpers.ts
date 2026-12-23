@@ -100,6 +100,23 @@ export async function estourarLimite(page: Page): Promise<number[]> {
   return status;
 }
 
+/**
+ * Digita, no teclado, uma parte de dois algarismos (dia ou mês) de um campo de data com o foco e deixa o foco na parte
+ * seguinte. O Chromium passa sozinho depois do segundo algarismo, e um Tab pularia uma parte; no WebKit, só o Tab passa.
+ */
+export async function digitarParteDaData(page: Page, parte: string): Promise<void> {
+  await page.keyboard.type(parte);
+  if (page.context().browser()?.browserType().name() === 'webkit') await page.keyboard.press('Tab');
+}
+
+/** Digita a data (AAAA-MM-DD), na ordem dia, mês e ano, no campo de data que está com o foco. */
+export async function digitarData(page: Page, data: string): Promise<void> {
+  const [ano, mes, dia] = data.split('-') as [string, string, string];
+  await digitarParteDaData(page, dia);
+  await digitarParteDaData(page, mes);
+  await page.keyboard.type(ano);
+}
+
 export interface Convite {
   /** Link completo (impresso pelo comando, ou montado pelo teste). */
   link: string;

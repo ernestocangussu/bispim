@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers';
 import { abrirConta } from './f16-navegar';
 
-// F00 C12 nos perfis WebKit (iphone-pro, iphone-pro-max, desktop). O WebKit do Playwright não simula passkey;
+// F00 C12 nos perfis iphone-pro (WebKit) e desktop (Chromium). O WebKit do Playwright não simula passkey;
 // por isso as respostas da API são simuladas. O fluxo real está em f00-rotas.passkey.spec.ts (Chromium).
 
 // Um service worker poderia atender as requisições sem passar pelo page.route.

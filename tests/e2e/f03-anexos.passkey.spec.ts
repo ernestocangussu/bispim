@@ -5,7 +5,7 @@ import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, sql, 
 
 // F03, de ponta a ponta contra o servidor de verdade (wrangler dev, D1 e KV locais), no Chromium com passkey virtual:
 // reserva criada pela tela, anexo enviado pela tela (XMLHttpRequest de verdade, corpo em fluxo até o KV), baixado
-// pela tela por duas pessoas e apagado. O XHR simulado dos testes WebKit (f03-tela.spec.ts) não cobre este caminho.
+// pela tela por duas pessoas e apagado. O XHR simulado dos testes com a API simulada (f03-tela.spec.ts) não cobre este caminho.
 
 test.skip(!TEM_BANCO, 'precisa do banco local dos testes (convites do reservatório e leitura do D1)');
 

@@ -3,7 +3,7 @@ import { CRIAR, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
 import { expect, test } from './helpers';
 
-// F17, PR 2, telas com a API simulada (WebKit): o que só existe na tela e não está em f17-busca-voo.passkey.spec.ts
+// F17, PR 2, telas com a API simulada (iphone-pro (WebKit) e desktop (Chromium)): o que só existe na tela e não está em f17-busca-voo.passkey.spec.ts
 // (de ponta a ponta): a mensagem de cada erro da busca (C13, sem internet), o cartão do Pacífico (-1) e a atribuição
 // no detalhe de voo com número (C15), no iPhone e no computador. O formulário é só do computador (desktop).
 // GET /api/voos é respondido aqui, no formato da spec ({voos, fonte} ou {erro}).
