@@ -25,8 +25,9 @@ import {
   SEM_SECAO,
   subir,
 } from './f12-apoio';
+import { passkeySimulado } from './f14-correcoes-apoio';
 import { irEVoltar } from './f16-apoio';
-import { esperarAcaoAcabar, esperarLeitura } from './f16-navegar';
+import { contarPedidosApi, esperarAcaoAcabar, esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F12, PR 1, telas do computador com a API simulada (perfil desktop, Chromium): os caminhos principais e o que só existe na tela (arrastar,
@@ -353,19 +354,125 @@ test.describe('C7: falhas, resposta perdida e outra aba', () => {
     await expect(erro(page)).toHaveCount(0);
   });
 
-  test('Interface: relê a ordem como as reservas: em Atualizar e ao voltar ao app; mudança de outro aparelho aparece', async ({
+  test('Interface: relê a ordem como as reservas: em Atualizar e ao voltar ao app depois de 60 s; mudança de outro aparelho aparece', async ({
     page,
   }) => {
+    await page.clock.install({ time: new Date(`${DIA}T12:00:00Z`) });
     const { m } = await abrirRoteiro(page);
     m.ordens.v1 = { [DIA]: { itens: ['cafe', 'museu', 'jantar', 'praca'], rev: 1 } };
     await page.getByTestId('atualizar').click();
     await naOrdem(page, DIA, 'cafe museu jantar praca');
     await esperarLeitura(page);
-    const antes = [m.contarEnviados(LISTA), m.contarEnviados(LER_ORDEM)];
-    await irEVoltar(page, () => page.waitForTimeout(100));
+    const lidas = () => [LISTA, LER_ORDEM].map((c) => m.contarEnviados(c));
+    const [reservas, ordem] = lidas() as [number, number];
+    const fora = (s: number) => irEVoltar(page, () => page.clock.fastForward(s * 1000));
+    m.ordens.v1 = { [DIA]: { itens: ['museu', 'praca', 'jantar', 'cafe'], rev: 2 } };
+    // Antes de 60 s da última leitura, voltar não relê (C38 da F16).
+    await fora(30);
     await m.contarEnviadosDepois(LER_ORDEM);
-    const [reservas, ordem] = [m.contarEnviados(LISTA) - antes[0]!, m.contarEnviados(LER_ORDEM) - antes[1]!];
-    expect(ordem > 0, `ao voltar: ${reservas} leituras de reservas e ${ordem} da ordem`).toBe(reservas > 0);
+    expect(lidas(), 'antes de 60 s').toEqual([reservas, ordem]);
+    await naOrdem(page, DIA, 'cafe museu jantar praca');
+    await fora(31);
+    await naOrdem(page, DIA, 'museu praca jantar cafe');
+    await m.contarEnviadosDepois(LER_ORDEM);
+    expect(lidas(), 'depois de 60 s: uma leitura de cada').toEqual([reservas + 1, ordem + 1]);
+    // O próximo movimento usa a rev relida.
+    await subir(page, 'cafe', DIA).click();
+    await expect.poll(() => m.ordens.v1![DIA]).toEqual({ itens: ['museu', 'praca', 'cafe', 'jantar'], rev: 3 });
+  });
+
+  const SEGREDOS = /Museu|Jantar|Café & Pão|Praça Velha|Hotel Exemplo/;
+
+  test('C7: 401: a sessão vence antes de gravar: vai à entrada, sem nada da viagem, e a fila não sai; a mesma conta volta ao Roteiro com a ordem gravada', async ({
+    page,
+  }) => {
+    const api = contarPedidosApi(page);
+    const { m } = await abrirRoteiro(page);
+    await passkeySimulado(page, m, () => m.pessoas.get('ana')!);
+    await page.reload();
+    await naOrdem(page, DIA, INICIAL);
+    await api.esperarSemPedidos();
+    const liberar = m.segurar(GRAVAR_ORDEM);
+    for (let i = 0; i < 2; i++) await subir(page, 'cafe', DIA).click();
+    await naOrdem(page, DIA, 'cafe museu jantar praca');
+    m.eu = null;
+    liberar();
+    await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+    await expect(page.locator('body')).not.toContainText(SEGREDOS);
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM), 'o segundo movimento não sai').toBe(1);
+    await page.getByTestId('entrar').click();
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+    await expect(page).toHaveURL(new RegExp(`${ROTEIRO}$`));
+    await naOrdem(page, DIA, INICIAL);
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM), 'nem depois de entrar').toBe(1);
+    expect(m.ordens.v1?.[DIA]).toBeUndefined();
+  });
+
+  test('C6/C7: 404: a pessoa saiu da viagem em outro lugar antes de gravar: a viagem sai da tela, com mensagem, e a fila não sai', async ({
+    page,
+  }) => {
+    const { m, v } = await abrirRoteiro(page);
+    const liberar = m.segurar(GRAVAR_ORDEM);
+    for (let i = 0; i < 2; i++) await subir(page, 'cafe', DIA).click();
+    await naOrdem(page, DIA, 'cafe museu jantar praca');
+    Object.assign(v, { criadorId: 'bia', ativos: ['bia'] });
+    liberar();
+    await expect(page).toHaveURL(/\/admin$/);
+    await expect(erro(page)).toBeVisible();
+    await expect(erro(page)).not.toHaveText('');
+    await expect(page.locator('body')).not.toContainText(SEGREDOS);
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM), 'o segundo movimento não sai').toBe(1);
+    expect(m.ordens.v1?.[DIA]).toBeUndefined();
+  });
+
+  /** Dois movimentos em 8/02 e um em 9/02, com a primeira gravação presa. */
+  const filaDeDoisDias = async (page: Page) => {
+    const { m } = await abrirRoteiro(page);
+    const liberar = m.segurar(GRAVAR_ORDEM);
+    await subir(page, 'cafe', DIA).click();
+    await subir(page, 'cafe', D(9)).click();
+    await subir(page, 'praca', DIA).click();
+    await naOrdem(page, DIA, 'museu cafe praca jantar');
+    await naOrdem(page, D(9), 'cafe trem');
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM), 'um pedido por vez').toBe(1);
+    return { m, liberar };
+  };
+
+  test('Interface: fila com dois dias: grava um por vez, na ordem dos movimentos, cada dia com a sua rev', async ({
+    page,
+  }) => {
+    const { m, liberar } = await filaDeDoisDias(page);
+    liberar();
+    await expect
+      .poll(() => m.ordens.v1)
+      .toEqual({
+        [DIA]: { itens: ['museu', 'cafe', 'praca', 'jantar'], rev: 2 },
+        [D(9)]: { itens: ['cafe', 'trem'], rev: 1 },
+      });
+    expect(
+      (m.corpos(GRAVAR_ORDEM) as { itens: string[]; rev: number }[]).map((c) => [c.rev, c.itens.join(' ')]),
+    ).toEqual([
+      [0, 'museu cafe jantar praca'],
+      [0, 'cafe trem'],
+      [1, 'museu cafe praca jantar'],
+    ]);
+    await naOrdem(page, DIA, 'museu cafe praca jantar');
+    await naOrdem(page, D(9), 'cafe trem');
+    await expect(erro(page)).toHaveCount(0);
+  });
+
+  test('C7: 409 com dois dias na fila: a fila inteira é descartada, e os dois dias mostram o gravado', async ({
+    page,
+  }) => {
+    const { m, liberar } = await filaDeDoisDias(page);
+    const gravado = { [DIA]: { itens: ['praca', 'museu', 'jantar', 'cafe'], rev: 1 } };
+    m.ordens.v1 = structuredClone(gravado);
+    liberar();
+    await naOrdem(page, DIA, 'praca museu jantar cafe');
+    await naOrdem(page, D(9), 'trem cafe');
+    await expect(erro(page)).toContainText(/mudou/i);
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM)).toBe(1);
+    expect(m.ordens.v1).toEqual(gravado);
   });
 });
 

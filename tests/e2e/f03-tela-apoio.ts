@@ -368,6 +368,16 @@ export class MundoF03 extends Mundo {
     const fora = foraDaViagemSim(v, x, novo ? undefined : r);
     if (fora) return erro(400, fora);
 
+    // O link e o tipo gravados dependem do banco (F17, esclarecimento 3): ficam depois das datas e,
+    // como no servidor, antes dos campos de transporte e de "para quem" (P321).
+    if (SEM_LINK.includes(x.tipo)) {
+      if (c.mapsLink) return erro(400, 'link_nao_usado');
+      x.mapsLink = null;
+    }
+    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
+    const lido = x.mapsLink ? lidoDe(x.mapsLink) : { ponto: null, lugarMaps: null };
+    if (typeof lido === 'string') return erro(400, lido);
+
     const usados = camposDoTipoSim(x.tipo);
     for (const k of TRANSPORTE) {
       const t = k in c ? ((c[k] as string | null) ?? '').trim() : '';
@@ -380,14 +390,6 @@ export class MundoF03 extends Mundo {
       if (x.pessoas.some((id) => !v.ativos.includes(id) && !r.pessoas.includes(id)))
         return erro(400, 'pessoas_invalidas');
     }
-    // O link e o tipo gravados dependem do banco (F17, esclarecimento 3): ficam no fim.
-    if (SEM_LINK.includes(x.tipo)) {
-      if (c.mapsLink) return erro(400, 'link_nao_usado');
-      x.mapsLink = null;
-    }
-    if (!x.mapsLink && COM_LINK_OBRIGATORIO.includes(x.tipo)) return erro(400, 'link_obrigatorio');
-    const lido = x.mapsLink ? lidoDe(x.mapsLink) : { ponto: null, lugarMaps: null };
-    if (typeof lido === 'string') return erro(400, lido);
     Object.assign(x, { ponto: lido.ponto, lugarMaps: lido.lugarMaps });
     Object.assign(r, { ...x, anexos: r.anexos });
     return null;

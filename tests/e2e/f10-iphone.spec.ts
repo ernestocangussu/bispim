@@ -55,8 +55,12 @@ test('C15: o lugar aparece em cada um dos seus dias, depois das reservas; o sem 
   await expect(doDia(page, J(15))).toContainText('Café & Pão');
   expect(await lugaresEm(doDia(page, J(15)), J(15))).toEqual(['cafe']);
   expect(await lugaresEm(doDia(page, J(17)), J(17))).toEqual(['cafe', 'bar']);
-  const [r, l] = [(await reserva(dia(page, J(15)), 'museu').boundingBox())!, (await doDia(page, J(15)).boundingBox())!];
-  expect(l.y, 'os lugares depois das reservas').toBeGreaterThanOrEqual(r.y + r.height);
+  // Sem ordem gravada; com ela (F12), o lugar fica entre as reservas: f12-iphone.spec.ts.
+  const [r, l] = [
+    (await reserva(dia(page, J(15)), 'museu').boundingBox())!,
+    (await cartao(page, 'cafe', J(15)).boundingBox())!,
+  ];
+  expect(l.y, 'o lugar depois da reserva').toBeGreaterThanOrEqual(r.y + r.height);
   await expect(roteiro(page)).not.toContainText('Farol Velho');
   // Dia fora da viagem que só tem lugar.
   await expect(dia(page, J(23))).toContainText('Bar da Praia');
