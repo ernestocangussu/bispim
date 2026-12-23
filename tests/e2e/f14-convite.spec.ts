@@ -12,7 +12,7 @@ import {
 } from './f14-convite-simulado';
 import { abrirConta, abrirLista } from './f16-navegar';
 
-// F14, entrada por convite de viagem, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
+// F14, entrada por convite de viagem, nos perfis iphone-pro (WebKit) e desktop (Chromium), com a API simulada.
 // O servidor de verdade: f14-convite.passkey.spec.ts.
 
 test.use({ serviceWorkers: 'block' });

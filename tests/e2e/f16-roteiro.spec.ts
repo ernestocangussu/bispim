@@ -495,6 +495,7 @@ const foco = (page: Page) =>
 
 test('B5 no Roteiro: a reserva aberta foi excluída por outra pessoa → o detalhe fecha com a mensagem, na mesma rolagem, sem perder o foco', async ({
   page,
+  browserName,
 }) => {
   const m = await abrir(page);
   const alvo = page.getByTestId('abrir-reserva-p3');
@@ -502,6 +503,11 @@ test('B5 no Roteiro: a reserva aberta foi excluída por outra pessoa → o detal
   await page.waitForTimeout(200);
   const y = await rolagem(page);
   expect(y).toBeGreaterThan(200);
+  // O cartão logo acima do que vai sumir, à vista.
+  const vizinho = page.getByTestId('abrir-reserva-p2');
+  await expect(vizinho).toBeInViewport({ ratio: 1 });
+  const topoDoVizinho = () => vizinho.evaluate((e) => e.getBoundingClientRect().top);
+  const topo = await topoDoVizinho();
   await alvo.click();
   await expect(page.getByTestId('detalhe-reserva')).toContainText('Passeio 3');
   await irEVoltar(page, async () => {
@@ -516,7 +522,12 @@ test('B5 no Roteiro: a reserva aberta foi excluída por outra pessoa → o detal
   await esperarLeitura(page);
   // Dá tempo a um salto atrasado: a conferência é do estado em que a tela fica.
   await page.waitForTimeout(500);
-  expect(await rolagem(page), 'rolagem').toBe(y);
+  // A mensagem entra no alto e empurra o conteúdo. O WebKit mantém a posição da rolagem. O Chromium ancora a rolagem
+  // (overflow-anchor): soma a ela a altura da mensagem, e o que a pessoa vê não sai do lugar. A fração de pixel é do
+  // arredondamento da rolagem.
+  if (browserName === 'chromium')
+    expect(Math.abs((await topoDoVizinho()) - topo), 'o que está à vista não sai do lugar').toBeLessThan(1);
+  else expect(await rolagem(page), 'rolagem').toBe(y);
   expect(await foco(page), 'foco').not.toBe('perdido');
 });
 

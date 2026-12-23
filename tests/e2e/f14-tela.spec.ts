@@ -30,7 +30,7 @@ import {
   naBarra,
 } from './f16-navegar';
 
-// F14, telas, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
+// F14, telas, nos perfis iphone-pro (WebKit) e desktop (Chromium), com a API simulada.
 // A API em si está em tests/unit/f14-*. O servidor de verdade: f14-tela.passkey.spec.ts.
 
 // Um service worker poderia atender as requisições sem passar pelo page.route.

@@ -5,7 +5,7 @@ import { Mundo } from './f14-tela-apoio';
 import { expect, test } from './helpers';
 import { abrirConta } from './f16-navegar';
 
-// F14, C28 (P64), na tela, nos perfis WebKit (iphone-pro, iphone-pro-max, desktop), com a API simulada.
+// F14, C28 (P64), na tela, nos perfis iphone-pro (WebKit) e desktop (Chromium), com a API simulada.
 // O Mundo de f14-tela-apoio.ts já confere X-Conta por padrão (P68); a rota a mais na frente repete a regra da spec
 // ("Conta esperada": com sessão, X-Conta ausente ou diferente → 409 conta_mudou, sem tocar no estado) de forma
 // independente, para este teste não depender do Mundo.

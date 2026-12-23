@@ -4,7 +4,7 @@ import { prepararData } from './tests/e2e/i01-data.ts';
 
 // Atenção: o projeto chromium-passkey-banco tem grep próprio (@escreve-banco); um -g na linha de comando não reduz os testes dele.
 
-// WebKit (motor do Safari) nos tamanhos de iPhone suportados e no desktop.
+// WebKit (motor do Safari) nos tamanhos de iPhone suportados; Chromium (motor do Chrome) no desktop, o navegador usado no computador.
 // Não reproduz o app instalado na Tela de Início: isso fica para o Simulador do Xcode ou o aparelho.
 //
 // O WebKit do Playwright não simula passkey. Os fluxos com passkey (F00: C1–C5, C7, bordas)
@@ -99,7 +99,7 @@ export default defineConfig({
     },
     {
       name: 'desktop',
-      use: { ...devices['Desktop Safari'] },
+      use: { ...devices['Desktop Chrome'] },
       testIgnore: /\.passkey\.spec\.ts$/,
       dependencies: ['preparo'],
     },

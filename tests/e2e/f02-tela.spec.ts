@@ -11,7 +11,7 @@ import {
   test,
 } from './helpers';
 
-// F02 nos perfis WebKit (iphone-pro, iphone-pro-max, desktop): o que a tela mostra sem passkey.
+// F02 nos perfis iphone-pro (WebKit) e desktop (Chromium): o que a tela mostra sem passkey.
 // O fluxo com passkey fica em f02-convite.passkey.spec.ts (Chromium).
 
 test.describe('C1: sem convite e sem sessão', () => {
