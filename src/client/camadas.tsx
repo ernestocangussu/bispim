@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { textos } from '../shared/textos';
+import { ligarFolha, type Folha } from './folha';
 import { Icone } from './icones';
 import { segurarVoltar } from './rota';
 import { Botao, BotaoRedondo } from './ui';
@@ -98,8 +99,10 @@ interface CamadaProps {
   ancora?: string;
   /** A camada tem endereço: abri-la criou uma entrada no histórico, e voltar já a fecha. */
   noEndereco?: boolean;
-  /** Folha com a alça no alto. */
+  /** Folha com a alça no alto: no iPhone, fecha ao ser arrastada, e desce antes de sumir. */
   alca?: boolean;
+  /** `aoFechar` abre uma pergunta em vez de fechar: a folha fica no lugar. */
+  pergunta?: boolean;
   /** `data-testid` do X. */
   testidFechar?: string;
   /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
@@ -124,6 +127,7 @@ export function Camada({
   ancora,
   noEndereco = false,
   alca = false,
+  pergunta = false,
   testidFechar = 'fechar-folha',
   aoFechar,
   pe,
@@ -134,13 +138,38 @@ export function Camada({
   const { empilhar } = useContext(NaTelaContext);
   const el = useRef<HTMLDialogElement>(null);
   const pedirFechar = useRef(() => {});
+  const fecharJa = useRef(() => {});
+  const folha = useRef<Folha>(null);
+  const agora = useRef({ alca, travada });
   // Selecionar um texto e soltar o dedo fora da caixa não é tocar fora: o toque precisa começar lá.
   const comecouFora = useRef(false);
   useLayoutEffect(() => {
-    pedirFechar.current = () => {
+    agora.current = { alca, travada };
+    // Confere de novo no fim da saída: uma ação pode ter começado, ou o código aparecido, com a folha descendo.
+    fecharJa.current = () => {
+      if (travada || pergunta) folha.current?.voltar();
       if (!travada) aoFechar();
     };
+    pedirFechar.current = () => {
+      if (!alca || travada || pergunta) fecharJa.current();
+      else folha.current?.sair(() => fecharJa.current());
+    };
   });
+
+  // No visor, o dedo rola e amplia o arquivo: nada a barrar.
+  useLayoutEffect(() => {
+    if (tipo === 'visor') return;
+    const f = ligarFolha(el.current!, {
+      alca: () => agora.current.alca,
+      travada: () => agora.current.travada,
+      aoPedir: () => pedirFechar.current(),
+    });
+    folha.current = f;
+    return () => {
+      f.desligar();
+      folha.current = null;
+    };
+  }, [tipo]);
 
   useLayoutEffect(() => {
     const d = el.current!;
@@ -159,7 +188,13 @@ export function Camada({
     // escolha, nela mesma: o leitor de tela lê o título, e o Tab segue dali.
     (d.querySelector<HTMLElement>('[data-foco-inicial]') ?? d).focus();
     const desempilhar = empilhar(id);
-    const soltar = noEndereco ? null : segurarVoltar(() => pedirFechar.current());
+    const soltar = noEndereco
+      ? null
+      : segurarVoltar(() => {
+          // O navegador já animou a volta.
+          if (folha.current?.saindo()) folha.current.apressar();
+          else fecharJa.current();
+        });
     return () => {
       soltar?.();
       desempilhar();
@@ -192,7 +227,8 @@ export function Camada({
         // O navegador fechou sozinho (no Chrome, o segundo Esc ignora o preventDefault): quem decide é a tela.
         if (e.target !== e.currentTarget || !el.current?.isConnected || el.current.open) return;
         el.current.showModal();
-        pedirFechar.current();
+        if (folha.current?.saindo()) folha.current.apressar();
+        else pedirFechar.current();
       }}
       onPointerDown={(e) => {
         comecouFora.current = e.target === e.currentTarget;
