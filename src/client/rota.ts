@@ -33,8 +33,8 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-/** O que o computador mostra em cada endereço da viagem. O endereço sem seção, sem conteúdo próprio, são as reservas. */
-export const secaoNoComputador = (secao: Secao) => (secao === 'geral' ? 'reservas' : secao);
+/** O que o computador mostra em cada endereço da viagem. O endereço sem seção é o Roteiro, como no iPhone. */
+export const secaoNoComputador = (secao: Secao) => (secao === 'geral' ? 'roteiro' : secao);
 
 const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies Secao[];
 const ABAS: readonly string[] = ['reservas', 'lugares', 'grupo'] satisfies Secao[];
