@@ -3,9 +3,15 @@ import type { Lugar } from './api';
 
 const { antes, geoapify, osm } = textos.lugares.credito;
 
-/** Crédito que as licenças da Geoapify e do OpenStreetMap pedem, só se algum lugar da tela tem tipo (F10, PR 3). */
-export function CreditoOsm({ lugares }: { lugares: Lugar[] }) {
-  if (!lugares.some((l) => l.tipoLugar)) return null;
+interface Props {
+  lugares: Lugar[];
+  /** Alguma estimativa da tela usa um ponto achado pelo nome e endereço (F12). */
+  comEstimativa?: boolean;
+}
+
+/** Crédito que as licenças da Geoapify e do OpenStreetMap pedem, só se a tela mostra algo que veio deles (F10, PR 3). */
+export function CreditoOsm({ lugares, comEstimativa = false }: Props) {
+  if (!comEstimativa && !lugares.some((l) => l.tipoLugar)) return null;
   // O Safari do Mac não leva o Tab a links por padrão.
   const fora = { target: '_blank', rel: 'noopener noreferrer', tabIndex: 0 };
   return (

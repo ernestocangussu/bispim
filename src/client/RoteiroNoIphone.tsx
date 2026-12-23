@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { diasEntre, diaTodo } from '../shared/reserva';
 import { textos } from '../shared/textos';
@@ -8,9 +8,11 @@ import { diaCurto, diaPorExtenso, hojeLocal, semanaCurta, tempoAte } from './dat
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { horaComSigla, horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
+import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
-import { aSeguir, diasDoRoteiro, ordenarDia, type DiaDoRoteiro } from './roteiro';
+import { aSeguir, diasDoRoteiro, idDoItem, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
+import { trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, useMensagens } from './ui';
 import { useAgora } from './useAgora';
 
@@ -222,14 +224,13 @@ interface PropsDia {
   dia: DiaDoRoteiro;
   total: number;
   hoje: string;
-  /** Ids na ordem gravada; null: não há, ou não foi lida. */
-  ordem: string[] | null;
+  itens: ItemDoDia[];
+  trechos: TrechoNaTela[];
   /** Os lugares da viagem são conhecidos: sem eles, não dá para dizer que não há nada no dia. */
   lugaresLidos: boolean;
 }
 
-function Dia({ dia: d, total, hoje, ordem, lugaresLidos }: PropsDia) {
-  const itens = ordenarDia(d.reservas, d.lugares, ordem);
+function Dia({ dia: d, total, hoje, itens, trechos, lugaresLidos }: PropsDia) {
   const id = `titulo-dia-${d.dia}`;
   const posicao = d.numero !== null && tr.diaDeTotal(d.numero, total).join('');
   return (
@@ -260,13 +261,20 @@ function Dia({ dia: d, total, hoje, ordem, lugaresLidos }: PropsDia) {
         <p className="dia-livre">{lugaresLidos ? tr.nadaNoDia : tr.semReservasNoDia}</p>
       ) : (
         <ol data-testid={d.lugares.length > 0 ? `lugares-do-dia-${d.dia}` : undefined} className="dia-itens">
-          {itens.map((item) =>
-            item.tipo === 'reserva' ? (
-              <Cartao key={item.reserva.id} reserva={item.reserva} />
-            ) : (
-              <LinhaDoLugar key={item.lugar.id} lugar={item.lugar} dia={d.dia} />
-            ),
-          )}
+          {itens.map((item) => {
+            const id = idDoItem(item);
+            const trecho = trechos.find((x) => x.antesDe === id);
+            return (
+              <Fragment key={id}>
+                {trecho && <LinhaDoTrecho trecho={trecho} dia={d.dia} />}
+                {item.tipo === 'reserva' ? (
+                  <Cartao reserva={item.reserva} />
+                ) : (
+                  <LinhaDoLugar lugar={item.lugar} dia={d.dia} />
+                )}
+              </Fragment>
+            );
+          })}
         </ol>
       )}
     </section>
@@ -295,7 +303,11 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
 
   const dias = diasDoRoteiro(v, reservas, hoje, lugares ?? []);
   const fecha = !anterioresAbertos && v.dataInicio <= hoje && hoje <= v.dataFim;
-  const naTela = fecha ? dias.filter((d) => d.dia >= hoje) : dias;
+  const naTela = (fecha ? dias.filter((d) => d.dia >= hoje) : dias).map((dia) => {
+    const itens = ordenarDia(dia.reservas, dia.lugares, ordem?.[dia.dia]?.itens ?? null);
+    // Sem os lugares, um trecho pularia o que há entre duas reservas.
+    return { dia, itens, trechos: lugares ? trechosNaTela(itens, dia.hospedagens) : [] };
+  });
   const anteriores = dias.length - naTela.length;
   const proxima = aSeguir(v, reservas, usuarioId, agora, hoje);
   const total = diasEntre(v.dataInicio, v.dataFim) + 1;
@@ -316,12 +328,12 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
       {proxima && <ASeguir reserva={proxima} agora={agora} hoje={hoje} />}
       <Faixa
         dias={dias}
-        primeiro={naTela[0]!.dia}
+        primeiro={naTela[0]!.dia.dia}
         lista={lista}
         tocado={tocado}
         aoEscolher={(dia) => {
           // Já na tela quando a faixa for rolar até ele.
-          if (!naTela.some((d) => d.dia === dia)) flushSync(abrirAnteriores);
+          if (!naTela.some((d) => d.dia.dia === dia)) flushSync(abrirAnteriores);
         }}
       />
       {anteriores > 0 && (
@@ -342,17 +354,13 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
       )}
       <div ref={lista} className="dias">
         {naTela.map((d) => (
-          <Dia
-            key={d.dia}
-            dia={d}
-            total={total}
-            hoje={hoje}
-            ordem={ordem?.[d.dia]?.itens ?? null}
-            lugaresLidos={lugares !== null}
-          />
+          <Dia key={d.dia.dia} {...d} total={total} hoje={hoje} lugaresLidos={lugares !== null} />
         ))}
       </div>
-      <CreditoOsm lugares={naTela.flatMap((d) => d.lugares)} />
+      <CreditoOsm
+        lugares={naTela.flatMap((d) => d.dia.lugares)}
+        comEstimativa={naTela.some((d) => d.trechos.some((x) => x.usaAproximado))}
+      />
     </>
   );
 }
