@@ -303,14 +303,15 @@ test.describe('C1, C2, B6: criar viagem na tela', () => {
     await expect(page.getByTestId('lista-membros').locator('li')).toHaveCount(1);
   });
 
-  const invalidos: [string, string, string, string][] = [
+  // Último item: onde o erro aparece. O fim antes do início fica no campo (I09).
+  const invalidos: [string, string, string, string, string?][] = [
     ['nome vazio', '', '2027-02-01', '2027-02-10'],
     ['nome só com espaços', '   ', '2027-02-01', '2027-02-10'],
     ['nome com 61 caracteres', 'a'.repeat(61), '2027-02-01', '2027-02-10'],
-    ['fim antes do início', 'Lisboa', '2027-02-10', '2027-02-01'],
+    ['fim antes do início', 'Lisboa', '2027-02-10', '2027-02-01', 'erro-viagem-fim'],
     ['sem datas', 'Lisboa', '', ''],
   ];
-  for (const [rotulo, nome, ini, fim] of invalidos)
+  for (const [rotulo, nome, ini, fim, onde = 'erro'] of invalidos)
     test(`C2: ${rotulo} → erro na tela, nada gravado, e o formulário continua`, async ({ page }) => {
       const m = await simularF14(page, (m) => m.entrarComo(m.pessoa('Ana')));
       await page.goto('/admin/nova');
@@ -318,7 +319,7 @@ test.describe('C1, C2, B6: criar viagem na tela', () => {
       if (ini) await page.getByTestId('campo-inicio').fill(ini);
       if (fim) await page.getByTestId('campo-fim').fill(fim);
       await page.getByTestId('salvar-viagem').click();
-      await expect(page.getByTestId('erro')).toBeVisible();
+      await expect(page.getByTestId(onde)).toBeVisible();
       expect(m.viagens).toHaveLength(0);
       await expect(page).toHaveURL(/\/admin\/nova$/);
       await expect(page.getByTestId('salvar-viagem')).toBeEnabled();
@@ -341,11 +342,12 @@ test.describe('C1, C2, B6: criar viagem na tela', () => {
     await page.goto('/admin/nova');
     await preencherViagem(page, 'Lisboa', '2027-02-10', '2027-02-01');
     await page.getByTestId('salvar-viagem').click();
-    await expect(page.getByTestId('erro')).toBeVisible();
+    await expect(page.getByTestId('erro-viagem-fim')).toBeVisible();
     await page.getByTestId('campo-fim').fill('2027-02-12');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Lisboa');
     await expect(page.getByTestId('erro')).toHaveCount(0);
+    await expect(page.getByTestId('erro-viagem-fim')).toHaveCount(0);
     expect(m.viagens).toHaveLength(1);
   });
 
@@ -553,7 +555,7 @@ test.describe('Editar viagem (admin) e B4', () => {
     await page.getByTestId('campo-nome-viagem').fill('Praia');
     await page.getByTestId('campo-fim').fill('2027-01-01');
     await page.getByTestId('salvar-viagem').click();
-    await expect(page.getByTestId('erro')).toBeVisible();
+    await expect(page.getByTestId('erro-viagem-fim')).toBeVisible();
     expect([v.nome, v.dataInicio, v.dataFim]).toEqual(['Praia', '2027-01-10', '2027-01-20']);
   });
 

@@ -30,7 +30,8 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
 }) => {
   const ana = await pessoaNova(browser, 'Ana');
   const { page } = ana;
-  const viagem = await criarViagem(page, 'Praia');
+  // A viagem cobre a data da reserva (I09).
+  const viagem = await criarViagem(page, 'Praia', { dataInicio: '2027-01-10', dataFim: '2027-01-20' });
   const r = await api(page, 'POST', `/api/viagens/${viagem}/reservas`, {
     tipo: 'atracao',
     titulo: 'Museu',

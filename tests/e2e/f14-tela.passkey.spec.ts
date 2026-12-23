@@ -145,7 +145,7 @@ test.describe('C1, C2, C16, B3, B6: criar e ver a viagem', () => {
     await ana.page.getByTestId('campo-inicio').fill('2027-03-10');
     await ana.page.getByTestId('campo-fim').fill('2027-03-01');
     await ana.page.getByTestId('salvar-viagem').click();
-    await expect(ana.page.getByTestId('erro')).toBeVisible();
+    await expect(ana.page.getByTestId('erro-viagem-fim')).toBeVisible();
     await ana.page.getByTestId('campo-nome-viagem').fill('a'.repeat(61));
     await ana.page.getByTestId('campo-fim').fill('2027-03-12');
     await ana.page.getByTestId('salvar-viagem').click();
