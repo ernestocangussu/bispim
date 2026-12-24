@@ -55,10 +55,10 @@ function ladoDe(item: ItemDoDia, saindo: boolean): Lado {
 
 /**
  * Sai de uma reserva que termina (ou, sem fim, começa) das 22h até antes das 5h. O tempo gravado é o das 10h: à noite pode
- * não haver transporte.
+ * não haver transporte. Hospedagem nunca conta: a entrada e a saída não dizem a que horas se sai dela para passear.
  */
 function saiDeNoite(item: ItemDoDia): boolean {
-  if (item.tipo === 'lugar') return false;
+  if (item.tipo === 'lugar' || item.reserva.tipo === 'hospedagem') return false;
   const { local } = item.reserva.fim ?? item.reserva.inicio;
   if (diaTodo(local)) return false;
   const hora = Number(local.slice(11, 13));
@@ -72,8 +72,6 @@ export function trechosNaTela(
   tempos: TemposDeTransporte = {},
 ): TrechoNaTela[] {
   return trechosDoDia(itens, hospedagens).flatMap((trecho, i) => {
-    // A hospedagem do topo do dia não está na lista. A hora dela é a da saída, talvez de outro dia: não conta como noite.
-    const saiDoTopo = i === 0 && trecho.de !== itens[0];
     const de = ladoDe(trecho.de, true);
     const para = ladoDe(trecho.para, false);
     const [pontoDe, pontoPara] = [de.ponto ?? de.aproximado, para.ponto ?? para.aproximado];
@@ -88,7 +86,7 @@ export function trechosNaTela(
       quanto = t.aPe(minutosNaTela(estimativa.min));
     } else if (estimativa) {
       quanto = t.distancia(kmNaTela(estimativa.km));
-      if (saiDoTopo || !saiDeNoite(trecho.de)) {
+      if (!saiDeNoite(trecho.de)) {
         const chave = chaveDoTrecho(pontoDe!, pontoPara!);
         const min = tempos[chave];
         if (min === undefined) falta = { chave, de: idDoItem(trecho.de), para: idDoItem(trecho.para) };

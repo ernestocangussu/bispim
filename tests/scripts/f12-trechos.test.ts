@@ -460,6 +460,7 @@ describe('C19 a C23: o que a tela mostra e pede', () => {
     expect(pedir([])).toEqual([]);
   });
 
+  // P358: hospedagem nunca conta como saída à noite, no topo do dia ou na lista.
   // "Hoje" é 15/06: a estada até 18/06 está no meio; a que termina em 15/06, no dia da saída.
   it.each([
     ['dia do meio, saída às 04:00', '2027-06-18T04:00'],
@@ -482,7 +483,32 @@ describe('C19 a C23: o que a tela mostra e pede', () => {
     },
   );
 
-  it('C15 e C20 (P358): duas hospedagens em curso: nenhum trecho sai do topo, e a primeira reserva da lista ainda conta como noite', async () => {
+  it.each([
+    ['às 15:00, saída às 04:00 dias depois', '15:00', '2027-06-18T04:00'],
+    ['às 23:00, saída às 11:00 dias depois', '23:00', '2027-06-18T11:00'],
+    ['às 23:00, sem fim', '23:00', null],
+  ])(
+    'C20 (P358): hospedagem na lista, no dia da entrada, %s: o trecho dela é pedido e mostra o tempo; o da reserva que termina às 23h, não',
+    async (_, entrada, saida) => {
+      const { trechosNaTela, trechosAPedir } = await cliente();
+      const hotel = (lat: number) => R('hotel', lat, `${HOJE}T${entrada}`, saida, 'hospedagem');
+      const show = (lat: number) => R('show', lat, `${HOJE}T20:00`, `${HOJE}T23:00`);
+      const [meio, fim] = [lugar('meio', 12.39), lugar('fim', 12.57)];
+      // Na ordem do dia: o show começa às 20:00.
+      const itens = entrada < '20:00' ? [hotel(12.3), meio, show(12.48), fim] : [show(12.3), meio, hotel(12.48), fim];
+      const pedidos = trechosAPedir([{ dia: HOJE, trechos: trechosNaTela(itens, [], {}) }], HOJE);
+      expect(pedidos.map((f) => `${f.de}>${f.para}`)).toEqual(
+        entrada < '20:00' ? ['hotel>meio', 'meio>show'] : ['meio>hotel', 'hotel>fim'],
+      );
+      const pares = [chave(12.3, 12.39), chave(12.39, 12.48), chave(12.48, 12.57)];
+      const [tempo, km] = ['cerca de 30 min de transporte', 'cerca de 12 km'];
+      expect(trechosNaTela(itens, [], Object.fromEntries(pares.map((k) => [k, 30]))).map((l) => l.texto)).toEqual(
+        entrada < '20:00' ? [tempo, tempo, km] : [km, tempo, tempo],
+      );
+    },
+  );
+
+  it('C15 e C20 (P358): duas hospedagens em curso: nenhum trecho sai do topo, e a reserva que termina às 23h, primeira da lista, conta como noite', async () => {
     const { trechosNaTela, trechosAPedir } = await cliente();
     const hotel = (id: string, lat: number) => reserva(id, lat, '2027-06-12T15:00', '2027-06-18T04:00', 'hospedagem');
     const itens = [R('show', 12.39, `${HOJE}T20:00`, `${HOJE}T23:00`), lugar('fim', 12.48)];
