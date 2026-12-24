@@ -6,6 +6,7 @@ import { AvisoDoCodigo, useCodigo } from './CodigoDaConta';
 import { Mensagens } from './camadas';
 import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
+import { antesDeDescartar, aoContinuarEditando } from './guarda';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
 import { antesDeMudar, caminhoDaSecao, caminhoDaViagem, useLocal, type Rota } from './rota';
@@ -69,6 +70,7 @@ export function Casca(props: Props) {
   const { erro, aviso } = useMensagens();
   const codigo = useCodigo();
   const [contaAberta, setContaAberta] = useState(false);
+  useEffect(() => aoContinuarEditando(() => setContaAberta(false)), []);
 
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
 
@@ -131,7 +133,7 @@ export function Casca(props: Props) {
       relendo={props.relendo}
       executar={executar}
       noComputador={admin}
-      aoSair={props.aoSair}
+      aoSair={() => antesDeDescartar(props.aoSair)}
       aoTrocarNome={props.aoTrocarNome}
       aoFechar={() => setContaAberta(false)}
     />

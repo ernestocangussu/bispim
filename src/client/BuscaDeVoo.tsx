@@ -48,10 +48,12 @@ interface Props {
   data: string;
   /** Por que a data não serve para esta viagem (I09); null: serve. */
   foraDaViagem: string | null;
+  /** A reserva está sendo salva: os campos não mudam. */
+  travada: boolean;
   aoUsar: (voo: VooEncontrado, data: string) => void;
 }
 
-export function BuscaDeVoo({ conta, numero, data, foraDaViagem, aoUsar }: Props) {
+export function BuscaDeVoo({ conta, numero, data, foraDaViagem, travada, aoUsar }: Props) {
   const [buscando, setBuscando] = useState(false);
   const [achados, setAchados] = useState<{ voos: VooEncontrado[]; data: string } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -113,6 +115,7 @@ export function BuscaDeVoo({ conta, numero, data, foraDaViagem, aoUsar }: Props)
                 tipo="suave"
                 curto
                 data-testid={`usar-voo-${n}`}
+                ocupado={travada}
                 onClick={() => {
                   aoUsar(v, achados.data);
                   setUsado(true);

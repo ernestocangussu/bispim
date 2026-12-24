@@ -419,6 +419,27 @@
     -webkit-appearance: none;
     appearance: none;
   }
+  /* Enquanto se salva, o campo guarda o texto e o foco, mas não aceita digitação. */
+  .campo :is(input[readonly], select[aria-disabled='true'], textarea[readonly]) {
+    color: var(--ink2);
+  }
+  /* Data e hora no Safari, que pinta por cima de `color`: o vazio num cinza claro demais, e o trecho em edição, se vazio,
+     com o mesmo cinza sobre azul. As cores do Chrome já servem: a condição é uma propriedade que só o Safari tem. */
+  @supports (-webkit-nbsp-mode: space) {
+    input[value='']::-webkit-datetime-edit {
+      -webkit-text-fill-color: var(--ink2);
+    }
+    input::-webkit-datetime-edit-day-field:focus,
+    input::-webkit-datetime-edit-month-field:focus,
+    input::-webkit-datetime-edit-year-field:focus,
+    input::-webkit-datetime-edit-hour-field:focus,
+    input::-webkit-datetime-edit-minute-field:focus,
+    input::-webkit-datetime-edit-ampm-field:focus {
+      background: var(--btn);
+      color: var(--sobre-cor);
+      -webkit-text-fill-color: var(--sobre-cor);
+    }
+  }
   /* O desenho do sistema ignora a altura mínima de toque no Safari do Mac. A seta é feita de dois gradientes. */
   .campo select {
     -webkit-appearance: none;

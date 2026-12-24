@@ -294,6 +294,23 @@ test('D1b: outra pessoa exclui a reserva do arquivo ignorado: o aviso continua n
   expect(await m.contarEnviadosDepois(ENVIAR)).toBe(0);
 });
 
+test('D1b: a ação em curso termina com 401: a tela sai para a entrada, com a mensagem da sessão, sem o aviso do arquivo nem envio', async ({
+  page,
+}) => {
+  const m = await abrirReservas(page);
+  const soltar = await agirPreso(page, m, 'salvar');
+  await soltarEm(page, 'hotel', 'dois.pdf');
+  await avisoDurante(page, 'dois.pdf', 'Hotel');
+  m.eu = null;
+  soltar();
+  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  await expect(page.locator('body')).toContainText('Sua sessão acabou');
+  await expect(page.locator('body')).not.toContainText(/dois\.pdf|Hotel/);
+  await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+  expect(await m.contarEnviadosDepois(ENVIAR)).toBe(0);
+  expect(m.porId('voo')).toMatchObject({ titulo: 'Voo', localizador: null });
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // D3: tocar de novo em Editar não troca a versão de base.
 
@@ -455,6 +472,46 @@ test.describe('D2 no computador', () => {
     await escolherViagem(page, 'v1');
     await naOrdem(page, D(8), NOVA);
     await semAviso(page);
+  });
+
+  // Sem sair da viagem: só outra seção dela.
+  test('D2: ir para outra seção da mesma viagem antes da resposta, que grava: nenhum aviso; de volta ao Roteiro, a ordem nova', async ({
+    page,
+  }) => {
+    const { m } = await abrirRoteiro(page);
+    await vigiarTela(page);
+    const soltar = await moverDuasVezes(page, m, D(8));
+    await page.getByTestId('aba-reservas').click();
+    await expect(page).toHaveURL(/\/reservas$/);
+    await esperarLeitura(page);
+    soltar();
+    await expect.poll(() => m.ordens.v1?.[D(8)]?.rev, 'as duas gravadas').toBe(2);
+    await semAviso(page);
+    await page.getByTestId('aba-roteiro').click();
+    await naOrdem(page, D(8), NOVA);
+    await esperarLeitura(page);
+    await naOrdem(page, D(8), NOVA);
+    await semAviso(page);
+    expect(m.ordens.v1![D(8)]!.itens.join(' ')).toBe(NOVA);
+  });
+
+  test('D2: ir para outra seção da mesma viagem antes da resposta, que falha: um aviso só, nessa seção; de volta ao Roteiro, a ordem gravada', async ({
+    page,
+  }) => {
+    const { m } = await abrirRoteiro(page);
+    await vigiarTela(page);
+    const soltar = await moverDuasVezes(page, m, D(8));
+    await page.getByTestId('aba-reservas').click();
+    await expect(page).toHaveURL(/\/reservas$/);
+    await esperarLeitura(page);
+    m.ordens.v1 = { [D(8)]: { itens: ['museu', 'praca', 'jantar', 'cafe'], rev: 1 } };
+    soltar();
+    await umAviso(page, NAO_SALVO);
+    await expect(page).toHaveURL(/\/reservas$/);
+    expect(await m.contarEnviadosDepois(GRAVAR_ORDEM)).toBe(1);
+    await page.getByTestId('aba-roteiro').click();
+    await naOrdem(page, D(8), 'museu praca jantar cafe');
+    expect(m.ordens.v1[D(8)]).toEqual({ itens: ['museu', 'praca', 'jantar', 'cafe'], rev: 1 });
   });
 
   for (const [depois, quando] of [

@@ -9,6 +9,7 @@ import {
   ErroApi,
   ErroRespostaPerdida,
   excluirViagem,
+  guardarSessaoNaTela,
   listarConvites,
   mensagemDe,
   removerMembro,
@@ -174,6 +175,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   // O botão que abriu a confirmação: cancelar devolve o foco a ele.
   const abridor = useRef<string | null>(null);
   const ultima = useRef(0);
+  // A sessão da última leitura: o que chega depois de sair da conta não marca nada para quem entrar em seguida.
+  const sessao = useRef<ReturnType<typeof guardarSessaoNaTela>>(null);
   const casa = admin ? '/admin' : '/';
   // Chegou aqui por uma navegação que tirou o foco (ex.: criar viagem): o título o recebe ao carregar.
   const local = useLocal();
@@ -196,6 +199,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const carregar = useCallback(
     async (lerConvites = false): Promise<Atual> => {
       const numero = ++ultima.current;
+      const daLeitura = guardarSessaoNaTela();
+      sessao.current = daLeitura;
       setLendo((n) => n + 1);
       try {
         const [viagem, convites] = await Promise.all([
@@ -213,6 +218,10 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           if (convites) setConvite((c) => (c && convites.some((x) => x.id === c.id) ? c : null));
         }
         return lido;
+      } catch (e) {
+        // A pessoa já está em outra tela: ninguém mais trata este 404, e voltar abriria a viagem que sumiu.
+        if (!vivo.current && e instanceof ErroApi && e.status === 404 && daLeitura.vale()) deixarViagem(id);
+        throw e;
       } finally {
         setLendo((n) => n - 1);
       }
@@ -226,9 +235,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       // Antes de reler: se a releitura da lista falhar, a lista desatualizada já não a mostra (B5a).
       esquecerViagem(conta, id);
       aoMudarAtual.current();
+      if (vivo.current || sessao.current?.vale()) deixarViagem(id);
       // A pessoa já foi para outra tela: não a leva de volta.
       if (!vivo.current) return;
-      deixarViagem(id);
       navegar(
         casa,
         mensagem

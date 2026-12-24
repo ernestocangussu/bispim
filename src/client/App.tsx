@@ -19,9 +19,11 @@ import {
 } from './conta';
 import { Entrada } from './Entrada';
 import { ParticiparViagem } from './ParticiparViagem';
+import { PerguntaDeDescarte } from './PerguntaDeDescarte';
 import { codigoInicial, tirarCodigoDaUrl } from './recuperacao';
 import {
   caminhoDaViagem,
+  comEnderecoCerto,
   esquecerDeixados,
   fecharConvite,
   houveNavegacao,
@@ -43,9 +45,11 @@ function lerConviteDaUrl(): string | null {
 
 /** Tira o convite da URL sem recarregar a página. */
 function tirarConviteDaUrl() {
-  const url = new URL(window.location.href);
-  url.searchParams.delete(PARAMETRO_CONVITE);
-  window.history.replaceState(window.history.state, '', url);
+  comEnderecoCerto(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(PARAMETRO_CONVITE);
+    window.history.replaceState(window.history.state, '', url);
+  });
 }
 
 // A última conta que esta aba mostrou, para reconhecer quem entra depois de a sessão vencer, mesmo se a página recarregar.
@@ -463,6 +467,7 @@ export function App() {
               )}
             </Entrada>
           )}
+          <PerguntaDeDescarte />
         </KonstaApp>
       </ComCamadas>
     </MensagensContext.Provider>

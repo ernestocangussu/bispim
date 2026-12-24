@@ -26,6 +26,7 @@ import { DadosDoTransporte } from './DadosDoTransporte';
 import { datasDaReserva } from './datas';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
+import { antesDeDescartar, type FaseDoTexto } from './guarda';
 import { Icone, IconeDoTipo } from './icones';
 import { Botao, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
@@ -34,7 +35,13 @@ import { useSalvamento } from './useSalvamento';
 // A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
 // meio, que faria o campo não tocado desfazer uma edição gravada depois. A versão dela vai no PATCH (F17, PR 3):
 // se a reserva foi gravada antes, nada é gravado e `conflito` mostra "Ver a versão nova".
-type Modo = { tipo: 'nova' } | { tipo: 'editar'; reserva: Reserva; conflito?: boolean } | null;
+// `impedida`: salvar foi recusado de vez (403 ou 404), e por quê. O texto fica à vista, sem Salvar.
+type Modo =
+  | ({ tipo: 'nova'; impedida?: string } | { tipo: 'editar'; reserva: Reserva; conflito?: boolean; impedida?: string })
+  | null;
+
+/** O nome deste formulário entre os que têm texto não salvo. */
+const PARTE = 'reserva';
 
 type Pedido =
   | { tipo: 'excluir'; reserva: Reserva }
@@ -166,6 +173,8 @@ export function Reservas(props: Props) {
   const [modo, setModo] = useState<Modo>(null);
   // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);
+  const fase = useRef<FaseDoTexto>('aberto');
+  const [salvando, setSalvando] = useState(false);
   const [pedido, setPedido] = useState<Pedido>(null);
   const [envio, setEnvio] = useState<Envio | null>(null);
   const [alvoDoArraste, setAlvoDoArraste] = useState<string | null>(null);
@@ -247,8 +256,9 @@ export function Reservas(props: Props) {
   /**
    * Roda uma escrita. Com a resposta perdida, 404 ou 409 `reserva_mudou`, a lista é relida antes de mostrar erro:
    * `conferir` diz se o que se queria já está feito (no 409, é o reenvio de uma edição que já tinha sido gravada,
-   * C19). Senão, o 409 deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o erro, fecha o que estava aberto e relê.
-   * `noCampo` mostra no formulário a recusa que é de um campo dele; com true, o erro geral não aparece.
+   * C19). Senão, o 409 deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o
+   * erro, fecha a confirmação e relê. No formulário, 403 e 404 tiram o Salvar, e o texto fica (F16, D12).
+   * `noCampo`, que só o formulário passa, mostra nele a recusa que é de um campo; com true, o erro geral não aparece.
    * `oQue`: o nome da escrita, se der para sair da tela antes do fim dela. true: a escrita valeu (ou a releitura mostrou que valeu).
    */
   async function escrever(
@@ -286,7 +296,8 @@ export function Reservas(props: Props) {
             erro(textos.viagem.semRespostaSemAtualizar);
             return false;
           }
-          erro(mensagemDe(e));
+          if (noCampo) impedir(e);
+          else erro(mensagemDe(e));
           return false;
         }
         if (conferir?.(lida)) {
@@ -297,8 +308,14 @@ export function Reservas(props: Props) {
         if (mudouAntes) {
           // Excluída por outra pessoa depois do 409: não há versão nova para ver; o texto continua no formulário.
           const existe = modo?.tipo === 'editar' && lida.some((r) => r.id === modo.reserva.id);
-          if (existe) marcarConflito();
-          erro(existe ? mensagemDe(e) : textos.errosApi.nao_encontrado);
+          if (existe) {
+            marcarConflito();
+            erro(mensagemDe(e));
+          } else impedir(e);
+          return false;
+        }
+        if (noCampo && !(e instanceof ErroRespostaPerdida)) {
+          impedir(e);
           return false;
         }
         erro(e instanceof ErroRespostaPerdida ? semResposta : mensagemDe(e));
@@ -313,13 +330,15 @@ export function Reservas(props: Props) {
         return false;
       }
       if (e instanceof ErroApi && noCampo?.(e.codigo)) return false;
-      erro(mensagemDe(e));
       if (e instanceof ErroApi && e.status === 403) {
-        setPedido(null);
-        setModo(null);
-        focarAoTerminar([titulo, 'main']);
+        if (noCampo) impedir(e);
+        else {
+          erro(mensagemDe(e));
+          setPedido(null);
+          focarAoTerminar([titulo, 'main']);
+        }
         await reler();
-      }
+      } else erro(mensagemDe(e));
       return false;
     }
   }
@@ -329,6 +348,19 @@ export function Reservas(props: Props) {
   /** O formulário aberto ficou com uma versão velha da reserva (409 `reserva_mudou`). */
   function marcarConflito() {
     setModo((m) => (m?.tipo === 'editar' ? { ...m, conflito: true } : m));
+  }
+
+  /** Salvar foi recusado de vez: o formulário diz por quê, no lugar do Salvar, que tinha o foco. */
+  function impedir(e: unknown) {
+    const semPermissao = e instanceof ErroApi && e.status === 403;
+    setModo(
+      (m) =>
+        m && {
+          ...m,
+          impedida: m.tipo === 'nova' ? mensagemDe(e) : semPermissao ? tr.semEdicao : tr.foiExcluida,
+        },
+    );
+    focarAoTerminar([seletorDe('cancelar-reserva'), titulo, 'main']);
   }
 
   /** "Ver a versão nova": com texto alterado, pede confirmação antes; senão, relê direto. */
@@ -359,9 +391,8 @@ export function Reservas(props: Props) {
       setPedido(null);
       const nova = lida.find((r) => r.id === reservaId);
       if (!nova) {
-        erro(textos.errosApi.nao_encontrado);
-        setModo((m) => (m?.tipo === 'editar' && m.reserva.id === reservaId ? null : m));
-        focarAoTerminar([titulo, 'main'], true);
+        // Não há o que pôr no lugar: o formulário diz que ela foi excluída, e o texto fica.
+        focarAoTerminar([seletorDe('cancelar-reserva'), titulo, 'main'], true);
         return;
       }
       setModo((m) => (m?.tipo === 'editar' && m.reserva.id === reservaId ? { tipo: 'editar', reserva: nova } : m));
@@ -372,20 +403,37 @@ export function Reservas(props: Props) {
 
   /**
    * Editar de novo a reserva que já está no formulário não troca a reserva de base: o texto digitado iria com a versão
-   * de uma releitura, por cima do que outra pessoa gravou.
+   * de uma releitura, por cima do que outra pessoa gravou. Outra toma o lugar da que está aberta: com texto não salvo,
+   * pergunta antes.
    */
-  function abrirForm(novo: Modo) {
-    abridor.current = focoAtual();
-    erro(null);
-    aviso(null);
-    setPedido(null);
-    setModo((m) => (m?.tipo === 'editar' && novo?.tipo === 'editar' && m.reserva.id === novo.reserva.id ? m : novo));
+  function abrirForm(novo: NonNullable<Modo>) {
+    const jaAberta = modo?.tipo === 'editar' && novo.tipo === 'editar' && modo.reserva.id === novo.reserva.id;
+    const abrir = () => {
+      abridor.current = focoAtual();
+      erro(null);
+      aviso(null);
+      setPedido(null);
+      if (jaAberta) return;
+      fase.current = 'aberto';
+      setModo(novo);
+    };
+    if (jaAberta) abrir();
+    else antesDeDescartar(abrir, PARTE);
   }
 
+  /** Cancelar ou Esc. */
   function fecharForm() {
-    const de = abridor.current;
+    antesDeDescartar(() => {
+      const de = abridor.current;
+      setModo(null);
+      pedirFoco(de ? [seletorDe(de), titulo, 'main'] : [titulo, 'main'], true);
+    }, PARTE);
+  }
+
+  /** A pessoa já disse que descarta o texto, e está saindo. */
+  function descartarForm() {
+    fase.current = 'resolvido';
     setModo(null);
-    pedirFoco(de ? [seletorDe(de), titulo, 'main'] : [titulo, 'main'], true);
   }
 
   /** Fuso com que "Nova reserva" começa: o último salvo nesta viagem; sem ele, o da última reserva; senão, o do computador. */
@@ -398,47 +446,61 @@ export function Reservas(props: Props) {
   }
 
   function salvar(dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) {
-    const editando = modo?.tipo === 'editar' ? modo.reserva : undefined;
     void rodar(async () => {
-      erro(null);
-      aviso(null);
-      let focar: string | null;
-      if (editando) {
-        const mudou = diferencas(editando, dados);
-        if (Object.keys(mudou).length > 0) {
-          const ok = await escrever(
-            () => editarReserva(conta, viagemId, editando.id, editando.versao, mudou),
-            (l) => {
-              const lida = l.find((r) => r.id === editando.id);
-              return lida !== undefined && reservaTem(lida, mudou);
-            },
-            undefined,
-            recusarNoCampo,
-            tr.asMudancas(dados.titulo),
-          );
-          if (!ok) return;
-        }
-        focar = `editar-reserva-${editando.id}`;
-      } else {
-        let novoId: string | null = null;
+      fase.current = 'salvando';
+      setSalvando(true);
+      try {
+        await gravarForm(dados, recusarNoCampo);
+      } finally {
+        setSalvando(false);
+        // Não salvou: o texto volta a ser só da tela.
+        if (fase.current === 'salvando') fase.current = 'aberto';
+      }
+    });
+  }
+
+  async function gravarForm(dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) {
+    const editando = modo?.tipo === 'editar' ? modo.reserva : undefined;
+    erro(null);
+    aviso(null);
+    let focar: string | null;
+    if (editando) {
+      const mudou = diferencas(editando, dados);
+      if (Object.keys(mudou).length > 0) {
         const ok = await escrever(
-          async () => {
-            novoId = (await criarReserva(conta, viagemId, corpoDeCriar(dados))).id;
+          () => editarReserva(conta, viagemId, editando.id, editando.versao, mudou),
+          (l) => {
+            const lida = l.find((r) => r.id === editando.id);
+            return lida !== undefined && reservaTem(lida, mudou);
           },
-          null,
-          tr.semRespostaCriar,
+          undefined,
           recusarNoCampo,
-          tr.aReserva(dados.titulo),
+          // O nome que a lista mostra: o digitado não foi salvo.
+          tr.asMudancas(editando.titulo),
         );
         if (!ok) return;
-        focar = novoId ? `editar-reserva-${novoId}` : null;
       }
-      ultimosFusos.set(`${conta} ${viagemId}`, (dados.fim ?? dados.inicio).fuso);
-      await terminar(editando ? tr.salva : tr.criada);
-      if (!vivo.current) return;
-      setModo(null);
-      focarAoTerminar(focar ? [seletorDe(focar), titulo, 'main'] : [titulo, 'main'], true);
-    });
+      focar = `editar-reserva-${editando.id}`;
+    } else {
+      let novoId: string | null = null;
+      const ok = await escrever(
+        async () => {
+          novoId = (await criarReserva(conta, viagemId, corpoDeCriar(dados))).id;
+        },
+        null,
+        tr.semRespostaCriar,
+        recusarNoCampo,
+        tr.aReserva(dados.titulo),
+      );
+      if (!ok) return;
+      focar = novoId ? `editar-reserva-${novoId}` : null;
+    }
+    fase.current = 'resolvido';
+    ultimosFusos.set(`${conta} ${viagemId}`, (dados.fim ?? dados.inicio).fuso);
+    await terminar(editando ? tr.salva : tr.criada);
+    if (!vivo.current) return;
+    setModo(null);
+    focarAoTerminar(focar ? [seletorDe(focar), titulo, 'main'] : [titulo, 'main'], true);
   }
 
   // ---- Excluir e apagar ----
@@ -805,6 +867,13 @@ export function Reservas(props: Props) {
     </Botao>
   );
 
+  /** Por que o formulário não salva mais; null: salva. Uma releitura também mostra que a reserva sumiu. */
+  function impedimento(): string | null {
+    if (modo?.impedida) return modo.impedida;
+    const sumiu = modo?.tipo === 'editar' && !lista?.some((r) => r.id === modo.reserva.id);
+    return sumiu ? tr.foiExcluida : null;
+  }
+
   function conteudo() {
     if (!lista) {
       return falhou ? (
@@ -837,6 +906,16 @@ export function Reservas(props: Props) {
             membros={membros}
             fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
             ocupado={ocupado}
+            salvando={salvando}
+            impedimento={impedimento()}
+            texto={{
+              parte: PARTE,
+              onde: modo.tipo === 'editar' ? tr.noFormulario(modo.reserva.titulo) : tr.noFormularioNovo,
+              fase,
+              // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
+              continuaEm: (destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId,
+              descartar: descartarForm,
+            }}
             aoSalvar={salvar}
             aoCancelar={fecharForm}
             aoErrar={erro}

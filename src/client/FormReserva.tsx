@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   fimFora,
   inicioFora,
@@ -33,10 +33,12 @@ import {
   type PontaDoVoo,
   type VooEncontrado,
 } from '../shared/transporte';
+import { alterado } from './alterado';
 import type { DadosReserva, Membro, PontaDigitada, Reserva } from './api';
 import { BuscaDeVoo, siglaDaPonta } from './BuscaDeVoo';
 import { CampoLinkMaps, useLinkMaps } from './CampoLinkMaps';
 import { datasDaReserva, formatarData } from './datas';
+import { useTextoAberto, type TextoAberto } from './guarda';
 import { filtrarFusos, FUSOS_COMUNS, fusoDoComputador, nomeDoFuso, outrosFusos } from './horarioReserva';
 import { Botao, ErroDoCampo, useAoSairDoCampo } from './ui';
 
@@ -117,16 +119,22 @@ export function reservaTem(r: Reserva, dados: DadosReserva): boolean {
   );
 }
 
+/** Os campos de data e hora, na ordem da tela. */
+const DATAS_E_HORAS = ['inicioData', 'inicioHora', 'fimData', 'fimHora'] as const;
+type DataOuHora = (typeof DATAS_E_HORAS)[number];
+const parDe = (campo: DataOuHora) => (campo.startsWith('inicio') ? 'inicio' : 'fim');
+
 interface CampoFusoProps {
   /** Qual ponta da reserva, em minúsculas ("início" ou "fim"): vai nos dois rótulos. */
   momento: string;
   testid: string;
   valor: string;
+  travado: boolean;
   aoMudar: (fuso: string) => void;
 }
 
 /** Fuso: os do plano primeiro, depois todos os outros, filtrados pela busca. O valor escolhido nunca some. */
-function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
+function CampoFuso({ momento, testid, valor, travado, aoMudar }: CampoFusoProps) {
   const [busca, setBusca] = useState('');
   const doComputador = fusoDoComputador();
   const comuns: string[] = [...FUSOS_COMUNS];
@@ -140,7 +148,12 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
     <div className="dois-campos">
       <label className="campo">
         <span>{`${t.fuso} (${momento})`}</span>
-        <select data-testid={testid} value={valor} onChange={(e) => aoMudar(e.target.value)}>
+        <select
+          data-testid={testid}
+          value={valor}
+          aria-disabled={travado || undefined}
+          onChange={(e) => !travado && aoMudar(e.target.value)}
+        >
           <optgroup label={t.fusosComuns}>
             {comuns.map((f) => (
               <option key={f} value={f}>
@@ -164,6 +177,7 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
           data-testid={`${testid}-busca`}
           value={busca}
           autoComplete="off"
+          readOnly={travado}
           onChange={(e) => {
             const termo = e.target.value;
             setBusca(termo);
@@ -176,7 +190,7 @@ function CampoFuso({ momento, testid, valor, aoMudar }: CampoFusoProps) {
             if (e.key !== 'Enter') return;
             e.preventDefault();
             const achados = filtrarFusos([...comuns, ...outrosFusos()], busca);
-            if (busca.trim() && achados[0]) aoMudar(achados[0]);
+            if (!travado && busca.trim() && achados[0]) aoMudar(achados[0]);
           }}
         />
       </label>
@@ -212,14 +226,20 @@ interface Props {
   /** Fuso com que o formulário de criar começa. */
   fusoInicial: string;
   ocupado: boolean;
+  /** Esta reserva está sendo salva: os campos ficam como estão, com o foco, e não aceitam digitação. */
+  salvando: boolean;
+  /** Por que não dá mais para salvar: sem Salvar, com o texto à vista para copiar. null: dá. */
+  impedimento: string | null;
+  /** Para perguntar antes de perder o texto. */
+  texto: TextoAberto;
   aoSalvar: (dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) => void;
   aoCancelar: () => void;
   /** Mostra o erro de validação (o mesmo lugar dos erros da API); null tira o que houver. */
   aoErrar: (mensagem: string | null) => void;
   /** A reserva mudou depois que o formulário abriu (409 `reserva_mudou`): mostra "Ver a versão nova". */
   conflito?: boolean;
-  /** "Ver a versão nova". `alterado`: o formulário tem texto diferente do da reserva com que abriu. */
-  aoVerVersaoNova?: (alterado: boolean) => void;
+  /** "Ver a versão nova". `mudou`: o formulário tem texto diferente do da reserva com que abriu. */
+  aoVerVersaoNova?: (mudou: boolean) => void;
 }
 
 /** Criar e editar reserva (só no computador). Enter envia, Esc cancela; tudo se alcança com Tab. */
@@ -230,6 +250,9 @@ export function FormReserva({
   membros,
   fusoInicial,
   ocupado,
+  salvando,
+  impedimento,
+  texto,
   aoSalvar,
   aoCancelar,
   aoErrar,
@@ -250,7 +273,9 @@ export function FormReserva({
   // Datas presas à viagem (I09). A mensagem aparece ao sair de um dos campos de data, ao trocar o tipo ou ao salvar, e
   // some assim que a data fica certa. Depois disso, só volta numa nova conferência: nunca no meio da digitação do ano.
   const campoInicioData = useRef<HTMLInputElement>(null);
+  const campoInicioHora = useRef<HTMLInputElement>(null);
   const campoFimData = useRef<HTMLInputElement>(null);
+  const campoFimHora = useRef<HTMLInputElement>(null);
   const [cobrado, setCobrado] = useState({ inicio: false, fim: false });
   const gravada = reserva && datasDaReserva(reserva);
   const foraDe = (v: Periodo, doTipo: TipoReserva) => ({
@@ -262,7 +287,7 @@ export function FormReserva({
     setCobrado({ inicio: cobrado.inicio && fora.inicio, fim: cobrado.fim && fora.fim });
   }
   const aoSairDaData = useAoSairDoCampo(() => setCobrado(fora));
-  // Os campos continuam livres durante o envio: a recusa é conferida com o que está neles quando ela chega.
+  // A recusa é conferida com as datas da viagem relidas, que chegam depois deste desenho.
   const foraAgora = useRef((v: Periodo) => foraDe(v, tipo));
   useEffect(() => {
     foraAgora.current = (v) => foraDe(v, tipo);
@@ -276,6 +301,62 @@ export function FormReserva({
           formatarData(ultimoDiaDoFim(viagem, tipo)),
         )
       : null;
+
+  // Data ou hora pela metade (D13b): o valor é vazio, e só o campo sabe que há algo digitado. Salvar cobra; a mensagem de
+  // cada par some quando ele não tem mais campo pela metade, e só volta no próximo Salvar.
+  const [incompletos, setIncompletos] = useState<DataOuHora[]>([]);
+  const camposDeData = {
+    inicioData: campoInicioData,
+    inicioHora: campoInicioHora,
+    fimData: campoFimData,
+    fimHora: campoFimHora,
+  };
+  const lerIncompletos = () => DATAS_E_HORAS.filter((c) => camposDeData[c].current?.validity.badInput);
+  function reconferirIncompletos() {
+    if (incompletos.length === 0) return;
+    const agora = lerIncompletos().filter((c) => incompletos.some((i) => parDe(i) === parDe(c)));
+    if (agora.join() !== incompletos.join()) setIncompletos(agora);
+  }
+  /** Trocar `min` ou `max` apaga, no Chrome, a data pela metade: os novos esperam a pessoa completar ou apagar. */
+  function porLimites() {
+    for (const [campo, { min, max }] of [
+      [campoInicioData.current, limites.inicio],
+      [campoFimData.current, limites.fim],
+    ] as const) {
+      if (!campo || campo.validity.badInput) continue;
+      if (campo.min !== min) campo.min = min;
+      if (campo.max !== max) campo.max = max;
+    }
+  }
+  function aoMexerNasDatas() {
+    porLimites();
+    reconferirIncompletos();
+  }
+  // Valor novo, digitado ou vindo da busca de voo. Apagar o que sobrou não muda o valor nem dispara `input`: aí é a tecla
+  // que avisa (onKeyUp) ou, sem teclado, a saída do campo.
+  useLayoutEffect(aoMexerNasDatas);
+  const aoSairDoPar = useAoSairDoCampo(aoMexerNasDatas);
+  const inicioIncompleto = incompletos.some((c) => parDe(c) === 'inicio');
+  const fimIncompleto = incompletos.some((c) => parDe(c) === 'fim');
+  const mensagemDoParInicio = inicioIncompleto ? t.pelaMetade : erroDoInicio;
+  const mensagemDoParFim = fimIncompleto ? t.pelaMetade : erroDoFim;
+  /** `aria-invalid` e `aria-describedby` de um campo do par. `fora`: a data dele está fora da viagem. */
+  const ligarAoErro = (campo: DataOuHora, idDoErro: string, parIncompleto: boolean, fora = false) => {
+    const errado = parIncompleto ? incompletos.includes(campo) : fora;
+    return { 'aria-invalid': errado, 'aria-describedby': errado ? idDoErro : undefined };
+  };
+
+  /** Mostra o que está pela metade e leva o foco ao primeiro. false: nada está. */
+  function recusarIncompletos(): boolean {
+    const achados = lerIncompletos();
+    setIncompletos(achados);
+    const [primeiro] = achados;
+    if (primeiro === undefined) return false;
+    // A data do outro par pode estar fora da viagem: a mensagem dela aparece junto.
+    setCobrado(fora);
+    camposDeData[primeiro].current?.focus();
+    return true;
+  }
 
   /** Mostra o que está fora e leva o foco ao primeiro campo errado. false: as datas estão na viagem. */
   function recusarDatas(problema: { inicio: boolean; fim: boolean }): boolean {
@@ -322,6 +403,27 @@ export function FormReserva({
     nomeMax: LOCAL_MAX,
     aoLerNome: setOrigem,
   });
+
+  const form = useRef<HTMLFormElement>(null);
+  const valores = {
+    ...transporte,
+    tipo,
+    titulo,
+    inicioData,
+    inicioHora,
+    inicioFuso,
+    fimData,
+    fimHora,
+    fimFuso,
+    mapsLink: linkMaps.texto,
+    origem,
+    destino,
+    localizador,
+    detalhes,
+    pessoas,
+  };
+  const [iniciais] = useState(valores);
+  const mudou = useTextoAberto({ ...texto, alterado: alterado(iniciais, valores) }, form, salvando);
 
   const campos = camposDoTipo(tipo);
   const rotulos = rotulosDoTipo(tipo);
@@ -410,11 +512,11 @@ export function FormReserva({
 
   function enviar(e: FormEvent) {
     e.preventDefault();
-    if (ocupado || linkMaps.faltaLer) return;
+    if (ocupado || impedimento !== null || linkMaps.faltaLer) return;
     linkMaps.cobrar();
     setCobrarTelefone(true);
     setRecusaTelefone(false);
-    if (recusarDatas(fora)) {
+    if (recusarIncompletos() || recusarDatas(fora)) {
       // A mensagem fica no campo.
       aoErrar(null);
       return;
@@ -449,13 +551,6 @@ export function FormReserva({
       }
       return envioDoLink.recusar(codigo);
     });
-  }
-
-  /** O formulário tem texto diferente do da reserva com que abriu (um texto que não passa na conferência conta). */
-  function alterado(): boolean {
-    if (!reserva) return true;
-    const dados = conferir();
-    return typeof dados === 'string' || Object.keys(diferencas(reserva, dados)).length > 0;
   }
 
   /** "Usar estes dados": preenche o formulário com o trecho escolhido; nada é gravado antes de Salvar. */
@@ -495,6 +590,7 @@ export function FormReserva({
 
   return (
     <form
+      ref={form}
       noValidate
       onSubmit={enviar}
       onKeyDown={(e) => {
@@ -512,7 +608,12 @@ export function FormReserva({
       </h3>
       <div className="dois-campos">
         <Rotulado rotulo={t.tipo}>
-          <select data-testid="campo-tipo" value={tipo} onChange={(e) => mudarTipo(e.target.value as TipoReserva)}>
+          <select
+            data-testid="campo-tipo"
+            value={tipo}
+            aria-disabled={salvando || undefined}
+            onChange={(e) => !salvando && mudarTipo(e.target.value as TipoReserva)}
+          >
             {TIPOS_RESERVA.map((x) => (
               <option key={x} value={x}>
                 {textos.reservas.tipos[x]}
@@ -524,6 +625,7 @@ export function FormReserva({
           <input
             data-testid="campo-titulo"
             value={titulo}
+            readOnly={salvando}
             autoFocus
             autoComplete="off"
             onChange={(e) => setTitulo(e.target.value)}
@@ -538,6 +640,7 @@ export function FormReserva({
               <input
                 data-testid="campo-empresa"
                 value={transporte.empresa}
+                readOnly={salvando}
                 autoComplete="off"
                 onChange={(e) => mudarTransporte('empresa', e.target.value)}
               />
@@ -548,6 +651,7 @@ export function FormReserva({
               <input
                 data-testid="campo-numero"
                 value={transporte.numero}
+                readOnly={salvando}
                 autoComplete="off"
                 onChange={(e) => mudarTransporte('numero', e.target.value)}
               />
@@ -562,6 +666,7 @@ export function FormReserva({
                   inputMode="tel"
                   data-testid="campo-telefone"
                   value={transporte.telefone}
+                  readOnly={salvando}
                   autoComplete="off"
                   aria-invalid={erroDoTelefone !== null}
                   aria-describedby={erroDoTelefone ? `${id}-erro-telefone` : undefined}
@@ -584,6 +689,7 @@ export function FormReserva({
           conta={conta}
           numero={transporte.numero}
           data={inicioData}
+          travada={salvando}
           foraDaViagem={inicioData && inicioFora(viagem, inicioData) ? mensagemDoInicio : null}
           aoUsar={usarVoo}
         />
@@ -592,35 +698,38 @@ export function FormReserva({
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
         <div>
-          <div className="dois-campos">
+          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
             <Rotulado rotulo={t.data}>
               <input
                 ref={campoInicioData}
                 type="date"
                 data-testid="campo-inicio-data"
                 value={inicioData}
-                {...limites.inicio}
-                aria-invalid={erroDoInicio !== null}
-                aria-describedby={erroDoInicio ? `${id}-erro-inicio` : undefined}
+                readOnly={salvando}
+                {...ligarAoErro('inicioData', `${id}-erro-inicio`, inicioIncompleto, erroDoInicio !== null)}
                 onBlur={aoSairDaData}
                 onChange={(e) => setInicioData(e.target.value)}
               />
             </Rotulado>
             <Rotulado rotulo={t.hora}>
               <input
+                ref={campoInicioHora}
                 type="time"
                 data-testid="campo-inicio-hora"
                 value={inicioHora}
+                readOnly={salvando}
+                {...ligarAoErro('inicioHora', `${id}-erro-inicio`, inicioIncompleto)}
                 onChange={(e) => setInicioHora(e.target.value)}
               />
             </Rotulado>
           </div>
-          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={erroDoInicio} />
+          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={mensagemDoParInicio} />
         </div>
         <CampoFuso
           momento={t.inicio.toLowerCase()}
           testid="campo-inicio-fuso"
           valor={inicioFuso}
+          travado={salvando}
           aoMudar={escolherInicioFuso}
         />
       </fieldset>
@@ -628,35 +737,38 @@ export function FormReserva({
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.fim}</legend>
         <div>
-          <div className="dois-campos">
+          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
             <Rotulado rotulo={t.data}>
               <input
                 ref={campoFimData}
                 type="date"
                 data-testid="campo-fim-data"
                 value={fimData}
-                {...limites.fim}
-                aria-invalid={erroDoFim !== null}
-                aria-describedby={erroDoFim ? `${id}-erro-fim` : undefined}
+                readOnly={salvando}
+                {...ligarAoErro('fimData', `${id}-erro-fim`, fimIncompleto, erroDoFim !== null)}
                 onBlur={aoSairDaData}
                 onChange={(e) => setFimData(e.target.value)}
               />
             </Rotulado>
             <Rotulado rotulo={t.hora}>
               <input
+                ref={campoFimHora}
                 type="time"
                 data-testid="campo-fim-hora"
                 value={fimHora}
+                readOnly={salvando}
+                {...ligarAoErro('fimHora', `${id}-erro-fim`, fimIncompleto)}
                 onChange={(e) => setFimHora(e.target.value)}
               />
             </Rotulado>
           </div>
-          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={erroDoFim} />
+          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={mensagemDoParFim} />
         </div>
         <CampoFuso
           momento="fim"
           testid="campo-fim-fuso"
           valor={fimFuso}
+          travado={salvando}
           aoMudar={(fuso) => {
             setFimFuso(fuso);
             setFimFusoEscolhido(true);
@@ -664,13 +776,14 @@ export function FormReserva({
         />
       </fieldset>
 
-      {regra !== 'nao_usa' && <CampoLinkMaps estado={linkMaps} testids={TESTIDS_DO_LINK} />}
+      {regra !== 'nao_usa' && <CampoLinkMaps estado={linkMaps} testids={TESTIDS_DO_LINK} travado={salvando} />}
 
       <div className="dois-campos">
         <Rotulado rotulo={rotulos.origem}>
           <input
             data-testid="campo-origem"
             value={origem}
+            readOnly={salvando}
             autoComplete="off"
             onChange={(e) => setOrigem(e.target.value)}
           />
@@ -680,6 +793,7 @@ export function FormReserva({
             <input
               data-testid="campo-destino"
               value={destino}
+              readOnly={salvando}
               autoComplete="off"
               onChange={(e) => setDestino(e.target.value)}
             />
@@ -689,6 +803,7 @@ export function FormReserva({
           <input
             data-testid="campo-localizador"
             value={localizador}
+            readOnly={salvando}
             autoComplete="off"
             onChange={(e) => setLocalizador(e.target.value)}
           />
@@ -698,6 +813,7 @@ export function FormReserva({
         <textarea
           data-testid="campo-detalhes"
           value={detalhes}
+          readOnly={salvando}
           rows={3}
           onChange={(e) => setDetalhes(e.target.value)}
         />
@@ -712,7 +828,9 @@ export function FormReserva({
               type="checkbox"
               data-testid={`pessoa-reserva-${p.id}`}
               checked={pessoas.includes(p.id)}
+              aria-disabled={salvando || undefined}
               onChange={(e) =>
+                !salvando &&
                 setPessoas((atual) => (e.target.checked ? [...atual, p.id] : atual.filter((x) => x !== p.id)))
               }
             />
@@ -721,17 +839,24 @@ export function FormReserva({
         ))}
       </fieldset>
 
+      {impedimento !== null && (
+        <p role="alert" className="erro-do-campo">
+          {impedimento}
+        </p>
+      )}
       <div className="acoes">
-        <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || linkMaps.faltaLer}>
-          {t.salvar}
-        </Botao>
-        {conflito && aoVerVersaoNova && (
+        {impedimento === null && (
+          <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || linkMaps.faltaLer}>
+            {t.salvar}
+          </Botao>
+        )}
+        {conflito && impedimento === null && aoVerVersaoNova && (
           <Botao
             tipo="suave"
             curto
             data-testid="ver-versao-nova"
             ocupado={ocupado}
-            onClick={() => aoVerVersaoNova(alterado())}
+            onClick={() => aoVerVersaoNova(mudou())}
           >
             {textos.reservas.verVersaoNova}
           </Botao>
