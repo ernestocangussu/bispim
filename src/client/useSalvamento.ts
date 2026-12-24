@@ -14,6 +14,8 @@ interface Onde {
   nomeDaViagem: string;
   /** A leitura da lista que as escritas mudam. */
   listar: (conta: string, viagemId: string) => Promise<unknown>;
+  /** O que mais dizer junto da falha, a quem saiu. */
+  complemento?: () => string[];
 }
 
 /** O servidor pode ter gravado: a resposta se perdeu, ou o erro não veio do app (ex.: tempo limite no caminho). */
@@ -29,7 +31,10 @@ const motivoDe = (e: unknown) =>
  * `useTrava` para as escritas de uma seção. Com a pessoa na seção, nada muda: a seção mostra o erro. Se ela saiu antes do
  * fim, a tela em que está relê a lista, e a falha aparece nela, com o nome do que não foi salvo.
  */
-export function useSalvamento({ raiz, conta, viagemId, nomeDaViagem, listar }: Onde, aoTerminar?: () => void) {
+export function useSalvamento(
+  { raiz, conta, viagemId, nomeDaViagem, listar, complemento }: Onde,
+  aoTerminar?: () => void,
+) {
   const { erro } = useMensagens();
   const { ocupado, rodar: rodarNaTrava, vivo } = useTrava(aoTerminar);
   const falha = useRef<string | null>(null);
@@ -48,7 +53,9 @@ export function useSalvamento({ raiz, conta, viagemId, nomeDaViagem, listar }: O
       await acao();
       const aVista = raiz.current !== null && !raiz.current.closest('[hidden]');
       // Outra conta, ou a mesma depois de sair, não recebe a mensagem de antes.
-      if (falha.current !== null && !aVista && sessao.vale()) erro(falha.current);
+      if (falha.current !== null && !aVista && sessao.vale()) {
+        erro([falha.current, ...(complemento?.() ?? [])].join(' '));
+      }
     });
   }
 

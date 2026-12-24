@@ -530,9 +530,10 @@ export const textos = {
         n > 1 ? `Enviando ${nome} (${i} de ${n})` : `Enviando ${nome}`,
       enviados: (n: number) => (n === 1 ? 'Arquivo anexado.' : `${n} arquivos anexados.`),
       doArquivo: (nome: string, mensagem: string) => `${nome}: ${mensagem}`,
-      // Arquivos soltos ou escolhidos com outro envio em curso.
+      // Arquivos soltos ou escolhidos com outro envio, ou outra ação das reservas, em curso.
       naoEnviados: (n: number, quais: string) => `${n === 1 ? 'Não foi enviado' : 'Não foram enviados'}: ${quais}.`,
       espereOEnvio: 'Espere o envio atual terminar e anexe de novo.',
+      espereTerminar: 'Espere terminar e anexe de novo.',
       anexeDeNovo: 'Anexe de novo.',
       chegando: 'Arquivo ainda chegando. Tente em um minuto.',
       indisponivel: 'Arquivo indisponível. Avise quem enviou.',
