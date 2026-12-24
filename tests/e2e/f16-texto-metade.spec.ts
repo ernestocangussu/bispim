@@ -281,3 +281,132 @@ for (const [primeiro, segundo] of [
     await completar(page, primeiro, primeiro === 'inicio-hora' ? '21:00' : '2027-01-17');
     await salvarRecusado(page, m, segundo);
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Os dois pares pela metade: uma mensagem em cada um. Cada mensagem some sem tocar de novo em Salvar.
+
+const TODOS = Object.keys(NOMES) as Campo[];
+/** Só os campos `ruins` estão marcados como inválidos e ligados à mensagem do par; nos pares sem nenhum, não há mensagem. */
+async function conferirPares(page: Page, ruins: Campo[]) {
+  for (const c of TODOS) {
+    const ruim = ruins.includes(c);
+    if (ruim) await expect(campo(page, c)).toHaveAttribute('aria-invalid', 'true');
+    else await expect(campo(page, c)).not.toHaveAttribute('aria-invalid', 'true');
+    if (!ruins.some((r) => parDe(r) === parDe(c))) {
+      await expect(erroDe(page, c)).toBeHidden();
+      continue;
+    }
+    await expect(erroDe(page, c)).toBeVisible();
+    await expect(erroDe(page, c)).toHaveText(MENSAGEM);
+    const id = await erroDe(page, c).getAttribute('id');
+    expect(id).toBeTruthy();
+    const ligados = ((await campo(page, c).getAttribute('aria-describedby')) ?? '').split(/\s+/);
+    expect(ligados.includes(id!), `${c} ligado à mensagem`).toBe(ruim);
+  }
+}
+/** Completa (com valor) ou apaga o campo, que fica com o foco: a mensagem não pode depender de sair dele. */
+async function consertar(page: Page, c: Campo, valor?: string) {
+  if (valor) await completar(page, c, valor);
+  else await apagar(page, c);
+  await expect(campo(page, c)).toBeFocused();
+}
+
+for (const { qual, primeiro, segundo } of [
+  { qual: 'nova', primeiro: 'inicio-data', segundo: 'fim-hora' },
+  { qual: 'trem', primeiro: 'inicio-hora', segundo: 'fim-data' },
+] as const)
+  test(`D13b: ${QUAIS[qual]!.nome}, ${NOMES[primeiro]} e ${NOMES[segundo]} pela metade: as duas mensagens, cada uma no seu campo, e o foco no primeiro`, async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    await preencher(page, qual);
+    if (qual === 'nova') await campo(page, 'fim-data').fill('2027-01-16');
+    // Na ordem contrária, para o foco não estar já no campo certo.
+    await deixarPelaMetade(page, segundo);
+    await deixarPelaMetade(page, primeiro);
+    await campo(page, 'titulo').focus();
+    await salvarRecusado(page, m, primeiro);
+    await conferirPares(page, [primeiro, segundo]);
+  });
+
+for (const { qual, primeiro, segundo, inicio, fim } of [
+  // Início apagado, fim completado.
+  {
+    qual: 'trem',
+    primeiro: { c: 'inicio-hora', valor: undefined },
+    segundo: { c: 'fim-data', valor: '2027-01-18' },
+    inicio: '2027-01-16',
+    fim: '2027-01-18T07:00',
+  },
+  // Início completado, fim apagado.
+  {
+    qual: 'nova',
+    primeiro: { c: 'inicio-data', valor: '2027-01-16' },
+    segundo: { c: 'fim-data', valor: undefined },
+    inicio: '2027-01-16',
+    fim: null,
+  },
+] as const)
+  test(`D13b: ${QUAIS[qual]!.nome}, dois pares pela metade: ${NOMES[primeiro.c]} ${primeiro.valor ? 'completada' : 'apagada'}, só a mensagem dela some, sem salvar; ${NOMES[segundo.c]} ${segundo.valor ? 'completada' : 'apagada'}, some a outra`, async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    await preencher(page, qual);
+    await deixarPelaMetade(page, segundo.c);
+    await deixarPelaMetade(page, primeiro.c);
+    await salvarRecusado(page, m, primeiro.c);
+    await consertar(page, primeiro.c, primeiro.valor);
+    await conferirPares(page, [segundo.c]);
+    await consertar(page, segundo.c, segundo.valor);
+    await conferirPares(page, []);
+    expect(m.contarEnviados(CRIAR) + m.contarEnviados(EDITAR), 'pedidos antes de salvar de novo').toBe(0);
+    const corpo = await salvarAceito(page, m, qual);
+    expect(corpo.inicio?.local).toBe(inicio);
+    expect(corpo.fim?.local ?? null).toBe(fim);
+  });
+
+for (const { data, hora, valores } of [
+  { data: 'inicio-data', hora: 'inicio-hora', valores: ['2027-01-15', '21:00'] },
+  { data: 'fim-data', hora: 'fim-hora', valores: [undefined, undefined] },
+] as const)
+  test(`D13b: ${NOMES[data]} e ${NOMES[hora]} pela metade: a mensagem do par fica enquanto sobrar uma, e some com a última ${valores[0] ? 'completada' : 'apagada'}`, async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    await preencher(page, 'trem');
+    await deixarPelaMetade(page, hora);
+    await deixarPelaMetade(page, data);
+    await salvarRecusado(page, m, data);
+    await conferirPares(page, [data, hora]);
+    await consertar(page, data, valores[0]);
+    await conferirPares(page, [hora]);
+    await consertar(page, hora, valores[1]);
+    await conferirPares(page, []);
+  });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Só no Chromium: trocar `min` ou `max` de um campo de data apaga o trecho digitado nele. Se o limite do fim acompanhar o
+// início nessa hora, a data do fim some calada e a reserva é gravada sem ela. O controle prova isso na mesma tela.
+
+for (const controle of [false, true])
+  test(`D13b: ${controle ? 'controle: com o limite do fim trocado junto com o início, o trecho do fim some' : 'edição com fim, data do fim pela metade e, depois, outra data do início: o trecho do fim continua, e salvar é recusado'}`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'desktop', 'trocar o limite só apaga o trecho no Chromium');
+    const m = await abrir(page);
+    await preencher(page, 'trem');
+    if (controle)
+      await campo(page, 'inicio-data').evaluate((inicio: HTMLInputElement) => {
+        const fim = document.querySelector<HTMLInputElement>('[data-testid="campo-fim-data"]')!;
+        inicio.addEventListener('input', () => (fim.min = inicio.value));
+      });
+    await deixarPelaMetade(page, 'fim-data');
+    await completar(page, 'inicio-data', '2027-01-15');
+    if (controle) {
+      await expect.poll(() => pelaMetade(page, 'fim-data')).toBe(false);
+      return;
+    }
+    await salvarRecusado(page, m, 'fim-data');
+    expect(await pelaMetade(page, 'fim-data'), 'o trecho do fim continua no campo').toBe(true);
+    await conferirPares(page, ['fim-data']);
+  });
