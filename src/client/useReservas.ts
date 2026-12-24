@@ -57,6 +57,8 @@ export function useParteDaViagem<T>(
   // Leituras a caminho, com qualquer fim.
   const [lendo, setLendo] = useState(0);
   const ultima = useRef(0);
+  /** A lista mais nova, já antes de a tela a desenhar. */
+  const ultimaLida = useRef<T | null>(null);
   const aoPerder = useRef(aoPerderViagem);
   useEffect(() => {
     aoPerder.current = aoPerderViagem;
@@ -69,6 +71,7 @@ export function useParteDaViagem<T>(
     try {
       const lida = await listar(conta, viagemId);
       if (vivo.current && numero === ultima.current) {
+        ultimaLida.current = lida;
         setLista(lida);
         setFalhou(false);
         setDesatualizada(false);
@@ -129,7 +132,7 @@ export function useParteDaViagem<T>(
   // A primeira leitura só sai depois do primeiro desenho.
   const lendoAgora = lendo > 0 || (lista === null && !falhou);
 
-  return { lista, falhou, desatualizada, lendo: lendoAgora, setDesatualizada, carregar, reler, aoPerder };
+  return { lista, ultimaLida, falhou, desatualizada, lendo: lendoAgora, setDesatualizada, carregar, reler, aoPerder };
 }
 
 /** As reservas, iguais no iPhone e no computador. */

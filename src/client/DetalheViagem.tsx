@@ -275,8 +275,11 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   }, [carregou, admin]);
 
   /** Relê depois de uma escrita que tirou algo da tela. Se só a releitura falhar, a tela diz que pode estar velha. */
-  /** 'velha': a releitura falhou e a tela ficou como estava; 'fim': a tela saiu (404, 401 ou desmontada). */
-  async function reler(aoLerDeNovo?: (viagem: Viagem) => void): Promise<'ok' | 'velha' | 'fim'> {
+  /**
+   * 'velha': a releitura falhou e a tela ficou como estava; 'sumiu': 404, e a pessoa já foi levada à lista, com a
+   * mensagem; 'fim': a tela saiu (401 ou desmontada).
+   */
+  async function reler(aoLerDeNovo?: (viagem: Viagem) => void): Promise<'ok' | 'velha' | 'sumiu' | 'fim'> {
     try {
       const lido = await carregar();
       aoLerDeNovo?.(lido.viagem);
@@ -285,7 +288,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       if (!vivo.current || telaSemConta(e)) return 'fim';
       if (e instanceof ErroApi && e.status === 404) {
         sumiu();
-        return 'fim';
+        return 'sumiu';
       }
       setDesatualizada(true);
       return 'velha';
@@ -384,12 +387,14 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
   /**
    * Relê tudo o que está na tela, sem apagar nada dela. Se a viagem não veio, as listas não são pedidas: um aviso
-   * de tela desatualizada basta, e quem foi removido já está a caminho da lista. true: veio tudo.
+   * de tela desatualizada basta, e quem foi removido já está a caminho da lista ('sumiu'). true: veio tudo.
    */
-  async function relerTudo(): Promise<boolean> {
+  async function relerTudo(): Promise<boolean | 'sumiu'> {
     setRelendoTudo(true);
     try {
-      if ((await reler()) !== 'ok' || !vivo.current) return false;
+      const daViagem = await reler();
+      if (daViagem === 'sumiu') return 'sumiu';
+      if (daViagem !== 'ok' || !vivo.current) return false;
       const partes = await Promise.all([reservas, lugares, ordem].map((parte) => parte.current?.reler()));
       return partes.every((r) => r === undefined || r === 'ok');
     } finally {

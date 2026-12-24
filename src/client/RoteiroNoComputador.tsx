@@ -53,7 +53,7 @@ function posicaoEm(lista: Element, y: number, de: number): number {
 export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }: Props) {
   const souCriador = viagem.papel === 'criador';
   const { erro, aviso } = useMensagens();
-  const raiz = useRef<HTMLElement>(null);
+  const { raiz } = ordem;
   const titulo = useRef<HTMLHeadingElement>(null);
   const pedirFoco = useFoco(raiz);
   const { ocupado, rodar } = useTrava(() => pedirFoco([titulo, 'main']));

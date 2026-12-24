@@ -12,6 +12,7 @@ import {
   ErroRespostaPerdida,
   ErroSemConexao,
   excluirReserva,
+  guardarSessaoNaTela,
   listarReservas,
   mensagemDe,
   type AnexoReserva,
@@ -48,6 +49,18 @@ interface Envio {
   n: number;
   enviados: number;
   total: number;
+}
+
+/** Uma ação da seção. Os arquivos que chegam durante ela não vão, e a tela diz. */
+interface EmCurso {
+  /** O que fazer com eles enquanto ela não termina. */
+  espere: string;
+  /** O que ela já disse. */
+  resultado: string | null;
+  /** Os que chegaram, por reserva. */
+  lotes: Map<string, { titulo: string; nomes: string[] }>;
+  /** A reserva que ela excluiu. */
+  excluida: string | null;
 }
 
 const tr = textos.reservas;
@@ -117,15 +130,30 @@ interface Props {
  */
 export function Reservas(props: Props) {
   const { viagemId, conta, membros, viagem, relerViagem } = props;
-  const { erro, aviso } = useMensagens();
+  const mensagens = useMensagens();
+  /** null: nenhuma ação em curso. */
+  const emCurso = useRef<EmCurso | null>(null);
   const raiz = useRef<HTMLElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
   const pedirFoco = useFoco(raiz);
   // Para onde vai o foco quando a ação em curso terminar. Pedido no fim (e não no meio) da ação: um pedido feito
   // no meio seria trocado pelo do fim, que só leva o foco se ele se perdeu.
   const focoAoTerminar = useRef<{ destinos: DestinoDeFoco[]; sempre: boolean } | null>(null);
-  const onde = { raiz, conta, viagemId, nomeDaViagem: viagem.nome, listar: listarReservas };
-  const { ocupado, rodar, gravar, seSair, vivo } = useSalvamento(onde, () => {
+  const onde = {
+    raiz,
+    conta,
+    viagemId,
+    nomeDaViagem: viagem.nome,
+    listar: listarReservas,
+    complemento: () => naoEnviados(ta.anexeDeNovo),
+  };
+  const {
+    ocupado,
+    rodar: rodarNaTrava,
+    gravar,
+    seSair,
+    vivo,
+  } = useSalvamento(onde, () => {
     const pedido = focoAoTerminar.current;
     focoAoTerminar.current = null;
     if (pedido) pedirFoco(pedido.destinos, pedido.sempre);
@@ -134,7 +162,7 @@ export function Reservas(props: Props) {
   const focarAoTerminar = (destinos: DestinoDeFoco[], sempre = false) => {
     focoAoTerminar.current = { destinos, sempre };
   };
-  const { lista, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
+  const { lista, ultimaLida, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
   const [modo, setModo] = useState<Modo>(null);
   // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);
@@ -157,6 +185,57 @@ export function Reservas(props: Props) {
       window.removeEventListener('drop', segurar);
     };
   }, []);
+
+  // ---- Mensagens, e os arquivos que chegam durante uma ação ----
+
+  /** Os arquivos que não foram, com `oQueFazer` só para as reservas em que ainda dá para anexar; vazio se não há nenhum. */
+  function naoEnviados(oQueFazer: string): string[] {
+    const atual = emCurso.current;
+    if (!atual) return [];
+    const daParaAnexar = (id: string) =>
+      id !== atual.excluida && (ultimaLida.current?.some((r) => r.id === id && r.podeEditar) ?? true);
+    const lotes = [...atual.lotes].map(([id, l]) => ({ ...l, anexavel: daParaAnexar(id) }));
+    const frase = (quais: typeof lotes) =>
+      ta.naoEnviados(
+        quais.reduce((soma, l) => soma + l.nomes.length, 0),
+        quais.map((l) => ta.daReserva(l.nomes, l.titulo)).join('; '),
+      );
+    const perdidos = lotes.filter((l) => !l.anexavel);
+    const anexaveis = lotes.filter((l) => l.anexavel);
+    return [
+      ...(perdidos.length > 0 ? [frase(perdidos)] : []),
+      ...(anexaveis.length > 0 ? [frase(anexaveis), oQueFazer] : []),
+    ];
+  }
+
+  /** O que a ação em curso já disse e os arquivos que não foram, juntos: um não apaga o outro. */
+  function mostrarJuntos(oQueFazer: string) {
+    const resultado = emCurso.current?.resultado;
+    mensagens.erro([...(resultado ? [resultado] : []), ...naoEnviados(oQueFazer)].join(' '));
+  }
+
+  function dizer(tipo: 'erro' | 'aviso', mensagem: string | null) {
+    const atual = emCurso.current;
+    if (atual) atual.resultado = mensagem;
+    if (atual && mensagem !== null && atual.lotes.size > 0) mostrarJuntos(atual.espere);
+    else mensagens[tipo](mensagem);
+  }
+  const erro = (mensagem: string | null) => dizer('erro', mensagem);
+  const aviso = (mensagem: string | null) => dizer('aviso', mensagem);
+
+  /** Toda ação da seção passa por aqui. No fim, diz de novo os arquivos que não foram. */
+  function rodar(acao: () => Promise<void>, espere: string = ta.espereTerminar): Promise<void> {
+    const esta: EmCurso = { espere, resultado: null, lotes: new Map(), excluida: null };
+    return rodarNaTrava(async () => {
+      const sessao = guardarSessaoNaTela();
+      emCurso.current = esta;
+      await acao();
+      if (esta.lotes.size > 0 && vivo.current && sessao.vale()) mostrarJuntos(ta.anexeDeNovo);
+    }).finally(() => {
+      // Com a trava fechada, `acao` nem começou, e a em curso é outra.
+      if (emCurso.current === esta) emCurso.current = null;
+    });
+  }
 
   /** Depois de uma escrita que valeu: avisa e relê. */
   async function terminar(mensagem: string) {
@@ -291,12 +370,16 @@ export function Reservas(props: Props) {
     });
   }
 
+  /**
+   * Editar de novo a reserva que já está no formulário não troca a reserva de base: o texto digitado iria com a versão
+   * de uma releitura, por cima do que outra pessoa gravou.
+   */
   function abrirForm(novo: Modo) {
     abridor.current = focoAtual();
     erro(null);
     aviso(null);
     setPedido(null);
-    setModo(novo);
+    setModo((m) => (m?.tipo === 'editar' && novo?.tipo === 'editar' && m.reserva.id === novo.reserva.id ? m : novo));
   }
 
   function fecharForm() {
@@ -382,6 +465,7 @@ export function Reservas(props: Props) {
         (l) => !l.some((x) => x.id === r.id),
       );
       if (!ok) return;
+      if (emCurso.current) emCurso.current.excluida = r.id;
       setPedido(null);
       setModo((m) => (m?.tipo === 'editar' && m.reserva.id === r.id ? null : m));
       focarAoTerminar([titulo, 'main']);
@@ -500,15 +584,27 @@ export function Reservas(props: Props) {
       }
       if (erros.length > 0) erro(erros.join(' '));
       else if (enviados > 0) aviso(ta.enviados(enviados));
-    });
+    }, ta.espereOEnvio);
+  }
+
+  /** Arquivos soltos ou escolhidos. Com uma ação em curso, não vão, e a tela diz. */
+  function receber(r: Reserva, arquivos: File[]) {
+    if (arquivos.length === 0) return;
+    const atual = emCurso.current;
+    if (!atual) {
+      anexar(r, arquivos);
+      return;
+    }
+    const nomes = new Set([...(atual.lotes.get(r.id)?.nomes ?? []), ...arquivos.map((a) => a.name)]);
+    atual.lotes.set(r.id, { titulo: r.titulo, nomes: [...nomes] });
+    mostrarJuntos(atual.espere);
   }
 
   function aoSoltar(r: Reserva, e: DragEvent<HTMLElement>) {
     if (!temArquivos(e)) return;
     e.preventDefault();
     setAlvoDoArraste(null);
-    const arquivos = Array.from(e.dataTransfer.files);
-    if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
+    receber(r, Array.from(e.dataTransfer.files));
   }
 
   function baixar(r: Reserva, a: AnexoReserva) {
@@ -659,7 +755,7 @@ export function Reservas(props: Props) {
                       const arquivos = Array.from(e.target.files ?? []);
                       // Limpo: escolher o mesmo arquivo de novo dispara outra vez.
                       e.target.value = '';
-                      if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
+                      receber(r, arquivos);
                     }}
                   />
                 </label>

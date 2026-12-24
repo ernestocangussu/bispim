@@ -267,6 +267,8 @@ export const textos = {
       `Não foi salvo: ${oQue}, na viagem ${viagem}. ${motivo}`,
     confiraSeSalvou: (oQue: string, viagem: string) =>
       `Sem resposta do servidor. Confira se foi salvo: ${oQue}, na viagem ${viagem}.`,
+    /** O motivo, quando é uma reserva ou a ordem do Roteiro. */
+    mudouAntes: 'Ela mudou antes, em outra tela ou por outra pessoa.',
     desatualizada: 'A tela pode estar desatualizada.',
     atualizar: 'Atualizar',
     atualizadoAs: (hora: string) => `Atualizado às ${hora}`,
@@ -312,6 +314,8 @@ export const textos = {
     subir: (nome: string) => `Subir ${nome}`,
     descer: (nome: string) => `Descer ${nome}`,
     posicao: (nome: string, n: number, total: number) => `${nome}: posição ${n} de ${total}`,
+    // O nome do que se salvava, no aviso a quem saiu da tela.
+    aOrdem: 'ordem dos lugares no Roteiro',
     soCriador: 'Só quem criou a viagem muda a ordem dos lugares.',
     mudouSemAtualizar:
       'A ordem deste dia mudou em outro lugar, e os movimentos ainda não gravados foram desfeitos. Não foi possível atualizar a tela: toque em Atualizar antes de mover de novo.',
@@ -425,7 +429,6 @@ export const textos = {
     // Os nomes do que se salvava, no aviso a quem saiu da tela.
     aReserva: (titulo: string) => `reserva ${titulo}`,
     asMudancas: (titulo: string) => `mudanças na reserva ${titulo}`,
-    mudouAntes: 'Ela mudou antes, em outra tela ou por outra pessoa.',
     criada: 'Reserva criada.',
     salva: 'Reserva salva.',
     excluida: 'Reserva excluída.',
@@ -527,6 +530,11 @@ export const textos = {
         n > 1 ? `Enviando ${nome} (${i} de ${n})` : `Enviando ${nome}`,
       enviados: (n: number) => (n === 1 ? 'Arquivo anexado.' : `${n} arquivos anexados.`),
       doArquivo: (nome: string, mensagem: string) => `${nome}: ${mensagem}`,
+      // Arquivos soltos ou escolhidos com outro envio, ou outra ação das reservas, em curso.
+      naoEnviados: (n: number, quais: string) => `${n === 1 ? 'Não foi enviado' : 'Não foram enviados'}: ${quais}.`,
+      espereOEnvio: 'Espere o envio atual terminar e anexe de novo.',
+      espereTerminar: 'Espere terminar e anexe de novo.',
+      anexeDeNovo: 'Anexe de novo.',
       chegando: 'Arquivo ainda chegando. Tente em um minuto.',
       indisponivel: 'Arquivo indisponível. Avise quem enviou.',
       tamanho: (bytes: number) =>
