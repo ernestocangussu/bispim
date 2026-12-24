@@ -223,6 +223,8 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await page.getByTestId('editar-reserva-r1').click();
     await page.getByTestId('campo-titulo').fill('Outro título');
     await page.getByTestId('cancelar-reserva').click();
+    // F16, D4: com texto alterado, Cancelar pergunta antes de descartar.
+    await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     expect(await m.contarEnviadosDepois(EDITAR)).toBe(0);
     await expect(page.getByTestId('reserva-r1')).toContainText('Voo GRU-LIS');
