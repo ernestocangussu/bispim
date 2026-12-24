@@ -72,6 +72,8 @@ export function trechosNaTela(
   tempos: TemposDeTransporte = {},
 ): TrechoNaTela[] {
   return trechosDoDia(itens, hospedagens).flatMap((trecho, i) => {
+    // A hospedagem do topo do dia não está na lista. A hora dela é a da saída, talvez de outro dia: não conta como noite.
+    const saiDoTopo = i === 0 && trecho.de !== itens[0];
     const de = ladoDe(trecho.de, true);
     const para = ladoDe(trecho.para, false);
     const [pontoDe, pontoPara] = [de.ponto ?? de.aproximado, para.ponto ?? para.aproximado];
@@ -86,7 +88,7 @@ export function trechosNaTela(
       quanto = t.aPe(minutosNaTela(estimativa.min));
     } else if (estimativa) {
       quanto = t.distancia(kmNaTela(estimativa.km));
-      if (!saiDeNoite(trecho.de)) {
+      if (saiDoTopo || !saiDeNoite(trecho.de)) {
         const chave = chaveDoTrecho(pontoDe!, pontoPara!);
         const min = tempos[chave];
         if (min === undefined) falta = { chave, de: idDoItem(trecho.de), para: idDoItem(trecho.para) };

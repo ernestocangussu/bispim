@@ -460,6 +460,38 @@ describe('C19 a C23: o que a tela mostra e pede', () => {
     expect(pedir([])).toEqual([]);
   });
 
+  // "Hoje" é 15/06: a estada até 18/06 está no meio; a que termina em 15/06, no dia da saída.
+  it.each([
+    ['dia do meio, saída às 04:00', '2027-06-18T04:00'],
+    ['dia do meio, saída às 23:00', '2027-06-18T23:00'],
+    ['dia da saída, às 04:00', `${HOJE}T04:00`],
+    ['dia da saída, às 23:00', `${HOJE}T23:00`],
+  ])(
+    'C20 (P358): hospedagem no topo, %s: o trecho dela é pedido e mostra o tempo; o da reserva que termina às 23h, não',
+    async (_, saida) => {
+      const { trechosNaTela, trechosAPedir } = await cliente();
+      const hotel = reserva('hotel', 12.3, '2027-06-12T15:00', saida, 'hospedagem');
+      const itens = [R('show', 12.39, `${HOJE}T20:00`, `${HOJE}T23:00`), lugar('fim', 12.48)];
+      const pedidos = trechosAPedir([{ dia: HOJE, trechos: trechosNaTela(itens, [hotel], {}) }], HOJE);
+      expect(pedidos).toEqual([{ chave: chave(12.3, 12.39), de: 'hotel', para: 'show' }]);
+      const tempos = { [chave(12.3, 12.39)]: 30, [chave(12.39, 12.48)]: 30 };
+      expect(trechosNaTela(itens, [hotel], tempos).map((l) => l.texto)).toEqual([
+        'cerca de 30 min de transporte',
+        'cerca de 12 km',
+      ]);
+    },
+  );
+
+  it('C15 e C20 (P358): duas hospedagens em curso: nenhum trecho sai do topo, e a primeira reserva da lista ainda conta como noite', async () => {
+    const { trechosNaTela, trechosAPedir } = await cliente();
+    const hotel = (id: string, lat: number) => reserva(id, lat, '2027-06-12T15:00', '2027-06-18T04:00', 'hospedagem');
+    const itens = [R('show', 12.39, `${HOJE}T20:00`, `${HOJE}T23:00`), lugar('fim', 12.48)];
+    const ver = (tempos: Record<string, number>) =>
+      trechosNaTela(itens, [hotel('h1', 12.3), hotel('h2', 12.2)], tempos);
+    expect(ver({ [chave(12.39, 12.48)]: 30 }).map((l) => l.texto)).toEqual(['cerca de 12 km']);
+    expect(trechosAPedir([{ dia: HOJE, trechos: ver({}) }], HOJE)).toEqual([]);
+  });
+
   it('Borda: o mesmo par, de noite num dia e de dia no outro: pedido uma vez, pelo dia', async () => {
     const { trechosNaTela, trechosAPedir } = await cliente();
     const dias = [

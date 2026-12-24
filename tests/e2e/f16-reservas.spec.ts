@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { LISTA, simularF03, TIPOS_RESERVA, type MundoF03, type Ponta } from './f03-tela-apoio';
 import { LER, LER_ORDEM } from './f10-apoio';
+import { LER_TEMPOS } from './f12-trechos-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
@@ -603,7 +604,7 @@ test.describe('C38, C37: releitura com as telas novas', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas, lugares e a ordem dos dias, uma vez cada; convites, só no Grupo', async ({
+test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas, lugares, a ordem dos dias e os tempos de transporte gravados, uma vez cada; convites, só no Grupo', async ({
   page,
 }) => {
   const pedidos: string[] = [];
@@ -624,6 +625,7 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reser
       '/api/viagens/praia/lugares',
       '/api/viagens/praia/ordem',
       '/api/viagens/praia/reservas',
+      '/api/viagens/praia/trechos',
     ]
       .map((c) => `GET ${c}`)
       .sort(),
@@ -631,9 +633,9 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reser
   await irParaGrupo(page);
   await expect.poll(() => m.contar(/^GET .*\/convites$/)).toBe(1);
   expect(
-    [await m.contarEnviadosDepois(VIAGENS), ...[LISTA, LER, LER_ORDEM].map((c) => m.contarEnviados(c))],
-    'trocar de aba não relê a lista, as reservas, os lugares nem a ordem',
-  ).toEqual([1, 1, 1, 1]);
+    [await m.contarEnviadosDepois(VIAGENS), ...[LISTA, LER, LER_ORDEM, LER_TEMPOS].map((c) => m.contarEnviados(c))],
+    'ir ao Grupo não relê a lista, as reservas, os lugares, a ordem nem os tempos',
+  ).toEqual([1, 1, 1, 1, 1]);
 });
 
 test('Esclarecimento 4: no computador, a seção Reservas não muda: por dia, com editar e excluir, sem filtros nem detalhe', async ({
