@@ -12,6 +12,7 @@ import {
   ErroRespostaPerdida,
   ErroSemConexao,
   excluirReserva,
+  listarReservas,
   mensagemDe,
   type AnexoReserva,
   type DadosReserva,
@@ -25,8 +26,9 @@ import { datasDaReserva } from './datas';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
-import { Botao, focoAtual, seletorDe, useFoco, useMensagens, useTrava, type DestinoDeFoco } from './ui';
+import { Botao, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
+import { useSalvamento } from './useSalvamento';
 
 // A reserva é a de quando o formulário abriu: o que muda é contado a partir dela, e não de uma releitura feita no
 // meio, que faria o campo não tocado desfazer uma edição gravada depois. A versão dela vai no PATCH (F17, PR 3):
@@ -103,7 +105,7 @@ interface Props {
   /** Membros ativos da viagem. */
   membros: Membro[];
   leitura: ParteDaViagem<Reserva[]>;
-  viagem: Periodo;
+  viagem: Periodo & { nome: string };
   /** Relê a viagem (as datas mudaram com a tela aberta); null se não deu. */
   relerViagem: () => Promise<Periodo | null>;
 }
@@ -122,7 +124,8 @@ export function Reservas(props: Props) {
   // Para onde vai o foco quando a ação em curso terminar. Pedido no fim (e não no meio) da ação: um pedido feito
   // no meio seria trocado pelo do fim, que só leva o foco se ele se perdeu.
   const focoAoTerminar = useRef<{ destinos: DestinoDeFoco[]; sempre: boolean } | null>(null);
-  const { ocupado, rodar, vivo } = useTrava(() => {
+  const onde = { raiz, conta, viagemId, nomeDaViagem: viagem.nome, listar: listarReservas };
+  const { ocupado, rodar, gravar, seSair, vivo } = useSalvamento(onde, () => {
     const pedido = focoAoTerminar.current;
     focoAoTerminar.current = null;
     if (pedido) pedirFoco(pedido.destinos, pedido.sempre);
@@ -167,16 +170,17 @@ export function Reservas(props: Props) {
    * `conferir` diz se o que se queria já está feito (no 409, é o reenvio de uma edição que já tinha sido gravada,
    * C19). Senão, o 409 deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o erro, fecha o que estava aberto e relê.
    * `noCampo` mostra no formulário a recusa que é de um campo dele; com true, o erro geral não aparece.
-   * true: a escrita valeu (ou a releitura mostrou que valeu).
+   * `oQue`: o nome da escrita, se der para sair da tela antes do fim dela. true: a escrita valeu (ou a releitura mostrou que valeu).
    */
   async function escrever(
     acao: () => Promise<unknown>,
     conferir: ((l: Reserva[]) => boolean) | null,
     semResposta: string = textos.viagem.semResposta,
     noCampo?: RecusarNoCampo,
+    oQue?: string,
   ): Promise<boolean> {
     try {
-      await acao();
+      await gravar(acao, oQue);
       return true;
     } catch (e) {
       // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela. Sem repetir nada.
@@ -206,8 +210,11 @@ export function Reservas(props: Props) {
           erro(mensagemDe(e));
           return false;
         }
+        if (conferir?.(lida)) {
+          seSair(null);
+          return true;
+        }
         if (!vivo.current) return false;
-        if (conferir?.(lida)) return true;
         if (mudouAntes) {
           // Excluída por outra pessoa depois do 409: não há versão nova para ver; o texto continua no formulário.
           const existe = modo?.tipo === 'editar' && lida.some((r) => r.id === modo.reserva.id);
@@ -324,6 +331,7 @@ export function Reservas(props: Props) {
             },
             undefined,
             recusarNoCampo,
+            tr.asMudancas(dados.titulo),
           );
           if (!ok) return;
         }
@@ -337,6 +345,7 @@ export function Reservas(props: Props) {
           null,
           tr.semRespostaCriar,
           recusarNoCampo,
+          tr.aReserva(dados.titulo),
         );
         if (!ok) return;
         focar = novoId ? `editar-reserva-${novoId}` : null;
@@ -397,7 +406,10 @@ export function Reservas(props: Props) {
 
   // ---- Anexos ----
 
-  /** Envia os arquivos um por vez, com a barra de progresso. Os recusados aqui nem saem do computador. */
+  /**
+   * Envia os arquivos um por vez, com a barra de progresso. Os recusados aqui nem saem do computador. Se a pessoa sai, o
+   * envio continua.
+   */
   function anexar(r: Reserva, arquivos: File[]) {
     void rodar(async () => {
       erro(null);
@@ -405,8 +417,9 @@ export function Reservas(props: Props) {
       const erros: string[] = [];
       const comNome = (nome: string, mensagem: string) =>
         arquivos.length > 1 ? ta.doArquivo(nome, mensagem) : mensagem;
-      let enviados = 0;
+      const entraram = new Set<File>();
       let parar = false;
+      let semCerteza = false;
       for (let i = 0; i < arquivos.length && !parar; i++) {
         const arquivo = arquivos[i]!;
         const problema = problemaDoArquivo(arquivo);
@@ -424,12 +437,14 @@ export function Reservas(props: Props) {
           total: arquivo.size,
         });
         try {
-          await enviarAnexo(conta, viagemId, r.id, arquivo, (feitos, total) => {
-            if (vivo.current) setEnvio((e) => e && { ...e, enviados: feitos, total });
-          });
-          enviados++;
+          await gravar(() =>
+            enviarAnexo(conta, viagemId, r.id, arquivo, (feitos, total) => {
+              if (vivo.current) setEnvio((e) => e && { ...e, enviados: feitos, total });
+            }),
+          );
+          entraram.add(arquivo);
         } catch (e) {
-          if (!vivo.current || telaSemConta(e)) {
+          if (telaSemConta(e)) {
             setEnvio(null);
             return;
           }
@@ -444,12 +459,12 @@ export function Reservas(props: Props) {
                 .find((x) => x.id === r.id)
                 ?.anexos.some((a) => !antes.has(a.id) && a.nome === arquivo.name && a.tamanho === arquivo.size);
               if (entrou) {
-                enviados++;
+                entraram.add(arquivo);
                 continue;
               }
               erros.push(textos.erros.semConexao);
             } catch (e2) {
-              if (!vivo.current || telaSemConta(e2)) {
+              if (telaSemConta(e2)) {
                 setEnvio(null);
                 return;
               }
@@ -459,6 +474,7 @@ export function Reservas(props: Props) {
                 return;
               }
               setDesatualizada(true);
+              semCerteza = true;
               erros.push(navigator.onLine === false ? textos.erros.semConexao : textos.viagem.semRespostaSemAtualizar);
             }
             parar = true;
@@ -470,6 +486,9 @@ export function Reservas(props: Props) {
         }
       }
       setEnvio(null);
+      const enviados = entraram.size;
+      const faltaram = arquivos.filter((a) => !entraram.has(a)).map((a) => a.name);
+      if (faltaram.length > 0) seSair(ta.daReserva(faltaram, r.titulo), semCerteza ? null : erros.join(' '));
       if (!vivo.current) return;
       if (enviados > 0 || parar) {
         const estado = await reler();

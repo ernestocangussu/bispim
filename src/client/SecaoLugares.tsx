@@ -7,6 +7,7 @@ import {
   ErroApi,
   ErroRespostaPerdida,
   excluirLugar,
+  listarLugares,
   mensagemDe,
   type DadosLugar,
   type Lugar,
@@ -21,18 +22,9 @@ import { conferirNomeDoLugar, FormLugar } from './FormLugar';
 import { tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar } from './icones';
 import { blocoDe, foraDaViagem, lugaresPorDia, ondeEsta } from './lugares';
-import {
-  Botao,
-  BotaoRedondo,
-  Campo,
-  focoAtual,
-  seletorDe,
-  useFoco,
-  useMensagens,
-  useTrava,
-  type DestinoDeFoco,
-} from './ui';
+import { Botao, BotaoRedondo, Campo, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
+import { useSalvamento } from './useSalvamento';
 
 const t = textos.lugares;
 
@@ -71,7 +63,8 @@ export function SecaoLugares(props: Props) {
   const pedirFoco = useFoco(raiz);
   // Para onde vai o foco quando a ação em curso terminar.
   const focoAoTerminar = useRef<DestinoDeFoco[] | null>(null);
-  const { ocupado, rodar, vivo } = useTrava(() => {
+  const onde = { raiz, conta, viagemId, nomeDaViagem: viagem.nome, listar: listarLugares };
+  const { ocupado, rodar, gravar, seSair, vivo } = useSalvamento(onde, () => {
     const destinos = focoAoTerminar.current;
     focoAoTerminar.current = null;
     if (destinos) pedirFoco(destinos, true);
@@ -116,9 +109,11 @@ export function SecaoLugares(props: Props) {
     conferir: (lida: Lugar[]) => boolean,
     /** O lugar mudado, ou a mensagem quando a resposta de um lugar novo se perde e ele não foi gravado. */
     alvo: { lugarId: string } | { semResposta: (lida: Lugar[]) => string },
+    /** O nome da escrita, se der para sair da tela antes do fim dela. */
+    oQue?: string,
   ): Promise<'ok' | 'fim' | ErroApi> {
     try {
-      await acao();
+      await gravar(acao, oQue);
       return 'ok';
     } catch (e) {
       // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela.
@@ -130,9 +125,12 @@ export function SecaoLugares(props: Props) {
         return 'fim';
       }
       const lida = await lerLugares();
+      if (lida && conferir(lida)) {
+        seSair(null);
+        return 'ok';
+      }
       if (!vivo.current) return 'fim';
       if (!lida) erro(perdida ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
-      else if (conferir(lida)) return 'ok';
       else if ('semResposta' in alvo) erro(perdida ? alvo.semResposta(lida) : mensagemDe(e));
       else if (lida.some((l) => l.id === alvo.lugarId)) erro(mensagemDe(e));
       else {
@@ -195,6 +193,7 @@ export function SecaoLugares(props: Props) {
             return l ? t.repetidoEm(ondeEsta(l.dias)) : t.semRespostaCriar;
           },
         },
+        t.oLugar(dados.nome),
       );
       if (resultado === 'fim') return;
       if (resultado !== 'ok') {

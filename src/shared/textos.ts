@@ -262,6 +262,11 @@ export const textos = {
     // A escrita valeu, mas a releitura não chegou: não é "Sem conexão", que quer dizer "nada gravado".
     gravouSemAtualizar: (feito?: string) =>
       `${feito ?? 'Pronto.'} Não foi possível atualizar a tela: toque em Atualizar.`,
+    // A pessoa saiu da tela antes de o salvamento terminar (F10, PR 3b).
+    naoSalvou: (oQue: string, viagem: string, motivo: string) =>
+      `Não foi salvo: ${oQue}, na viagem ${viagem}. ${motivo}`,
+    confiraSeSalvou: (oQue: string, viagem: string) =>
+      `Sem resposta do servidor. Confira se foi salvo: ${oQue}, na viagem ${viagem}.`,
     desatualizada: 'A tela pode estar desatualizada.',
     atualizar: 'Atualizar',
     atualizadoAs: (hora: string) => `Atualizado às ${hora}`,
@@ -417,6 +422,10 @@ export const textos = {
     confirmarVersaoNova: 'Trocar seu texto pela versão salva?',
     efeitoVersaoNova: 'O formulário passa a mostrar o que está salvo agora. O que você digitou e não foi salvo some.',
     botaoVersaoNova: 'Ver a versão nova',
+    // Os nomes do que se salvava, no aviso a quem saiu da tela.
+    aReserva: (titulo: string) => `reserva ${titulo}`,
+    asMudancas: (titulo: string) => `mudanças na reserva ${titulo}`,
+    mudouAntes: 'Ela mudou antes, em outra tela ou por outra pessoa.',
     criada: 'Reserva criada.',
     salva: 'Reserva salva.',
     excluida: 'Reserva excluída.',
@@ -509,6 +518,7 @@ export const textos = {
       apagar: 'Apagar',
       baixarA: (nome: string) => `Baixar ${nome}`,
       apagarA: (nome: string) => `Apagar ${nome}`,
+      daReserva: (nomes: string[], titulo: string) => `${nomes.join(', ')}, da reserva ${titulo}`,
       confirmarApagar: (nome: string) => `Apagar o arquivo ${nome}?`,
       efeitoApagar: 'O arquivo sai da reserva para todos. Não dá para desfazer.',
       botaoApagar: 'Apagar arquivo',
@@ -569,6 +579,7 @@ export const textos = {
     adicionado: (nome: string, onde: string) => `${nome} adicionado em ${onde}.`,
     ficouEm: (nome: string, onde: string) => `${nome} agora está em ${onde}.`,
     renomeado: 'Lugar renomeado.',
+    oLugar: (nome: string) => `lugar ${nome}`,
     excluido: 'Lugar excluído.',
     repetidoEm: (onde: string) => `Este lugar já está na viagem, em ${onde}.`,
     soCriador: 'Só quem criou a viagem muda os dias e o nome dos lugares.',

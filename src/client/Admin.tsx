@@ -33,7 +33,7 @@ function caminhoNoIphone({ id, secao }: Extract<Rota, { tipo: 'admin-viagem' }>)
 export function Admin({ rota, usuario, principal, conta }: Props) {
   const { estado, recarregar } = useViagens(usuario.id);
   const largo = useLargo();
-  const noIphone = useTelaDeIphone();
+  const comVoltar = useTelaDeIphone() && rota.tipo === 'admin-viagem';
   const local = useLocal();
   const [gavetaAberta, setGavetaAberta] = useState(false);
   // null: ainda não se sabe. A API responde 404 a quem não é o dono: nesse caso a página some, sem erro.
@@ -100,8 +100,8 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
       <main ref={principal} tabIndex={-1} className="meio">
         {!largo && (
           <header className="topo">
-            {noIphone && rota.tipo === 'admin-viagem' && (
-              <Link para={caminhoNoIphone(rota)} data-testid="voltar-ao-iphone" className="pilula vidro" foco>
+            {comVoltar && (
+              <Link para={caminhoNoIphone(rota)} data-testid="voltar-ao-iphone" className="pilula vidro me-auto" foco>
                 <Icone nome="chevron-left" />
                 {textos.viagem.voltarAoIphone}
               </Link>
@@ -111,11 +111,12 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
               tabIndex={0}
               data-testid="trocar-viagem"
               aria-label={textos.viagens.abrirLista}
-              className="pilula vidro"
+              // Ao lado de "Voltar", só o ícone: os dois textos não cabem num iPhone com a letra maior (C45).
+              className={`${comVoltar ? 'redondo' : 'pilula'} vidro`}
               onClick={() => setGavetaAberta(true)}
             >
               <Icone nome="menu" />
-              {textos.viagens.titulo}
+              {!comVoltar && textos.viagens.titulo}
             </button>
             <BotaoRedondo rotulo={conta.rotulo} data-testid="abrir-conta" className="vidro" onClick={conta.abrir}>
               {conta.avatar}

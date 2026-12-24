@@ -1,0 +1,66 @@
+// Salvar um lugar ou uma reserva e poder sair antes do fim (F10, PR 3b, C48 e C49).
+import type { RefObject } from 'react';
+import { useRef } from 'react';
+import { textos } from '../shared/textos';
+import { ErroApi, ErroRespostaPerdida, guardarSessaoNaTela, mensagemDe } from './api';
+import { useMensagens, useTrava } from './ui';
+import { relerListas, telaSemConta } from './useReservas';
+
+interface Onde {
+  /** A seção do formulário: fora da página ou escondida, a pessoa já está em outra tela. */
+  raiz: RefObject<HTMLElement | null>;
+  conta: string;
+  viagemId: string;
+  nomeDaViagem: string;
+  /** A leitura da lista que as escritas mudam. */
+  listar: (conta: string, viagemId: string) => Promise<unknown>;
+}
+
+/** O servidor pode ter gravado: a resposta se perdeu, ou o erro não veio do app (ex.: tempo limite no caminho). */
+const semCerteza = (e: unknown) =>
+  !(e instanceof ErroApi) || e instanceof ErroRespostaPerdida || (e.status >= 500 && e.codigo === null);
+
+const motivoDe = (e: unknown) =>
+  e instanceof ErroApi && e.codigo === 'reserva_mudou' ? textos.reservas.mudouAntes : mensagemDe(e);
+
+/**
+ * `useTrava` para as escritas de uma seção. Com a pessoa na seção, nada muda: a seção mostra o erro. Se ela saiu antes do
+ * fim, a tela em que está relê a lista, e a falha aparece nela, com o nome do que não foi salvo.
+ */
+export function useSalvamento({ raiz, conta, viagemId, nomeDaViagem, listar }: Onde, aoTerminar: () => void) {
+  const { erro } = useMensagens();
+  const { ocupado, rodar: rodarNaTrava, vivo } = useTrava(aoTerminar);
+  const falha = useRef<string | null>(null);
+
+  /** O que dizer se, no fim da ação, a pessoa já não estiver aqui; null: valeu. */
+  function seSair(oQue: string | null, motivo: string | null = null) {
+    if (oQue === null) falha.current = null;
+    else if (motivo === null) falha.current = textos.viagem.confiraSeSalvou(oQue, nomeDaViagem);
+    else falha.current = textos.viagem.naoSalvou(oQue, nomeDaViagem, motivo);
+  }
+
+  function rodar(acao: () => Promise<void>): Promise<void> {
+    return rodarNaTrava(async () => {
+      const sessao = guardarSessaoNaTela();
+      falha.current = null;
+      await acao();
+      const aVista = raiz.current !== null && !raiz.current.closest('[hidden]');
+      // Outra conta, ou a mesma depois de sair, não recebe a mensagem de antes.
+      if (falha.current !== null && !aVista && sessao.vale()) erro(falha.current);
+    });
+  }
+
+  /** Uma escrita, dentro de `rodar`. `oQue`: o nome dela no aviso; sem ele, a tela não deixa sair no meio. */
+  async function gravar<T>(acao: () => Promise<T>, oQue?: string): Promise<T> {
+    try {
+      return await acao();
+    } catch (e) {
+      if (oQue !== undefined && !telaSemConta(e)) seSair(oQue, semCerteza(e) ? null : motivoDe(e));
+      throw e;
+    } finally {
+      if (!vivo.current) relerListas(listar, conta, viagemId);
+    }
+  }
+
+  return { ocupado, rodar, gravar, seSair, vivo };
+}
