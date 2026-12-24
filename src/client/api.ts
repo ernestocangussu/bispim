@@ -105,6 +105,8 @@ export interface SessaoNaTela {
 }
 
 let sessaoNaTela: SessaoNaTela | null = null;
+/** Quantas vezes um pedido descobriu que a sessão na tela acabou ou é de outra conta. */
+let perdas = 0;
 
 /**
  * Cada sessão mostrada na tela registra a sua; um pedido só avisa quem estava registrado quando ele saiu. Assim o
@@ -116,11 +118,15 @@ export function ouvirSessao(s: SessaoNaTela | null) {
 
 /** Avisa a perda da sessão a `ouvinte`, se ele ainda é o da sessão na tela. */
 function avisarSessaoPerdida(ouvinte: SessaoNaTela | null) {
-  if (ouvinte && ouvinte === sessaoNaTela) ouvinte.aoPerder();
+  if (!ouvinte || ouvinte !== sessaoNaTela) return;
+  perdas += 1;
+  ouvinte.aoPerder();
 }
 
 function avisarContaMudou(ouvinte: SessaoNaTela | null) {
-  if (ouvinte && ouvinte === sessaoNaTela) ouvinte.aoMudarConta();
+  if (!ouvinte || ouvinte !== sessaoNaTela) return;
+  perdas += 1;
+  ouvinte.aoMudarConta();
 }
 
 /**
@@ -129,11 +135,12 @@ function avisarContaMudou(ouvinte: SessaoNaTela | null) {
  */
 export function guardarSessaoNaTela() {
   const ouvinte = sessaoNaTela;
+  const antes = perdas;
   return {
     perdeu: () => avisarSessaoPerdida(ouvinte),
     mudouConta: () => avisarContaMudou(ouvinte),
-    /** A sessão na tela ainda é a mesma? */
-    vale: () => ouvinte !== null && ouvinte === sessaoNaTela,
+    /** A sessão na tela ainda é a mesma, e nenhum pedido descobriu que ela acabou? */
+    vale: () => ouvinte !== null && ouvinte === sessaoNaTela && perdas === antes,
   };
 }
 

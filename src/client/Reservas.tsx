@@ -144,6 +144,8 @@ export function Reservas(props: Props) {
   // Downloads seguidos com 503 anexo_indisponivel, por anexo (Desenho, 3).
   const tentativas = useRef(new Map<string, number>());
   const abridor = useRef<string | null>(null);
+  // Durante um envio, os arquivos de outros lotes, que não vão, por reserva; null: nenhum envio em curso.
+  const foraDoEnvio = useRef<Map<string, { titulo: string; nomes: string[] }> | null>(null);
 
   // Um arquivo solto fora de uma reserva não pode fazer o navegador abri-lo no lugar do app.
   useEffect(() => {
@@ -291,12 +293,16 @@ export function Reservas(props: Props) {
     });
   }
 
+  /**
+   * Editar de novo a reserva que já está no formulário não troca a reserva de base: o texto digitado iria com a versão
+   * de uma releitura, por cima do que outra pessoa gravou.
+   */
   function abrirForm(novo: Modo) {
     abridor.current = focoAtual();
     erro(null);
     aviso(null);
     setPedido(null);
-    setModo(novo);
+    setModo((m) => (m?.tipo === 'editar' && novo?.tipo === 'editar' && m.reserva.id === novo.reserva.id ? m : novo));
   }
 
   function fecharForm() {
@@ -414,6 +420,7 @@ export function Reservas(props: Props) {
     void rodar(async () => {
       erro(null);
       aviso(null);
+      foraDoEnvio.current = new Map();
       const erros: string[] = [];
       const comNome = (nome: string, mensagem: string) =>
         arquivos.length > 1 ? ta.doArquivo(nome, mensagem) : mensagem;
@@ -488,27 +495,55 @@ export function Reservas(props: Props) {
       setEnvio(null);
       const enviados = entraram.size;
       const faltaram = arquivos.filter((a) => !entraram.has(a)).map((a) => a.name);
-      if (faltaram.length > 0) seSair(ta.daReserva(faltaram, r.titulo), semCerteza ? null : erros.join(' '));
+      if (faltaram.length > 0) {
+        seSair(
+          ta.daReserva(faltaram, r.titulo),
+          semCerteza ? null : [...erros, ...naoEnviados(ta.anexeDeNovo)].join(' '),
+        );
+      }
       if (!vivo.current) return;
+      let feito = ta.enviados(enviados);
       if (enviados > 0 || parar) {
         const estado = await reler();
         if (estado === 'fim') return;
-        if (estado === 'velha' && erros.length === 0) {
-          aviso(tr.gravouSemAtualizar(ta.enviados(enviados)));
-          return;
-        }
+        if (estado === 'velha') feito = tr.gravouSemAtualizar(feito);
       }
-      if (erros.length > 0) erro(erros.join(' '));
-      else if (enviados > 0) aviso(ta.enviados(enviados));
+      // Lido só agora: outro lote pode ter chegado durante a releitura.
+      const outros = naoEnviados(ta.anexeDeNovo);
+      if (erros.length > 0) erro([...erros, ...outros].join(' '));
+      else if (outros.length > 0) erro([feito, ...outros].join(' '));
+      else aviso(feito);
+    }).finally(() => {
+      foraDoEnvio.current = null;
     });
+  }
+
+  /** O aviso dos arquivos que não foram por haver um envio em curso, com `oQueFazer`; vazio se não há nenhum. */
+  function naoEnviados(oQueFazer: string): string[] {
+    const lotes = [...(foraDoEnvio.current?.values() ?? [])];
+    if (lotes.length === 0) return [];
+    const n = lotes.reduce((soma, l) => soma + l.nomes.length, 0);
+    return [ta.naoEnviados(n, lotes.map((l) => ta.daReserva(l.nomes, l.titulo)).join('; ')), oQueFazer];
+  }
+
+  /** Arquivos soltos ou escolhidos. Com um envio em curso, não vão, e a tela diz; o fim do envio diz de novo. */
+  function receber(r: Reserva, arquivos: File[]) {
+    if (arquivos.length === 0) return;
+    const fora = foraDoEnvio.current;
+    if (!fora) {
+      anexar(r, arquivos);
+      return;
+    }
+    const nomes = new Set([...(fora.get(r.id)?.nomes ?? []), ...arquivos.map((a) => a.name)]);
+    fora.set(r.id, { titulo: r.titulo, nomes: [...nomes] });
+    erro(naoEnviados(ta.espereOEnvio).join(' '));
   }
 
   function aoSoltar(r: Reserva, e: DragEvent<HTMLElement>) {
     if (!temArquivos(e)) return;
     e.preventDefault();
     setAlvoDoArraste(null);
-    const arquivos = Array.from(e.dataTransfer.files);
-    if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
+    receber(r, Array.from(e.dataTransfer.files));
   }
 
   function baixar(r: Reserva, a: AnexoReserva) {
@@ -659,7 +694,7 @@ export function Reservas(props: Props) {
                       const arquivos = Array.from(e.target.files ?? []);
                       // Limpo: escolher o mesmo arquivo de novo dispara outra vez.
                       e.target.value = '';
-                      if (arquivos.length > 0 && !ocupado) anexar(r, arquivos);
+                      receber(r, arquivos);
                     }}
                   />
                 </label>

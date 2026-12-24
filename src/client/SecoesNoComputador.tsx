@@ -17,8 +17,8 @@ interface Props extends Pick<LeituraReservas, 'conta' | 'aoPerderViagem'> {
   leituraDaOrdem: Leitura;
   /** Relê a viagem (datas e papel); null se não deu. */
   relerViagem: () => Promise<Viagem | null>;
-  /** Relê tudo o que está na tela; true se veio tudo. */
-  relerTudo: () => Promise<boolean>;
+  /** Relê tudo o que está na tela; true se veio tudo; 'sumiu' se a viagem não existe mais para a pessoa. */
+  relerTudo: () => Promise<boolean | 'sumiu'>;
 }
 
 /**
@@ -35,7 +35,7 @@ export function SecoesNoComputador(props: Props) {
   const noRoteiro = secao === 'roteiro';
   const [roteiroAberto, setRoteiroAberto] = useState(noRoteiro);
   if (noRoteiro && !roteiroAberto) setRoteiroAberto(true);
-  const ordem = useOrdem({ ...comum, ...props.leituraDaOrdem, ligada: roteiroAberto }, relerTudo);
+  const ordem = useOrdem({ ...comum, ...props.leituraDaOrdem, ligada: roteiroAberto }, viagem.nome, relerTudo);
   const tempos = useTempos(conta, viagemId);
 
   return (
