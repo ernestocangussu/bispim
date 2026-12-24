@@ -340,24 +340,44 @@ describe('C21: a cota do serviço', () => {
     expect(await uso()).toEqual([{ dia: hojeUtc(), pedidos: 1 }]);
   });
 
-  it('Interface: a reserva da linha vale 20 s: aos 19 ainda espera; aos 21, outra pessoa pede', async () => {
-    const c = await cena();
-    const { pedidos, soltar, chegou } = segurado(transitous);
-    const preso = pedir(c.criador, c.viagem, c.a, c.b);
-    await chegou(1);
-    expect(await linhas()).toMatchObject([{ estado: 'buscando' }]);
-    expect(await gravados(c.outro, c.viagem), 'a reserva não aparece na leitura').toEqual({});
-    await envelhecer(19 * SEGUNDO);
-    aguarde(await pedir(c.outro, c.viagem, c.a, c.b), 'servico');
-    expect(pedidos).toHaveLength(1);
-    await envelhecer(2 * SEGUNDO);
-    const segundo = pedir(c.outro, c.viagem, c.a, c.b);
-    await chegou(2);
-    soltar();
-    respondeu(await segundo, K, 35);
-    expect((await preso).status).toBeLessThan(300);
-    expect(await gravados(c.outro, c.viagem)).toEqual({ [K]: 35 });
-  });
+  // O primeiro perde a vez. A resposta dele chega depois da do segundo ou com o segundo ainda aberto.
+  it.each([
+    ['depois da do segundo', [1, 0]],
+    ['com o segundo ainda aberto', [0, 1]],
+  ])(
+    'C21 e Interface: a reserva da linha vale 20 s: aos 19 ainda espera; aos 21, outra pessoa pede; a resposta atrasada do primeiro, %s, não vale',
+    async (_, ordem) => {
+      const c = await cena();
+      const MINUTOS = [35, 20] as const;
+      const soltar: (() => void)[] = [];
+      const portas = MINUTOS.map((_, i) => new Promise<void>((ok) => (soltar[i] = ok)));
+      let vez = 0;
+      const pedidos = transitous(async (hora) => {
+        const n = vez++;
+        await portas[n];
+        return opcao(MINUTOS[n]!)(hora);
+      });
+      const chegou = (n: number) => vi.waitFor(() => expect(pedidos).toHaveLength(n), 5000);
+      const preso = pedir(c.criador, c.viagem, c.a, c.b);
+      await chegou(1);
+      expect(await linhas()).toMatchObject([{ estado: 'buscando' }]);
+      expect(await gravados(c.outro, c.viagem), 'a reserva não aparece na leitura').toEqual({});
+      await envelhecer(19 * SEGUNDO);
+      aguarde(await pedir(c.outro, c.viagem, c.a, c.b), 'servico');
+      expect(pedidos).toHaveLength(1);
+      await envelhecer(2 * SEGUNDO);
+      const segundo = pedir(c.outro, c.viagem, c.a, c.b);
+      await chegou(2);
+      const respostas = [preso, segundo] as const;
+      for (const n of ordem) {
+        soltar[n]!();
+        await respostas[n];
+      }
+      respondeu(await segundo, K, 20);
+      expect((await preso).status).toBeLessThan(300);
+      expect(await gravados(c.outro, c.viagem), 'fica o do segundo').toEqual({ [K]: 20 });
+    },
+  );
 
   it('C21: no teto, 202 "servico" sem pedido; o já gravado ainda responde 200; ontem não conta', async () => {
     const c = await cena();

@@ -16,7 +16,7 @@ import {
 } from './f12-trechos-apoio';
 import { SEM_REDE, type Resp } from './f14-tela-apoio';
 import { irEVoltar } from './f16-apoio';
-import { esperarLeitura } from './f16-navegar';
+import { contarPedidosApi, esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F12, PR 3b, na tela: a distância que vira tempo de transporte, quando a tela pede, quando para e quando recomeça (C19 a
@@ -232,6 +232,53 @@ test('C20b e C21: a falha do pedido que estava em curso ao sair não conta na ab
     .toEqual(['cerca de 8 km', 'cerca de 8 km', 'cerca de 30 min de transporte']);
   expect(t.pares.at(-1)).toBe('c>d');
   expect(abertos.maximo).toBe(1);
+});
+
+test('C20b: cada abertura zera a conta: uma falha na primeira e outra na segunda não param a tela', async ({
+  page,
+}, info) => {
+  test.skip(telaDe(info) !== 'iPhone', 'só no iPhone');
+  const api = contarPedidosApi(page);
+  // "trecho" não conta nem zera: a primeira abertura termina com uma falha na conta.
+  const respostas: TempoSim[] = ['falhou', 'trecho', 'trecho', 'trecho', 'falhou', 30];
+  const { m, t, dia } = await abrir(page, 'iPhone', 3, (_, vez) => respostas[vez - 1]!);
+  await expect.poll(() => t.pares).toEqual(['a>b', 'b>c', 'c>d']);
+  await api.esperarSemPedidos();
+  expect(await textos(page, dia)).toEqual(['cerca de 8 km', 'cerca de 8 km', 'cerca de 8 km']);
+  await sairDoRoteiro(page);
+  await api.esperarSemPedidos();
+  await voltarAoRoteiro(page, dia);
+  await expect
+    .poll(() => textos(page, dia), 'passa da falha e mostra o trecho seguinte')
+    .toEqual(['cerca de 8 km', 'cerca de 8 km', 'cerca de 30 min de transporte']);
+  expect(await m.contarEnviadosDepois(PEDIR_TEMPO)).toBe(6);
+  expect(t.pares.slice(3)).toEqual(['a>b', 'b>c', 'c>d']);
+});
+
+test('C23: o ponto muda só no servidor: a linha fica com a distância, e "Atualizar" mostra o tempo sem outro pedido', async ({
+  page,
+}, info) => {
+  test.skip(telaDe(info) !== 'iPhone', 'só no iPhone, que relê por "Atualizar"');
+  const api = contarPedidosApi(page);
+  let liberar!: () => void;
+  const { m, t, dia } = await abrir(
+    page,
+    'iPhone',
+    1,
+    () => 20,
+    (c) => (liberar = c.m.segurar(PEDIR_TEMPO)),
+  );
+  await expect.poll(() => m.contar(PEDIR_TEMPO)).toBe(1);
+  // A tela já leu o ponto antigo; a resposta sai com a chave do novo.
+  m.lugarPorId('b')!.ponto = norte(12.4);
+  liberar();
+  await expect.poll(() => t.pares).toEqual(['a>b']);
+  await api.esperarSemPedidos();
+  expect(await m.contarEnviadosDepois(PEDIR_TEMPO), 'a tela não insiste').toBe(1);
+  expect(await textos(page, dia), 'o tempo é do ponto novo').toEqual(['cerca de 8 km']);
+  await page.getByTestId('atualizar').click();
+  await expect.poll(() => textos(page, dia)).toEqual(['cerca de 20 min de transporte']);
+  expect(await m.contarEnviadosDepois(PEDIR_TEMPO), 'sem outro pedido').toBe(1);
 });
 
 test('C23: o ponto muda com o pedido no meio: a resposta antiga é ignorada, e o trecho novo é pedido', async ({
