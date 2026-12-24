@@ -121,8 +121,11 @@ const normal = (texto: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
-/** O CEP para comparar: sem espaço, hífen nem maiúscula. */
-const cepJunto = (cep: string) => normal(cep).replaceAll(' ', '');
+/**
+ * O CEP para comparar: sem espaço, hífen nem maiúscula. "L-1234" (Luxemburgo) é o mesmo que "1234", como em `CEP_DE_4`;
+ * em qualquer outro código, as letras contam.
+ */
+const cepJunto = (cep: string) => normal(cep.trim().replace(/^L-(?=\d{4}$)/i, '')).replaceAll(' ', '');
 
 const normais = (nomes: string[]) => nomes.map(normal).filter(Boolean);
 
@@ -241,7 +244,7 @@ export function escolherCandidato(
     if (enderecoRecusado && !mesmoCep && !(igual && unico)) continue;
     if (!eLugar(c)) {
       // Um CEP sozinho nunca serve, nem quando o nome pedido é o próprio CEP.
-      if (igual && pedido.replaceAll(' ', '') !== cepDele) reserva ??= c;
+      if (igual && cepJunto(nome) !== cepDele) reserva ??= c;
       continue;
     }
     if (igual) return c;
