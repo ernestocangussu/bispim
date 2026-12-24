@@ -1,11 +1,14 @@
-import { abrirIphone, barra, cartao, IPHONE_LUGARES, J } from './f10-apoio';
-import { conferirDentroDaTela } from './f14-tela-apoio';
+import type { Page } from '@playwright/test';
+import { abrirIphone, abrirLugares, barra, cartao, ENDERECO, IPHONE_LUGARES, J, type MundoF10 } from './f10-apoio';
+import { conferirDentroDaTela, TOCAVEIS, type ViagemSim } from './f14-tela-apoio';
 import { alcancavel, rolagem } from './f16-apoio';
+import { contrastesForaDaBarra } from './f16-contraste';
 import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F10, C17: as quatro abas do iPhone com 393 px (iphone-pro) e 440 px (iphone-pro-max), com a letra em 100% e em 125%:
-// nada cortado nem sobreposto, 44 px ou mais, e a barra não cobre o último lugar (C41 da F16). API simulada.
+// nada cortado nem sobreposto, 44 px ou mais, e a barra não cobre o último lugar (C41 da F16).
+// PR 3b: os botões de ir ao /admin e voltar, até 599 px (C44) e nas mesmas larguras, letras e temas (C45). API simulada.
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
@@ -103,3 +106,149 @@ for (const letra of [100, 125])
       expect(u.y + u.height, `${a}: fim do último lugar`).toBeLessThanOrEqual(b.y);
     }
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+const voltar = (page: Page) => page.getByTestId('voltar-ao-iphone');
+
+test('C44: "Voltar" aparece no /admin de uma viagem com 599 px, e não com 600; sem viagem aberta, nunca', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 599, height: 852 });
+  await abrirLugares(page);
+  for (const secao of ['', '/reservas', '/grupo', '/lugares']) {
+    await page.goto(`/admin/viagens/v1${secao}`);
+    await expect(page.getByTestId('titulo-viagem')).toBeVisible();
+    await alcancavel(voltar(page), `599 px, ${secao}`);
+    await page.setViewportSize({ width: 600, height: 852 });
+    await expect(voltar(page), `600 px, ${secao}`).toBeHidden();
+    await page.setViewportSize({ width: 599, height: 852 });
+    await expect(voltar(page)).toBeVisible();
+  }
+  for (const caminho of ['/admin', '/admin/nova']) {
+    await page.goto(caminho);
+    await expect(page.getByTestId('trocar-viagem').or(page.getByTestId('nova-viagem')).first()).toBeVisible();
+    await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+    await expect(voltar(page), caminho).toHaveCount(0);
+  }
+});
+
+/** Nome da viagem no limite (60) e lugares que enchem a tela. */
+const NOME = 'Viagem inventada de nome comprido para o litoral e a montanha'.slice(0, 60);
+const cheia = (m: MundoF10, v: ViagemSim) => {
+  v.nome = NOME;
+  for (let i = 0; i < 15; i++)
+    m.lugar(v, m.pessoas.get('ana')!, {
+      id: `l${i}`,
+      nome: `Lugar ${i}`,
+      mapsLink: barra(`0xd${i}:0x2`),
+      dias: [v.dataInicio],
+    });
+};
+
+/**
+ * O que está errado no alto da tela (até 60% da altura, sem a barra de abas): controle menor que 44 px, fora da largura ou
+ * por cima de outro; texto por cima de um controle que não é o dele; texto cortado ou para fora em `inteiros`.
+ */
+const problemasNoTopo = (page: Page, inteiros: string[]) =>
+  page.evaluate(
+    ([seletor, inteiros]) => {
+      const ruins: string[] = [];
+      const id = (e: Element) => (e as HTMLElement).dataset.testid ?? `${e.tagName} ${e.textContent.trim()}`;
+      const noTopo = (r: DOMRect) => r.width > 1 && r.height > 1 && r.top < innerHeight * 0.6;
+      const cruza = (a: DOMRect, b: DOMRect) =>
+        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+      const controles = [...document.querySelectorAll(seletor)]
+        .filter((e) => getComputedStyle(e).visibility !== 'hidden' && !e.closest('[data-testid^="aba-"]'))
+        .map((e) => ({ e, r: e.getBoundingClientRect() }))
+        .filter((x) => noTopo(x.r));
+      for (const [i, a] of controles.entries()) {
+        if (Math.min(a.r.width, a.r.height) < 43.99) ruins.push(`${id(a.e)}: ${a.r.width} × ${a.r.height}`);
+        if (a.r.left < -0.5 || a.r.right > innerWidth + 0.5) ruins.push(`${id(a.e)}: fora da tela`);
+        for (const b of controles.slice(i + 1))
+          if (!a.e.contains(b.e) && !b.e.contains(a.e) && cruza(a.r, b.r)) ruins.push(`${id(a.e)} sobre ${id(b.e)}`);
+      }
+      const passo = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (passo.nextNode()) {
+        const pai = passo.currentNode.parentElement!;
+        if (!passo.currentNode.textContent!.trim() || getComputedStyle(pai).visibility === 'hidden') continue;
+        if (pai.closest('[data-testid^="aba-"], script, style')) continue;
+        // Texto só para o leitor de tela.
+        let recortado = false;
+        for (let p: Element | null = pai; p; p = p.parentElement)
+          if (getComputedStyle(p).clipPath !== 'none' || p.getBoundingClientRect().width <= 1) recortado = true;
+        if (recortado) continue;
+        const f = document.createRange();
+        f.selectNodeContents(passo.currentNode);
+        const dono = pai.closest(seletor);
+        for (const r of [...f.getClientRects()].filter(noTopo)) {
+          // Texto recortado por uma caixa (reticências) só ocupa a tela até a borda dela.
+          let visto = r;
+          for (let p: Element | null = pai; p; p = p.parentElement)
+            if (getComputedStyle(p).overflowX !== 'visible') {
+              const c = p.getBoundingClientRect();
+              const [x, y] = [Math.max(visto.left, c.left), Math.max(visto.top, c.top)];
+              visto = new DOMRect(
+                x,
+                y,
+                Math.max(0, Math.min(visto.right, c.right) - x),
+                Math.max(0, Math.min(visto.bottom, c.bottom) - y),
+              );
+            }
+          for (const c of controles)
+            if (c.e !== dono && !c.e.contains(pai) && cruza(visto, c.r))
+              ruins.push(`texto "${passo.currentNode.textContent}" sobre ${id(c.e)}`);
+          const alvo = pai.closest('[data-testid]') as HTMLElement | null;
+          if (!alvo || !inteiros.includes(alvo.dataset.testid!)) continue;
+          const c = alvo.getBoundingClientRect();
+          if (visto.width < r.width - 0.5 || visto.height < r.height - 0.5) ruins.push(`${id(alvo)}: texto cortado`);
+          if (r.left < c.left - 0.5 || r.right > c.right + 0.5 || r.top < c.top - 0.5 || r.bottom > c.bottom + 0.5)
+            ruins.push(`${id(alvo)}: texto fora do botão`);
+        }
+      }
+      return ruins;
+    },
+    [TOCAVEIS, inteiros] as const,
+  );
+
+for (const tema of ['light', 'dark'] as const)
+  for (const letra of [100, 125])
+    test(`C45: tema ${tema === 'light' ? 'claro' : 'escuro'}, letra em ${letra}%: os dois botões e o resto do topo inteiros, sem sobrepor, com 44 px ou mais; "Voltar" fica à vista ao rolar`, async ({
+      page,
+    }, info) => {
+      expect(page.viewportSize()!.width, 'largura do perfil').toBe(info.project.name === 'iphone-pro' ? 393 : 440);
+      await page.emulateMedia({ colorScheme: tema });
+      await abrirIphone(page, { caminho: IPHONE_LUGARES, nome: NOME, mais: cheia });
+      const aumentar = () =>
+        page.evaluate((f) => {
+          const raiz = document.documentElement;
+          raiz.style.setProperty('font-size', `${parseFloat(getComputedStyle(raiz).fontSize) * f}px`, 'important');
+        }, letra / 100);
+      await aumentar();
+      const conferir = async (botao: string, onde: string) => {
+        await esperarParada(page);
+        expect(await problemasNoTopo(page, [botao]), onde).toEqual([]);
+        await alcancavel(page.getByTestId(botao), onde);
+        await conferirDentroDaTela(page, onde);
+        const medidas = await contrastesForaDaBarra(page);
+        expect(
+          medidas.filter((x) => x.ratio < x.minimo).map((x) => `${x.o}: ${x.ratio} ${x.cor} em ${x.fundo}`),
+          onde,
+        ).toEqual([]);
+      };
+      await conferir('editar-lugares', 'aba Lugares');
+
+      // A letra aumentada continua: a troca de tela não recarrega a página.
+      await page.getByTestId('editar-lugares').click();
+      await expect(page).toHaveURL(new RegExp(`${ENDERECO}$`));
+      await expect(page.getByTestId('novo-lugar').first()).toBeVisible();
+      await esperarLeitura(page);
+      await conferir('voltar-ao-iphone', '/admin, Lugares');
+      for (const y of [300, Infinity]) {
+        expect(await rolagem(page, y), 'rolou').toBeGreaterThan(200);
+        await alcancavel(voltar(page), `rolado até ${y}`);
+        const v = (await voltar(page).boundingBox())!;
+        expect(v.y, `rolado até ${y}`).toBeGreaterThanOrEqual(0);
+        expect(Math.min(v.width, v.height)).toBeGreaterThanOrEqual(43.99);
+      }
+    });
