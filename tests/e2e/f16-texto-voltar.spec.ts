@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { CRIAR, EDITAR } from './f03-tela-apoio';
 import { viagemGet } from './f14-tela-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { abrirBarra, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
@@ -283,6 +284,159 @@ test('D10: o 404 da viagem que chega enquanto o voltar é desfeito espera ele te
   await semPergunta(page);
   await noCaminho(page, '/admin');
   expect((await vistos(page)).mensagens.filter((x) => x.startsWith('erro:'))).toHaveLength(1);
+});
+
+/** Os instantes (ms, no relógio da página) do salvamento que `salvarNoMeio` faz. */
+interface Medida {
+  pediuDesfazer: number;
+  respostaChegou: number;
+  presosNaResposta: number;
+  tocouHistorico: number;
+  /** A viagem ainda estava na tela ao soltar: o app esperou, mesmo no 404. */
+  naViagem: boolean;
+  soltou: number;
+}
+/**
+ * Volta à lista de uma vez e, com o desfazer preso, toca em "Continuar editando" e em Salvar, espera a resposta e só então
+ * solta o navegador. Tudo dentro da página e medido nela, porque o app só espera 1 s: pelos cliques do Playwright, um CI
+ * lento passaria do prazo. A resposta conta como entregue quando o app a recebe do `fetch`, mais uma folga para reagir.
+ */
+async function salvarNoMeio(page: Page): Promise<Medida> {
+  return page.evaluate(async () => {
+    const w = window as unknown as ComFila;
+    const medida: Medida = {
+      pediuDesfazer: 0,
+      respostaChegou: 0,
+      presosNaResposta: 0,
+      tocouHistorico: 0,
+      naViagem: false,
+      soltou: 0,
+    };
+    const espera = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+    const ate = async (oque: string, pronto: () => unknown) => {
+      const inicio = performance.now();
+      while (!pronto()) {
+        if (performance.now() - inicio > 5000) throw new Error(`salvarNoMeio: não aconteceu: ${oque}`);
+        await espera(5);
+      }
+    };
+    const botao = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+    const fetchOriginal = window.fetch;
+    window.fetch = async (alvo, opcoes) => {
+      const metodo = (opcoes?.method ?? (alvo instanceof Request ? alvo.method : 'GET')).toUpperCase();
+      const resposta = await fetchOriginal(alvo, opcoes);
+      if (metodo === 'POST' || metodo === 'PATCH') {
+        medida.respostaChegou = performance.now();
+        medida.presosNaResposta = w.__fila.length;
+      }
+      return resposta;
+    };
+    for (const nome of ['pushState', 'replaceState'] as const) {
+      const original = history[nome].bind(history);
+      history[nome] = (...a: Parameters<History['pushState']>) => {
+        if (w.__prender) medida.tocouHistorico++;
+        original(...a);
+      };
+    }
+
+    w.__prender = true;
+    w.__voltar(2);
+    await ate('o app pedir para desfazer', () => w.__fila.length > 0);
+    medida.pediuDesfazer = performance.now();
+    await ate('a pergunta', () => botao('cancelar'));
+    botao('cancelar')!.click();
+    await ate('a pergunta fechar', () => !document.querySelector('dialog[open]'));
+    botao('salvar-reserva')!.click();
+    await ate('a resposta do salvamento', () => medida.respostaChegou > 0);
+    await espera(100);
+    medida.naViagem = !!botao('titulo-viagem');
+    medida.soltou = performance.now();
+    w.__prender = false;
+    for (const f of w.__fila.splice(0)) f();
+    window.fetch = fetchOriginal;
+    return medida;
+  });
+}
+/** A resposta chegou depois do pedido de desfazer e antes de ele andar, dentro do 1 s em que o app espera. */
+function dentroDaJanela(x: Medida) {
+  expect(x.presosNaResposta, 'desfazer preso quando a resposta chegou').toBeGreaterThan(0);
+  expect(x.respostaChegou).toBeGreaterThan(x.pediuDesfazer);
+  expect(x.soltou).toBeGreaterThan(x.respostaChegou);
+  expect(x.soltou - x.pediuDesfazer, 'ms com o desfazer preso').toBeLessThan(1000);
+  expect(x.tocouHistorico, 'mudanças de endereço antes de o desfazer terminar').toBe(0);
+  expect(x.naViagem, 'a viagem continua na tela até o desfazer terminar').toBe(true);
+}
+
+for (const qual of ['voo', 'nova'] as const)
+  test(`D10: ${qual === 'nova' ? 'reserva nova' : 'edição'}: a resposta do salvamento chega enquanto o voltar é desfeito: o endereço fica o de Reservas, e os voltares seguintes vão ao Roteiro e à lista, sem pergunta`, async ({
+    page,
+  }) => {
+    await poderPrender(page);
+    const avisos = recusarAvisos(page);
+    const m = await simularTexto(page);
+    await entrarPelaLista(page);
+    await digitarEm(page, qual);
+    if (qual === 'nova') {
+      await campo(page, 'tipo').selectOption('outro');
+      await campo(page, 'titulo').fill('Trilha');
+      await campo(page, 'inicio-data').fill('2027-01-15');
+    }
+    dentroDaJanela(await salvarNoMeio(page));
+    await expect(formulario(page)).toHaveCount(0);
+    await noCaminho(page, RESERVAS);
+    await page.waitForTimeout(1200);
+    await noCaminho(page, RESERVAS);
+    await naViagem(page, 'Praia');
+    expect(m.contarEnviados(qual === 'nova' ? CRIAR : EDITAR)).toBe(1);
+    expect(m.reservas.filter((r) => r.detalhes === TEXTO)).toHaveLength(1);
+    await voltar(page);
+    await noCaminho(page, '/admin/viagens/v1');
+    await naViagem(page, 'Praia');
+    await semPergunta(page);
+    await voltar(page);
+    await noCaminho(page, '/admin');
+    await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+    await semPergunta(page);
+    expect(avisos.vistos).toBe(0);
+  });
+
+test('D10: o salvamento que falha enquanto o voltar é desfeito: o endereço e o texto ficam, e o voltar seguinte pergunta de novo e leva à lista', async ({
+  page,
+}) => {
+  const { m, endereco } = await prontoParaPrender(page);
+  m.regra(EDITAR, { status: 500, json: { erro: 'interno' } });
+  dentroDaJanela(await salvarNoMeio(page));
+  await expect(page.getByTestId('erro')).toBeVisible();
+  await page.waitForTimeout(1200);
+  await ficou(page, endereco);
+  await semPergunta(page);
+  await page.evaluate(() => (window as unknown as ComFila).__voltar(2));
+  await expect(pergunta(page)).toBeVisible();
+  await ficou(page, endereco);
+  await page.getByTestId('confirmar').click();
+  await noCaminho(page, '/admin');
+  await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+  await semPergunta(page);
+});
+
+test('D10: a viagem some, e o 404 do salvamento chega enquanto o voltar é desfeito: vai para a lista, com a mensagem uma vez, e o voltar seguinte não a reabre', async ({
+  page,
+}) => {
+  const { m } = await prontoParaPrender(page);
+  m.viagens = m.viagens.filter((v) => v.id !== 'v1');
+  dentroDaJanela(await salvarNoMeio(page));
+  await noCaminho(page, '/admin');
+  await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+  await expect(page.getByTestId('erro')).toBeVisible();
+  await page.waitForTimeout(1200);
+  await noCaminho(page, '/admin');
+  await semPergunta(page);
+  expect((await vistos(page)).mensagens.filter((x) => x.startsWith('erro:'))).toHaveLength(1);
+  await voltar(page);
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+  await semPergunta(page);
 });
 
 test('D10: se o navegador não responde em 1 s, "Descartar" segue mesmo assim', async ({ page }) => {
