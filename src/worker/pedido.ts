@@ -74,6 +74,9 @@ export async function lerCampos<Campo extends string>(
   return corpo as Partial<Record<Campo, unknown>>;
 }
 
+const ID_MAX = 64;
+export const idAceito = (id: unknown): id is string => typeof id === 'string' && id !== '' && id.length <= ID_MAX;
+
 /** Texto do único campo esperado no corpo, talvez vazio; null se o corpo não for só isso. */
 export async function lerTexto(req: Request, campo: string): Promise<string | null> {
   const valor = (await lerCampos(req, [campo]))?.[campo];

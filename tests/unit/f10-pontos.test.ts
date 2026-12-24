@@ -1615,6 +1615,8 @@ describe('C17 (F12): migração 0012', () => {
       }),
     );
 
+    // A 0013 (PR 3b) vem junto e cria tabelas: saem antes, para ela poder rodar de novo.
+    for (const t of ['trecho', 'uso_transitous']) await env.DB.prepare(`DROP TABLE ${t}`).run();
     await env.DB.prepare("DELETE FROM d1_migrations WHERE name >= '0012'").run();
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
 

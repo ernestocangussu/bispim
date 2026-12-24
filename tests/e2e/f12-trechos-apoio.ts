@@ -1,7 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { abrirIphone, abrirLugares, barra, compartilhar, D, J, type MundoF10 } from './f10-apoio';
 import { ROTEIRO } from './f12-apoio';
-import type { ViagemSim } from './f14-tela-apoio';
+import { ERRO_404, type Resp, type ViagemSim } from './f14-tela-apoio';
 import { esperarLeitura } from './f16-navegar';
 
 // F12, PR 3a: a cena dos trechos, a mesma no iPhone e no computador. Tudo inventado; 0,01 grau de latitude dá 1,33 km a pé
@@ -73,6 +73,46 @@ export async function abrirTrechos(page: Page, tela: Tela, montar: (c: Cena) => 
   return m;
 }
 
+// ---------- Tempo de transporte (PR 3b) ----------
+
+export const LER_TEMPOS = /^GET \/api\/viagens\/[^/]+\/trechos$/;
+export const PEDIR_TEMPO = /^POST \/api\/viagens\/[^/]+\/trechos$/;
+/** Minutos (null: sem rota), o motivo do 202, ou uma resposta inteira. */
+export type TempoSim = number | null | 'trecho' | 'falhou' | 'servico' | { resp: Resp };
+
+/**
+ * A API dos tempos por cima da simulação, pela seção "API (3b)" da spec: o `GET` traz os gravados, e cada `POST` grava o que
+ * `responder` disser do par ("a>b"). Chame dentro de `montar`, antes de a página abrir.
+ */
+export function simularTempos(m: MundoF10, responder: (par: string, vez: number) => TempoSim) {
+  const gravados: Record<string, number | null> = {};
+  const pares: string[] = [];
+  const ponto = (id: string) => {
+    const i = m.lugarPorId(id) ?? m.porId(id);
+    const p = i?.ponto ?? i?.pontoAproximado;
+    return p && [p.lat, p.lng].map((n) => n.toFixed(4)).join();
+  };
+  /** A chave do trecho como a API a devolve, com os pontos de agora. */
+  const chave = (de: string, para: string) => `${ponto(de)};${ponto(para)}`;
+  const antes = m.responder.bind(m);
+  m.responder = (metodo, caminho, corpo, req) => {
+    const pedido = `${metodo} ${caminho}`;
+    if (LER_TEMPOS.test(pedido)) return { status: 200, json: { ...gravados } };
+    if (!PEDIR_TEMPO.test(pedido)) return antes(metodo, caminho, corpo, req);
+    const { de, para } = corpo as { de: string; para: string };
+    if (!ponto(de) || !ponto(para)) return ERRO_404;
+    const k = chave(de, para);
+    pares.push(`${de}>${para}`);
+    if (k in gravados) return { status: 200, json: { chave: k, minutos: gravados[k] } };
+    const r = responder(`${de}>${para}`, pares.length);
+    if (typeof r === 'string') return { status: 202, json: { estado: 'aguarde', motivo: r } };
+    if (typeof r === 'object' && r !== null) return r.resp;
+    gravados[k] = r;
+    return { status: 200, json: { chave: k, minutos: r } };
+  };
+  return { gravados, pares, chave };
+}
+
 /** Um dia com todos os casos da linha; os ids já estão na ordem do dia. */
 export const DIA_CHEIO = 'praca cafe trem farol mirante deque museu longe perto compra feira';
 export const diaCheio = (c: Cena) => {
@@ -104,7 +144,7 @@ export const linhas = (page: Page, dia: string) =>
       const q = href ? new URL(href).searchParams : null;
       return [
         Number((e as HTMLElement).dataset.testid!.split('-').at(-1)),
-        /cerca de [\d,]+ (?:min a pé|km)|Ver rota/.exec(e.textContent)?.[0] ?? e.textContent,
+        /cerca de [\d,]+ (?:min a pé|min de transporte|km)|Ver rota/.exec(e.textContent)?.[0] ?? e.textContent,
         q && [q.get('origin'), q.get('destination'), q.get('travelmode')],
       ];
     }),

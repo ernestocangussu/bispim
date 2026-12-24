@@ -4,7 +4,7 @@ import type { Context, Hono } from 'hono';
 import { ITENS_POR_DIA_MAX } from '../shared/roteiro';
 import { dataValida } from '../shared/viagem';
 import { gravarOrdem, lerOrdem, type OrdemDoDia, type RecusaOrdem } from './ordem';
-import { lerCampos, type ComSessao } from './pedido';
+import { idAceito, lerCampos, type ComSessao } from './pedido';
 
 const STATUS = {
   nao_encontrado: 404,
@@ -16,11 +16,8 @@ type C = Context<ComSessao>;
 
 const recusar = (c: C, erro: RecusaOrdem) => c.json({ erro }, STATUS[erro]);
 
-const ID_MAX = 64;
 // Cabe a maior lista aceita, mesmo com todos os caracteres escritos como \uXXXX.
 const CORPO_ORDEM_MAX = 200_000;
-
-const idAceito = (id: unknown): id is string => typeof id === 'string' && id !== '' && id.length <= ID_MAX;
 
 /** null: corpo_invalido. */
 async function lerNova(req: Request): Promise<OrdemDoDia | null> {

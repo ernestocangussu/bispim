@@ -11,6 +11,7 @@ import {
   abrirMembro,
   abrirOpcoes,
   abrirSairDaViagem,
+  contarPedidosApi,
   escolherViagem,
   fecharCamada,
   irParaGrupo,
@@ -428,7 +429,10 @@ test.describe('C38: releitura ao voltar ao app', () => {
     test(`C38: ${caminho}: voltar antes de 60 s não faz pedido; depois de 60 s, a mudança de outro aparelho aparece`, async ({
       page,
     }) => {
+      const api = contarPedidosApi(page);
       const m = await abrir(page, caminho);
+      // F12: no Roteiro, a leitura dos tempos só sai depois das outras.
+      await api.esperarSemPedidos();
       const antes = enviados(m);
       await fora(page, 40, () => mudar(m));
       await page.waitForTimeout(500);
@@ -439,6 +443,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
       expect(m.contar(viagemGet('praia'))).toBeGreaterThan(1);
       expect(m.contar(LISTA)).toBeGreaterThan(1);
       // A releitura conta como leitura: voltar logo em seguida não pede de novo.
+      await api.esperarSemPedidos();
       const depois = enviados(m);
       await fora(page, 20);
       await page.waitForTimeout(500);

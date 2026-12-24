@@ -1,5 +1,5 @@
-// Quanto se leva de um item do Roteiro ao seguinte (F12, PR 3): estimativa pela linha reta e link da rota entre os dois.
-// Nada aqui consulta serviço de fora.
+// Quanto se leva de um item do Roteiro ao seguinte (F12, PR 3): estimativa pela linha reta link da rota entre os dois e,
+// acima de 3 km, as contas do tempo de transporte público. Nada aqui consulta serviço de fora (worker/trechos.ts).
 import { LINK_MAX, pontoNoLink, type Ponto } from './rota-maps';
 
 /** Um lado do trecho. */
@@ -70,4 +70,53 @@ export function linkEntre(de: Parada, para: Parada, modo: 'walking' | 'transit')
     `https://www.google.com/maps/dir/?api=1&origin=${escrito(origem)}&destination=${escrito(destino)}` +
     `&travelmode=${modo}`;
   return link.length > LINK_MAX ? null : link;
+}
+
+// ---- Transporte público (PR 3b) ----
+
+/** "12.3000,-45.6000": 4 casas são uns 11 m. */
+export const pontoCurto = ({ lat, lng }: Ponto): string =>
+  // Duas vezes: -0.00001 daria "-0.0000".
+  [lat, lng].map((n) => Number(n.toFixed(4)).toFixed(4)).join(',');
+
+/** O nome do trecho, igual no servidor e na tela. Ida e volta são trechos diferentes. */
+export const chaveDoTrecho = (de: Ponto, para: Ponto): string => `${pontoCurto(de)};${pontoCurto(para)}`;
+
+const DIA_MS = 86_400_000;
+const TERCA = 2;
+
+/**
+ * O instante a consultar, em UTC: umas 10h, no lugar, da primeira terça a 7 dias ou mais de `hoje` (AAAA-MM-DD), fora do fim
+ * de ano (20/12 a 06/01). A data da viagem não serve: os horários de daqui a mais de um mês ainda faltam em várias cidades.
+ */
+export function dataDeReferencia(hoje: string, lng: number): string {
+  let dia = Date.parse(`${hoje}T00:00:00Z`) + 7 * DIA_MS;
+  dia += ((TERCA - new Date(dia).getUTCDay() + 7) % 7) * DIA_MS;
+  const mesEDia = () => new Date(dia).toISOString().slice(5, 10);
+  while (mesEDia() >= '12-20' || mesEDia() <= '01-06') dia += 7 * DIA_MS;
+  const instante = dia + (10 - Math.round(lng / 15)) * 3_600_000;
+  return `${new Date(instante).toISOString().slice(0, 19)}Z`;
+}
+
+const PARTIDA_MAX_MS = 60 * 60_000;
+
+/**
+ * Minutos da viagem que chega primeiro, sem a espera pela partida. null: nenhuma, resposta ilegível, ou a partida é mais de
+ * 60 min depois da `pedida` (sem horários para o dia, o serviço responde com o primeiro que tem).
+ */
+export function escolherViagem(resposta: unknown, pedida: string): number | null {
+  const lista = (resposta as { itineraries?: unknown } | null | undefined)?.itineraries;
+  if (!Array.isArray(lista)) return null;
+  let melhor: { parte: number; chega: number; duracao: number } | null = null;
+  for (const item of lista as unknown[]) {
+    const { startTime, endTime, duration: duracao } = (item ?? {}) as Record<string, unknown>;
+    if (typeof startTime !== 'string' || typeof endTime !== 'string' || typeof duracao !== 'number') continue;
+    const [parte, chega] = [Date.parse(startTime), Date.parse(endTime)];
+    if (Number.isNaN(parte) || Number.isNaN(chega) || !Number.isFinite(duracao) || duracao <= 0) continue;
+    if (!melhor || chega < melhor.chega || (chega === melhor.chega && duracao < melhor.duracao))
+      melhor = { parte, chega, duracao };
+  }
+  // Escrito assim, uma `pedida` ilegível também dá null.
+  if (!melhor || !(melhor.parte - Date.parse(pedida) <= PARTIDA_MAX_MS)) return null;
+  return Math.max(1, Math.round(melhor.duracao / 60));
 }

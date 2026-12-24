@@ -13,6 +13,8 @@ const AERODATABOX_FALSO = 'http://aerodatabox.falso.test';
 const CHAVE_FALSA = 'chave-falsa-aerodatabox-vitest';
 const ENCURTADOR_FALSO = 'http://encurtador.falso.test';
 const GEOAPIFY_FALSO = 'http://geoapify.falso.test';
+const TRANSITOUS_FALSO = 'http://transitous.falso.test';
+const REPOSITORIO_FALSO = 'https://repositorio.exemplo.test';
 
 function projeto(nome: string, rpId: string, origin: string) {
   return {
@@ -34,6 +36,9 @@ function projeto(nome: string, rpId: string, origin: string) {
             // Ponto e tipo dos lugares (F10, PR 3): nunca a Geoapify real. Sem GEOAPIFY_KEY, a busca fica desligada; o teste
             // que precisa dela põe a chave falsa no `env` do pedido.
             GEOAPIFY_URL: GEOAPIFY_FALSO,
+            // Tempo de transporte (F12, PR 3b): nunca o Transitous real; os testes respondem por este endereço.
+            TRANSITOUS_URL: TRANSITOUS_FALSO,
+            REPOSITORIO_URL: REPOSITORIO_FALSO,
           },
         },
       }),

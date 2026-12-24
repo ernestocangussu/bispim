@@ -284,6 +284,29 @@ export const ordemDia = sqliteTable(
   (t) => [primaryKey({ columns: [t.viagemId, t.dia] })],
 );
 
+// Tempo de transporte público entre dois pontos do Roteiro (F12, PR 3b), pelo Transitous (worker/trechos.ts). `chave` são os
+// dois pontos, na ordem (chaveDoTrecho): se um deles muda, o trecho é outro. `em` (ms) diz até quando a linha vale, e, em
+// `buscando`, de quem é a vez.
+export const trecho = sqliteTable(
+  'trecho',
+  {
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    chave: text('chave').notNull(),
+    minutos: integer('minutos'), // só em `achou`
+    estado: text('estado', { enum: ['buscando', 'achou', 'sem_rota', 'falhou'] }).notNull(),
+    em: integer('em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viagemId, t.chave] })],
+);
+
+// Pedidos feitos ao Transitous no dia (UTC, `AAAA-MM-DD`), contando os que falharam (F12, PR 3b).
+export const usoTransitous = sqliteTable('uso_transitous', {
+  dia: text('dia').primaryKey(),
+  pedidos: integer('pedidos').notNull(),
+});
+
 // "Para quem" é a reserva. Sem linhas = o grupo todo.
 export const reservaPessoa = sqliteTable(
   'reserva_pessoa',

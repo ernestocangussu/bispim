@@ -275,7 +275,10 @@ test.describe('C19: releitura', () => {
     test(`C19: ${onde}: voltar ao app antes de 60 s não pede nada; depois, a mudança feita no computador aparece`, async ({
       page,
     }) => {
+      const api = contarPedidosApi(page);
       const { m } = await abrirIphone(page, { caminho });
+      // F12: no Roteiro, a leitura dos tempos só sai depois das outras.
+      await api.esperarSemPedidos();
       const n = m.contarEnviados(/./);
       await fora(page, 30, () => mudar(m));
       expect(await m.contarEnviadosDepois(/./), 'antes de 60 s').toBe(n);

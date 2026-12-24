@@ -312,6 +312,7 @@ export const textos = {
     // Entre um item e o seguinte (F12, PR 3).
     trecho: {
       aPe: (min: number) => `cerca de ${min} min a pé`,
+      transporte: (min: number) => `cerca de ${min} min de transporte`,
       distancia: (km: string) => `cerca de ${km} km`,
       verRota: 'Ver rota',
       rotulo: (de: string, para: string, quanto: string | null) =>
@@ -550,6 +551,7 @@ export const textos = {
     },
     // "Tipo e localização: Geoapify, © OpenStreetMap", com os dois nomes em links.
     credito: { antes: 'Tipo e localização:', geoapify: 'Geoapify', osm: 'OpenStreetMap' },
+    creditoTransporte: { antes: 'Transporte:', transitous: 'Transitous' },
     verNoMaps: 'Ver no Google Maps',
     verNoMapsO: (nome: string) => `Ver no Google Maps: ${nome}`,
     escolherDias: 'Escolher dias',

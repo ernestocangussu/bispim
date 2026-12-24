@@ -12,9 +12,10 @@ import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
 import { aSeguir, diasDoRoteiro, idDoItem, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
-import { trechosNaTela, type TrechoNaTela } from './trechos';
+import { trechosAPedir, trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, useMensagens } from './ui';
 import { useAgora } from './useAgora';
+import { usePedirTempos, type Tempos } from './useTempos';
 
 const tr = textos.roteiro;
 const tres = textos.reservas;
@@ -291,11 +292,12 @@ interface Props {
   lugares: Lugar[] | null;
   /** A ordem gravada de cada dia; null: não foi lida, e valem as reservas e depois os lugares. */
   ordem: OrdemDaViagem | null;
+  tempos: Tempos;
   memoria: MemoriaDoRoteiro;
 }
 
 /** A viagem dia a dia, só para ler. Com ela em andamento, começa em hoje, e os dias anteriores abrem num toque. */
-export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem, memoria }: Props) {
+export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem, tempos, memoria }: Props) {
   const agora = useAgora();
   const hoje = hojeLocal(agora);
   const lista = useRef<HTMLDivElement>(null);
@@ -303,11 +305,19 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
 
   const dias = diasDoRoteiro(v, reservas, hoje, lugares ?? []);
   const fecha = !anterioresAbertos && v.dataInicio <= hoje && hoje <= v.dataFim;
-  const naTela = (fecha ? dias.filter((d) => d.dia >= hoje) : dias).map((dia) => {
+  const todos = dias.map((dia) => {
     const itens = ordenarDia(dia.reservas, dia.lugares, ordem?.[dia.dia]?.itens ?? null);
     // Sem os lugares, um trecho pularia o que há entre duas reservas.
-    return { dia, itens, trechos: lugares ? trechosNaTela(itens, dia.hospedagens) : [] };
+    return { dia, itens, trechos: lugares ? trechosNaTela(itens, dia.hospedagens, tempos.tempos) : [] };
   });
+  const naTela = fecha ? todos.filter((d) => d.dia.dia >= hoje) : todos;
+  usePedirTempos(
+    tempos,
+    trechosAPedir(
+      todos.map(({ dia, trechos }) => ({ dia: dia.dia, trechos })),
+      hoje,
+    ),
+  );
   const anteriores = dias.length - naTela.length;
   const proxima = aSeguir(v, reservas, usuarioId, agora, hoje);
   const total = diasEntre(v.dataInicio, v.dataFim) + 1;
@@ -360,6 +370,7 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
       <CreditoOsm
         lugares={naTela.flatMap((d) => d.dia.lugares)}
         comEstimativa={naTela.some((d) => d.trechos.some((x) => x.usaAproximado))}
+        comTransporte={naTela.some((d) => d.trechos.some((x) => x.modo === 'transporte'))}
       />
     </>
   );

@@ -10,10 +10,11 @@ import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { foraDaViagem, ondeEsta } from './lugares';
 import { diasDoRoteiro, idDoItem, moverLugar, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
 import { textoDaHospedagem } from './RoteiroNoIphone';
-import { trechosNaTela, type TrechoNaTela } from './trechos';
+import { trechosAPedir, trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, BotaoRedondo, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import type { useOrdem } from './useOrdem';
 import type { ParteDaViagem } from './useReservas';
+import { usePedirTempos, type Tempos } from './useTempos';
 
 const t = textos.roteiro;
 const tres = textos.reservas;
@@ -23,6 +24,7 @@ interface Props {
   reservas: ParteDaViagem<Reserva[]>;
   lugares: ParteDaViagem<Lugar[]>;
   ordem: ReturnType<typeof useOrdem>;
+  tempos: Tempos;
 }
 
 /** O lugar que está sendo arrastado e, com o ponteiro sobre o dia dele, a posição em que cairia. */
@@ -48,7 +50,7 @@ function posicaoEm(lista: Element, y: number, de: number): number {
  * Seção "Roteiro" da viagem aberta no computador (F12): cada dia com as reservas e os lugares juntos. O criador da viagem
  * muda a posição de um lugar no dia, arrastando ou pelas setas; a proteção de verdade é o servidor.
  */
-export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props) {
+export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }: Props) {
   const souCriador = viagem.papel === 'criador';
   const { erro, aviso } = useMensagens();
   const raiz = useRef<HTMLElement>(null);
@@ -67,6 +69,23 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
     setAnuncio('');
     pedirFoco([titulo, 'main']);
   }, [descartes, pedirFoco]);
+
+  const hoje = hojeLocal();
+  /** null: falta ler alguma das três listas. */
+  const dias =
+    reservas.lista && lugares.lista && ordem.leitura.lista
+      ? diasDoRoteiro(viagem, reservas.lista, hoje, lugares.lista).map((d) => {
+          const itens = ordenarDia(d.reservas, d.lugares, ordem.listaDe(d.dia));
+          return { d, itens, trechos: trechosNaTela(itens, d.hospedagens, tempos.tempos) };
+        })
+      : null;
+  usePedirTempos(
+    tempos,
+    trechosAPedir(
+      (dias ?? []).map(({ d, trechos }) => ({ dia: d.dia, trechos })),
+      hoje,
+    ),
+  );
 
   function mover(dia: string, itens: ItemDoDia[], lugar: Lugar, para: number) {
     const novos = moverLugar(itens, lugar.id, para);
@@ -271,7 +290,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
   );
 
   function conteudo() {
-    if (!reservas.lista || !lugares.lista || !ordem.leitura.lista) {
+    if (!dias) {
       return partes.some((p) => p.lista === null && p.falhou) ? (
         <div className="pilha-curta">
           <p>{t.naoCarregou}</p>
@@ -281,10 +300,6 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
         <p className="leve">{t.carregando}</p>
       );
     }
-    const dias = diasDoRoteiro(viagem, reservas.lista, hojeLocal(), lugares.lista).map((d) => {
-      const itens = ordenarDia(d.reservas, d.lugares, ordem.listaDe(d.dia));
-      return { d, itens, trechos: trechosNaTela(itens, d.hospedagens) };
-    });
     const comLugar = dias.flatMap(({ d }) => d.lugares);
     return (
       <>
@@ -296,7 +311,11 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
         )}
         {souCriador && comLugar.length > 0 && <p className="leve">{t.comoMover}</p>}
         {dias.length === 0 ? <p className="vazio">{t.semDias}</p> : dias.map(blocoDoDia)}
-        <CreditoOsm lugares={comLugar} comEstimativa={dias.some((x) => x.trechos.some((y) => y.usaAproximado))} />
+        <CreditoOsm
+          lugares={comLugar}
+          comEstimativa={dias.some((x) => x.trechos.some((y) => y.usaAproximado))}
+          comTransporte={dias.some((x) => x.trechos.some((y) => y.modo === 'transporte'))}
+        />
       </>
     );
   }
