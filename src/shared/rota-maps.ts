@@ -212,6 +212,9 @@ const decimal = (n: number) => {
   return texto.includes('e') ? n.toFixed(10).replace(/\.?0+$/, '') : texto;
 };
 
+/** O ponto como o Google Maps o lê num link de rota. */
+export const pontoNoLink = (p: Ponto) => `${decimal(p.lat)},${decimal(p.lng)}`;
+
 /**
  * Endereço que abre o Google Maps com a rota até o lugar, a partir de onde a pessoa está: o ponto; sem ele, o lugar da
  * busca (nome e endereço); sem os dois, a `origem`. null se não há para onde ir.
@@ -224,9 +227,7 @@ export function linkDeRota(r: {
 }): string | null {
   const usaLink = regraDoLink(r.tipo) !== 'nao_usa';
   const ponto = usaLink ? r.ponto : null;
-  const destino = ponto
-    ? `${decimal(ponto.lat)},${decimal(ponto.lng)}`
-    : (usaLink && r.lugarMaps?.trim()) || r.origem?.trim();
+  const destino = ponto ? pontoNoLink(ponto) : (usaLink && r.lugarMaps?.trim()) || r.origem?.trim();
   if (!destino) return null;
   // toWellFormed: um emoji cortado ao meio faria o encodeURIComponent falhar.
   const link = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destino.toWellFormed())}`;

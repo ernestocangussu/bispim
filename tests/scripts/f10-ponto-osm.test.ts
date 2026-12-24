@@ -38,6 +38,13 @@ const escolher = (texto: string, candidatos: Candidato[]) => {
   return escolherCandidato(nome, cep, candidatos);
 };
 
+/** F12 (P298): a trava de filiais dá o mesmo resultado com o endereço recusado ou sem o pedido dele. */
+const semEComRecusa = (nome: string, cep: string | null, candidatos: Candidato[]) => {
+  const r = escolherCandidato(nome, cep, candidatos, true);
+  expect(escolherCandidato(nome, cep, candidatos, false), 'sem o endereço recusado').toEqual(r);
+  return r;
+};
+
 const BRITANICO = 'Museu Britânico, Great Russell St, London WC1B 3DG, Reino Unido';
 const COLISEU = 'Coliseu, Piazza del Colosseo, 1, 00184 Roma RM, Itália';
 const SAGRADA = 'Sagrada Família, C/ de Mallorca, 401, 08013 Barcelona, Espanha';
@@ -106,6 +113,11 @@ describe('C28: partesDoTexto', () => {
         'Rua Fictícia, 10 - Centro, Rio de Janeiro - RJ, 20000-001, Brasil',
       ],
       ['Café Exemplo, Rua Fictícia 1 H, 1000-001 Lisboa, Portugal', 'Rua Fictícia 1 H, 1000-001 Lisboa, Portugal'],
+      // F12 (P291): o CEP sai só do trecho da cidade; escrito também na rua, ali ele conta como número.
+      [
+        'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal',
+        'Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal',
+      ],
     ] as const)
       expect(partesDoTexto(texto).endereco, texto).toBe(endereco);
   });
@@ -116,8 +128,6 @@ describe('C28: partesDoTexto', () => {
       LUXEMBURGO,
       CRISTO,
       'Museu Inventado, Rua Fictícia s/nº, 1000-001 Lisboa, Portugal',
-      // O CEP escrito duas vezes continua sendo só o CEP.
-      'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal',
       'Museu 25, Rua Fictícia, 1000-001 Lisboa, Portugal',
       'Museu Inventado, Rua Fictícia 10, Lisboa, Portugal',
       'Museu Inventado 10',
@@ -131,6 +141,7 @@ describe('C28 (P277): escolherEndereco', () => {
   const end = (numero: string | null, extra: Partial<CandidatoEndereco> = {}): CandidatoEndereco => ({
     edificio: true,
     numero,
+    rua: null,
     cep: '1000-001',
     lat: 1.5,
     lng: 2.5,
@@ -205,6 +216,132 @@ describe('C28 (P277): escolherEndereco', () => {
     const [a, b] = [end('10', { lat: 3.5 }), end('10', { lat: 4.5 })];
     expect(escolherEndereco(rua('10'), '1000-001', [naoEdificio, end('11'), a, b])).toEqual(a);
     expect(escolherEndereco(rua('10'), '1000-001', [])).toBeNull();
+  });
+});
+
+describe('C16 (F12): a rua, o CEP repetido e o CEP com "L-"', () => {
+  const [CEP, FIM] = ['1000-001', '1000-001 Lisboa, Portugal'];
+  const servir = (pedida: string, devolvida: string | null) => {
+    const c = { edificio: true, numero: '10', rua: devolvida, cep: CEP, lat: 1.5, lng: 2.5 };
+    const r = escolherEndereco(`${pedida} 10, ${FIM}`, CEP, [c]);
+    if (r) expect(r).toEqual(c);
+    return r !== null;
+  };
+
+  it.each([
+    ['Rua Fictícia', 'Rua Fictícia', true],
+    ['Rua Fictícia', null, true],
+    // O exemplo da spec: a palavra que sobra na rua devolvida recusa.
+    ['Rue Neuve', 'Rue Terre-Neuve', false],
+    ['Rua Fictícia', 'Rua Inventada', false],
+    ['Rua Fictícia', 'Rua Fictícia Nova', false],
+    // Acento, maiúscula, tipo da rua e abreviação não contam.
+    ['Av. Ficticia', 'AVENIDA FICTÍCIA', true],
+    ['R. Fictícia', 'Rua Fictícia', true],
+    ['Inventada Street', 'Inventada St', true],
+    ['Via Fittizia', 'Fittizia', true],
+    // A ordem das palavras e a palavra a mais no pedido não importam.
+    ['Rua Doutor João Fictício', 'Rua João Fictício', true],
+    // 5 letras ou mais: serve contida em outra, dos dois lados.
+    ['Tauentzienstr.', 'Tauentzienstraße', true],
+    ['Tauentzienstraße', 'Tauentzienstr', true],
+    ['Rua Marte', 'Rua Mar', false],
+  ])('C16: pedido "%s", devolvida "%s": %s', (pedida, devolvida, serve) => {
+    expect(servir(pedida, devolvida)).toBe(serve);
+  });
+
+  it('C16: a primeira com a rua trocada não impede a seguinte, com a certa', () => {
+    const c = { edificio: true, numero: '10', cep: CEP, lat: 1.5, lng: 2.5 };
+    const [trocada, certa] = [
+      { ...c, rua: 'Rua Trocada' },
+      { ...c, rua: 'Rua Fictícia', lat: 3.5 },
+    ];
+    expect(escolherEndereco(`Rua Fictícia 10, ${FIM}`, CEP, [trocada, certa])).toEqual(certa);
+  });
+
+  it('C16 (P291): "Rue Neuve 1000, 1000 Bruxelles": o número é 1000, e o CEP também', () => {
+    const { cep, cidade, endereco } = partesDoTexto('Loja Exemplo, Rue Neuve 1000, 1000 Bruxelles, Bélgica');
+    expect({ cep, cidade, endereco }).toEqual({
+      cep: '1000',
+      cidade: '1000 Bruxelles',
+      endereco: 'Rue Neuve 1000, 1000 Bruxelles, Bélgica',
+    });
+    const predio = (numero: string) => ({ edificio: true, numero, rua: 'Rue Neuve', cep: '1000', lat: 1.5, lng: 2.5 });
+    expect(escolherEndereco(endereco!, cep, [predio('17'), predio('1000')])).toEqual(predio('1000'));
+    expect(escolherEndereco(endereco!, cep, [predio('17')])).toBeNull();
+    // Controle: sem número na rua, o CEP não vira número.
+    expect(partesDoTexto('Loja Exemplo, Rue Neuve, 1000 Bruxelles, Bélgica')).toMatchObject({
+      cep: '1000',
+      endereco: null,
+    });
+  });
+
+  it('C16 (P293): "L-1234 Cidade": o CEP é 1234, e o endereço é pedido', () => {
+    const { nome, cep, endereco } = partesDoTexto('Café Exemplo, Rua Exemplo 12, L-1234 Cidade, País Inventado');
+    expect([nome, cep]).toEqual(['Café Exemplo', '1234']);
+    expect(endereco).toMatch(/^Rua Exemplo 12, .*1234 Cidade, País Inventado$/);
+    const predio = { edificio: true, numero: '12', rua: 'Rua Exemplo', lat: 1.5, lng: 2.5 };
+    expect(escolherEndereco(endereco!, cep, [{ ...predio, cep: '1234' }])).not.toBeNull();
+    expect(escolherEndereco(endereco!, cep, [{ ...predio, cep: '1235' }])).toBeNull();
+    expect(partesDoTexto('Café Exemplo, Rua Exemplo, L-1234 Cidade, País Inventado').endereco).toBeNull();
+  });
+});
+
+describe('C16 (P342): a resposta do serviço com o CEP "L-1234" ou "1234"', () => {
+  const { nome, cep, endereco } = partesDoTexto(
+    'Bistrô Exemplo Central, Rua Exemplo 12, L-1234 Cidade, País Inventado',
+  );
+  const predio = (doServico: string) => ({
+    edificio: true,
+    numero: '12',
+    rua: 'Rua Exemplo',
+    cep: doServico,
+    lat: 1.5,
+    lng: 2.5,
+  });
+  /** Nome só contido no pedido: serve apenas com o CEP batendo. */
+  const contido = (doServico: string) => cand('Bistrô Exemplo', { cep: doServico, categoria: 'catering' });
+  /** Duas filiais distantes de nome igual: serve a única do CEP pedido. */
+  const filiais = (doServico: string) => [
+    cand(nome, { cep: '9999', lat: 1.5 }),
+    cand(nome, { cep: doServico, lat: 1.6 }),
+  ];
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherEndereco, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    expect(cep).toBe('1234');
+    const p = predio(doServico);
+    expect(escolherEndereco(endereco!, cep, [p])).toEqual(serve ? p : null);
+  });
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherCandidato, nome contido, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    const c = contido(doServico);
+    expect(semEComRecusa(nome, cep, [c])).toEqual(serve ? c : null);
+  });
+
+  it.each([
+    ['L-1234', true],
+    ['1234', true],
+    ['L-1235', false],
+  ])('C16 (P342): escolherCandidato, filiais, pedido "1234", resposta "%s": aceita: %s', (doServico, serve) => {
+    const lista = filiais(doServico);
+    expect(semEComRecusa(nome, cep, lista)).toEqual(serve ? lista[1] : null);
+  });
+
+  it.each([
+    ['L-1234', false],
+    ['1234', false],
+    ['1235', true],
+  ])('C16 (P347): o CEP "L-1234" sozinho não serve como nome, resposta "%s": aceita: %s', (doServico, serve) => {
+    const c = cand('L-1234', { cep: doServico, estabelecimento: false, categoria: 'building' });
+    expect(semEComRecusa('L-1234', '1234', [c])).toEqual(serve ? c : null);
   });
 });
 
@@ -308,9 +445,11 @@ describe('C28: escolherCandidato', () => {
   });
 
   it('C28: vale a ordem recebida; lista vazia ou nada que sirva: null', () => {
-    const [a, b] = [cand('Coliseu', { lat: 41.89 }), cand('Coliseu', { lat: 10.5 })];
+    // O mesmo lugar repetido, a uns 110 m; a mais de 150 m seriam filiais, e nenhuma serve (F12, P298).
+    const [a, b] = [cand('Coliseu', { lat: 41.89 }), cand('Coliseu', { lat: 41.891 })];
     expect(escolher(COLISEU, [a, b])).toEqual(a);
     expect(escolher(COLISEU, [b, a])).toEqual(b);
+    expect(escolher(COLISEU, [a, cand('Coliseu', { lat: 10.5 })])).toBeNull();
     expect(escolher(COLISEU, [])).toBeNull();
     expect(escolher(COLISEU, [cand('Teatro Inventado', { cep: '00100' })])).toBeNull();
   });
@@ -408,11 +547,11 @@ describe('C35 (P283): escolherCandidato depois do endereço recusado', () => {
   const outro = (cep: string | null, nome = NOME, lat = 1.5) => cand(nome, { cep, lat });
   /** Outra filial, a mais de 1 km da primeira: até 150 m seria o mesmo lugar repetido (C39). */
   const longe = (cep: string | null, n = 1) => outro(cep, NOME, 1.5 + n / 100);
-  it('C35: vários com o nome igual e outro CEP: nenhum serve; sem o endereço recusado, serve o primeiro', () => {
+  it('C35 e P298: vários com o nome igual e outro CEP: nenhum serve, com o endereço recusado ou não', () => {
     const [a, b] = [outro('1000-002'), longe('1000-003')];
     expect(escolherCandidato(NOME, CEP, [a, b], true)).toBeNull();
-    expect(escolherCandidato(NOME, CEP, [a, b], false)).toEqual(a);
-    expect(escolherCandidato(NOME, CEP, [a, b])).toEqual(a);
+    expect(escolherCandidato(NOME, CEP, [a, b], false)).toBeNull();
+    expect(escolherCandidato(NOME, CEP, [a, b])).toBeNull();
     expect(escolherCandidato(NOME, CEP, [a, longe(null)], true), 'um deles sem CEP').toBeNull();
   });
 
@@ -491,7 +630,7 @@ describe('C39 (P289): partesDoTexto e os formatos de CEP', () => {
 
   it('C39: Irlanda: o código continua servindo para conferir o endereço e o nome', () => {
     const { nome, cep, endereco } = partesDoTexto('Café Exemplo, Rua Fictícia 10, Dublin 2, D02 X123, Irlanda');
-    const predio = { edificio: true, numero: '10', lat: 1.5, lng: 2.5 };
+    const predio = { edificio: true, numero: '10', rua: null, lat: 1.5, lng: 2.5 };
     const certo = { ...predio, cep: 'D02X123' };
     expect(escolherEndereco(endereco!, cep, [certo])).toEqual(certo);
     expect(escolherEndereco(endereco!, cep, [{ ...predio, cep: 'D02 X124' }])).toBeNull();
@@ -517,9 +656,14 @@ describe('C39 (P289): escolherCandidato com texto sem CEP', () => {
       cand('Dishoom', { lat: 2 }),
       cand('Dishoom Covent', { lat: 3 }),
       cand(['Outro', 'DISHOOM Covent-Garden'], { lat: 4 }),
-      cand(pedido, { lat: 5 }),
+      // O mesmo lugar repetido, a uns 110 m do anterior.
+      cand(pedido, { lat: 4.001 }),
     ];
     expect(escolherCandidato(pedido, null, [meio, comeco, outroComeco, igual, outroIgual])).toEqual(igual);
+    expect(
+      escolherCandidato(pedido, null, [meio, comeco, igual, cand(pedido, { lat: 5 })]),
+      'dois iguais distantes são filiais (P298)',
+    ).toBeNull();
     expect(escolherCandidato(pedido, null, [meio, comeco, outroComeco])).toEqual(comeco);
     expect(escolherCandidato(pedido, null, [meio])).toBeNull();
   });
@@ -541,7 +685,7 @@ describe('C39 (P289): repetidos depois do endereço recusado', () => {
   /** A tantos metros ao norte e a leste da origem. A 60 graus, um grau de longitude é metade de um de latitude. */
   const em = (norte: number, leste: number, cep: string | null = '1000-002', nome = NOME) =>
     cand(nome, { cep, lat: LAT + norte / 111_195, lng: LNG + leste / (111_195 * Math.cos((LAT * Math.PI) / 180)) });
-  const escolhido = (...c: Candidato[]) => escolherCandidato(NOME, CEP, c, true);
+  const escolhido = (...c: Candidato[]) => semEComRecusa(NOME, CEP, c);
 
   it.each([
     [0, 0, true],
@@ -577,7 +721,7 @@ describe('C40 (P284): filiais de nome igual depois do endereço recusado', () =>
   /** Uma filial a tantos metros da origem. */
   const filial = (metros: number, cep: string | null, extra: Partial<Candidato> = {}) =>
     cand(NOME, { cep, lat: 1.5 + metros / 111_195, ...extra });
-  const escolhido = (...c: Candidato[]) => escolherCandidato(NOME, CEP, c, true);
+  const escolhido = (...c: Candidato[]) => semEComRecusa(NOME, CEP, c);
   const OUTRAS = [filial(0, '1000-002'), filial(3000, '1000-003'), filial(6000, null)];
   /** Outro lugar, no CEP pedido: sozinho, serviria pelo CEP. */
   const vizinho = cand('Coisa', { cep: CEP, categoria: 'commercial', lat: 1.6 });
@@ -617,12 +761,30 @@ describe('C40 (P284): filiais de nome igual depois do endereço recusado', () =>
     expect(escolhido(...OUTRAS, vizinho)).toBeNull();
   });
 
-  it('C40: sem o endereço recusado, nada muda: serve o primeiro da lista', () => {
+  it('C16 e P298: sem o endereço recusado, a mesma regra: a única do CEP pedido, ou nenhuma', () => {
     const [a, b] = [filial(1000, CEP), filial(2000, CEP)];
-    for (const lista of [[a, b], [OUTRAS[0]!, a], OUTRAS, [vizinho, OUTRAS[0]!, a]]) {
-      expect(escolherCandidato(NOME, CEP, lista)).toEqual(lista[0]);
-      expect(escolherCandidato(NOME, CEP, lista, false)).toEqual(lista[0]);
+    for (const [lista, certa] of [
+      [[a, b], null],
+      [[OUTRAS[0]!, a], a],
+      [OUTRAS, null],
+      [[vizinho, OUTRAS[0]!, a], a],
+    ] as const) {
+      expect(escolherCandidato(NOME, CEP, [...lista])).toEqual(certa);
+      expect(escolherCandidato(NOME, CEP, [...lista], false)).toEqual(certa);
     }
+    // Texto sem CEP: filiais distantes, nenhuma; uma só, serve.
+    expect(escolherCandidato(NOME, null, [a, b])).toBeNull();
+    expect(escolherCandidato(NOME, null, [a])).toEqual(a);
+  });
+
+  it('P295: duas repetidas no CEP pedido, a primeira sem ser estabelecimento: serve o estabelecimento', () => {
+    const [via, loja] = [filial(1000, CEP, { estabelecimento: false, categoria: 'highway' }), filial(1100, CEP)];
+    for (const recusado of [true, false])
+      for (const lista of [
+        [via, loja],
+        [loja, via],
+      ])
+        expect(escolherCandidato(NOME, CEP, lista, recusado)).toEqual(loja);
   });
 });
 
@@ -670,7 +832,7 @@ describe('C42 (P297): rua ou parada de nome igual não é filial', () => {
     [
       [a, b],
       [b, a],
-    ].map((lista) => escolherCandidato(NOME, CEP, lista, true));
+    ].map((lista) => semEComRecusa(NOME, CEP, lista));
 
   const VIAS: [string, Partial<Candidato>][] = [
     ['parada cadastrada como estabelecimento', { categoria: 'public_transport.bus' }],

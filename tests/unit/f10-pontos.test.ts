@@ -1,6 +1,7 @@
-import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
+import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../../src/worker/index';
+import { buscarPontos } from '../../src/worker/pontos';
 import {
   cenario,
   criarReserva,
@@ -28,8 +29,36 @@ const FALSO = 'http://geoapify.falso.test';
 const COM_CHAVE = { ...env, GEOAPIFY_KEY: CHAVE } as unknown as Env;
 const HORA = 3_600_000;
 
-beforeEach(() => liberar());
+beforeEach(async () => {
+  falso = null;
+  await liberar();
+});
 afterEach(() => void vi.restoreAllMocks());
+
+// ---------- Relógio ----------
+/** F12 (P287): a hora do relógio falso; null: o relógio de verdade. Só `cenaRapida` liga o falso. */
+let falso: number | null = null;
+const agora = () => falso ?? Date.now();
+const esperar = async (ms: number) => {
+  if (falso === null) await new Promise<void>((ok) => setTimeout(ok, ms));
+  else falso += ms;
+};
+const RELOGIO = { agora, esperar, sql: () => String(agora()) };
+/**
+ * Quem lê com a busca ligada. Com o relógio falso, a mesma leitura pela API (com a busca desligada) e, logo depois, a
+ * busca que ela dispararia, com o relógio injetado: o 0,5 s entre os pedidos não gasta tempo. A ligação entre a leitura e
+ * a busca, com o relógio de verdade, está em C21 a C25, C31, C32 e em um teste de C26 e um de C37.
+ */
+const viaBusca = (): Pessoa['enviar'] =>
+  falso === null
+    ? viaApp(COM_CHAVE)
+    : async (endereco, init) => {
+        const r = await viaApp(env)(endereco, init);
+        const viagem = /\/api\/viagens\/([^/]+)\/(?:lugares|reservas)$/.exec(new URL(endereco).pathname)?.[1];
+        if (viagem && r.status === 200 && (init?.method ?? 'GET') === 'GET')
+          await buscarPontos(COM_CHAVE as never, viagem, RELOGIO);
+        return r;
+      };
 
 // ---------- Geoapify falsa ----------
 interface Pedido {
@@ -42,6 +71,8 @@ interface Pedido {
   /** O `text`; na ficha, o `id`. */
   texto: string;
   cabecalhos: Headers;
+  /** Quantos pedidos estavam abertos quando este começou. */
+  abertos: number;
   inicio: number;
   fim: number | null;
 }
@@ -65,7 +96,8 @@ function geoapify(responder: Responder = achar): Pedido[] {
       url,
       texto: url.searchParams.get('text') ?? url.searchParams.get('id') ?? '',
       cabecalhos: new Headers(init?.headers ?? req?.headers),
-      inicio: Date.now(),
+      abertos: pedidos.filter((x) => x.fim === null).length,
+      inicio: agora(),
       fim: null,
     };
     pedidos.push(p);
@@ -73,7 +105,7 @@ function geoapify(responder: Responder = achar): Pedido[] {
       const r = await responder(p, init?.signal ?? req?.signal ?? null);
       return r instanceof Response ? r : Response.json(r);
     } finally {
-      p.fim = Date.now();
+      p.fim = agora();
     }
   });
   return pedidos;
@@ -159,7 +191,7 @@ const VAZIAS: Colunas = {
 };
 const ultimaTentativaHa = (id: string, ms: number) =>
   env.DB.prepare('UPDATE lugar SET osm_em = ? WHERE id = ?')
-    .bind(Date.now() - ms, id)
+    .bind(agora() - ms, id)
     .run();
 
 // ---------- Cena ----------
@@ -175,9 +207,14 @@ const barra = (nome: string) => linkDoLugar(nome, 12.3456, -45.6789).replace('0x
 /** O cenário da F03, em que `outro` lê com a busca ligada; os demais, sem chave, só escrevem. */
 async function cena(): Promise<Cenario & { leitor: Pessoa }> {
   const c = await cenario();
-  c.outro.enviar = viaApp(COM_CHAVE);
+  c.outro.enviar = viaBusca();
   return { ...c, leitor: c.outro };
 }
+/** A mesma cena, com o relógio falso. */
+const cenaRapida = () => {
+  falso ??= Date.now();
+  return cena();
+};
 async function lugar(c: Cenario, mapsLink: string, nome = 'Nome dado', viagem = c.viagem): Promise<string> {
   const r = await c.criador.pedir('POST', `${V(viagem)}/lugares`, { mapsLink, nome });
   exigir(r, 201);
@@ -208,7 +245,6 @@ async function lerTudo(p: Pessoa, viagem: string, pedidos: Pedido[], rota: 'luga
   }
   throw new Error('20 leituras e ainda há pendente');
 }
-const esperar = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 /** O ponto está gravado, e a etapa do tipo ainda não começou. */
 const COM_PONTO = (p = PONTO) => ({ osm_lat: p.lat, osm_lng: p.lng });
 const um = async (p: Pessoa, viagem: string, id: string, rota: 'lugares' | 'reservas' = 'lugares') =>
@@ -499,7 +535,7 @@ describe('C28b (P277): o endereço antes do nome', () => {
       p.qual === 'endereco' ? resposta : achar(p, sinal);
 
   it('C28b: lugar: endereço aceito dá o ponto, sem buscar pelo nome; o tipo sai do nome pedido, não do nome do resultado', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, compartilhar(comNumero('Museu Inventado')), 'Passeio de domingo');
     const pedidos = geoapify(
       acharMenos({
@@ -530,7 +566,7 @@ describe('C28b (P277): o endereço antes do nome', () => {
   });
 
   it('C28b: reserva: endereço aceito dá o ponto num pedido só, e a versao não muda', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await reserva(c, comNumero('Pousada Inventada'));
     const pedidos = geoapify(comPredio(predio()));
     const antes = await um(c.leitor, c.viagem, id, 'reservas');
@@ -544,8 +580,9 @@ describe('C28b (P277): o endereço antes do nome', () => {
     ['outro número', predio({ housenumber: '12' })],
     ['sem número', predio({ housenumber: undefined })],
     ['rua', predio({ result_type: 'street' })],
+    ['F12, C16: outra rua, com o mesmo CEP e número', predio({ street: 'Rua Trocada' })],
   ])('C28b: endereço recusado (%s): busca pelo nome, no lugar e na reserva', async (_, resposta) => {
-    const c = await cena();
+    const c = await cenaRapida();
     const doLugar = await lugar(c, compartilhar(comNumero('Museu Inventado')));
     const daReserva = await reserva(c, comNumero('Pousada Inventada'));
     const pedidos = geoapify(comPredio(resposta));
@@ -560,7 +597,7 @@ describe('C28b (P277): o endereço antes do nome', () => {
   });
 
   it('C28b: endereço recusado e nome que não serve: nao_achou, e não busca de novo', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, compartilhar(comNumero('Museu Inventado')));
     const pedidos = geoapify(nada);
     await ler(c.leitor, c.viagem);
@@ -587,7 +624,7 @@ describe('C28b (P277): o endereço antes do nome', () => {
     'C28b: o pedido do endereço falha (%s): pendente, com uma tentativa, sem buscar pelo nome, e a vez termina ali',
     async (_, falhar) => {
       for (const tabela of ['lugar', 'reserva'] as const) {
-        const c = await cena();
+        const c = await cenaRapida();
         const criar = (nome: string) =>
           tabela === 'lugar' ? lugar(c, compartilhar(comNumero(nome))) : reserva(c, comNumero(nome));
         const ids = [await criar('Museu Inventado'), await criar('Museu Novo')];
@@ -610,7 +647,7 @@ describe('C28b (P277): o endereço antes do nome', () => {
   );
 
   it('C28b: endereço recusado e a busca pelo nome falha: uma tentativa só, e nada gravado', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, compartilhar(comNumero('Museu Inventado')));
     const pedidos = geoapify((p) => (p.qual === 'endereco' ? { results: [] } : new Response(null, { status: 503 })));
     await ler(c.leitor, c.viagem);
@@ -620,11 +657,10 @@ describe('C28b (P277): o endereço antes do nome', () => {
 
   it.each([
     ['sem número', texto('Museu Inventado')],
-    ['número só no CEP repetido', 'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal'],
     ['sem CEP', 'Museu Inventado, Rua Fictícia 10, Lisboa, Portugal'],
     ['só o nome', 'Museu Inventado'],
   ])('C28b: %s: nenhum pedido de endereço, no lugar e na reserva', async (_, t) => {
-    const c = await cena();
+    const c = await cenaRapida();
     const doLugar = await lugar(c, compartilhar(t));
     const daReserva = await reserva(c, t);
     const pedidos = geoapify();
@@ -633,8 +669,24 @@ describe('C28b (P277): o endereço antes do nome', () => {
     expect(await um(c.leitor, c.viagem, daReserva, 'reservas')).toMatchObject({ pontoAproximado: PONTO });
   });
 
+  it('C16 (P291): CEP escrito também na rua conta como número: o endereço é pedido antes do nome, no lugar e na reserva', async () => {
+    const c = await cenaRapida();
+    const t = 'Museu Inventado, Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal';
+    const doLugar = await lugar(c, compartilhar(t));
+    const daReserva = await reserva(c, t);
+    const pedidos = geoapify();
+    expect(await lerTudo(c.leitor, c.viagem, pedidos)).toEqual([
+      ['endereco', 'busca'],
+      ['raio', 'ficha'],
+      ['endereco', 'busca'],
+    ]);
+    expect(pedidos[0]!.texto).toBe('Praça Fictícia 1000-001, 1000-001 Lisboa, Portugal');
+    expect(await um(c.leitor, c.viagem, doLugar)).toMatchObject({ pontoAproximado: PONTO });
+    expect(await um(c.leitor, c.viagem, daReserva, 'reservas')).toMatchObject({ pontoAproximado: PONTO });
+  });
+
   it('C28b: com pino, nenhum pedido de endereço, mesmo com número e CEP no texto', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     await lugar(c, barra(comNumero('Museu Inventado')));
     const pedidos = geoapify();
     await ler(c.leitor, c.viagem);
@@ -650,9 +702,10 @@ describe('C28b (P277): o endereço antes do nome', () => {
     it.each([
       ['endereço recusado, o único: serve', comNumero, 1, true],
       ['endereço recusado, um de dois: não serve', comNumero, 2, false],
-      ['sem pedido de endereço, um de dois: serve o primeiro', texto, 2, true],
+      ['F12, C16: sem pedido de endereço, um de dois: não serve', texto, 2, false],
+      ['sem pedido de endereço, o único: serve', texto, 1, true],
     ] as const)('C28b: %s, no lugar e na reserva', async (_, montar, n, serve) => {
-      const c = await cena();
+      const c = await cenaRapida();
       const doLugar = await lugar(c, compartilhar(montar('Museu Inventado')));
       const daReserva = await reserva(c, montar('Museu Inventado'));
       const pedidos = geoapify(acharMenos({ busca: () => outros(n) }));
@@ -668,7 +721,7 @@ describe('C33 e C38 (P282): a etapa do tipo', () => {
   /** Um lugar pronto para a etapa do tipo: com pino, ou com o ponto já achado. */
   const formas = ['com pino', 'com ponto achado'] as const;
   async function pronto(forma: (typeof formas)[number], responder: Responder = achar) {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, forma === 'com pino' ? barra('Museu Inventado') : compartilhar(texto('Museu Inventado')));
     if (forma === 'com ponto achado') {
       geoapify();
@@ -813,10 +866,10 @@ describe('C33 e C38 (P282): a etapa do tipo', () => {
   });
 
   it('C33: as falhas da etapa do ponto não contam na do tipo: ao achar o ponto, zera a hora e as tentativas', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, compartilhar(texto('Museu Inventado')));
     await env.DB.prepare('UPDATE lugar SET osm_tentativas = 4, osm_em = ? WHERE id = ?')
-      .bind(Date.now() - 2 * HORA, id)
+      .bind(agora() - 2 * HORA, id)
       .run();
     const pedidos = geoapify(acharMenos({ raio: status(503) }));
     await ler(c.leitor, c.viagem);
@@ -914,6 +967,7 @@ const conferirFila = (pedidos: Pedido[]) => {
     expect(p.fim, `pedido ${i} sem fim`).not.toBeNull();
     const antes = pedidos[i - 1];
     if (!antes) continue;
+    expect(p.abertos, `pedido ${i} começou com outro aberto`).toBe(0);
     expect(p.inicio, `pedido ${i} começou com o ${i - 1} aberto`).toBeGreaterThanOrEqual(antes.fim!);
     expect(p.inicio - antes.inicio, `intervalo antes do pedido ${i}`).toBeGreaterThanOrEqual(495);
   }
@@ -921,14 +975,15 @@ const conferirFila = (pedidos: Pedido[]) => {
 
 describe('C26: fila única', () => {
   it('C26 e C37: leituras ao mesmo tempo, em duas viagens, sem soltar a fila à mão: um pedido por vez, e nenhuma etapa repetida', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const outra = await c.criador.criarViagem('Outra');
     for (const i of [0, 1]) await lugar(c, compartilhar(texto(`Museu ${i}`)));
     for (const i of [2, 3]) await lugar(c, compartilhar(texto(`Museu ${i}`)), 'Nome', outra);
     const criador = c.criador;
-    criador.enviar = viaApp(COM_CHAVE);
+    criador.enviar = viaBusca();
     const pedidos = geoapify(async (p, sinal) => {
-      await demorar(120, sinal);
+      await demorar(20, sinal);
+      await esperar(100);
       return achar(p, sinal);
     });
     const rodada = () =>
@@ -1009,7 +1064,7 @@ describe('C26: fila única', () => {
   });
 
   it('C34 e borda (muitos lugares): cada leitura faz uma etapa de um item, e os outros não gastam tentativa', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const ids: string[] = [];
     for (let i = 0; i < 4; i++) ids.push(await lugar(c, compartilhar(texto(`Museu ${i}`))));
     const linhas = () => Promise.all(ids.map((id) => colunas('lugar', id)));
@@ -1104,7 +1159,7 @@ describe('C37: soltar a fila', () => {
   /** 0,5 s depois do resultado, e não 25 s depois do começo. */
   const conferirSolta = async (desde: number, rotulo = '') => {
     const v = await ate();
-    expect(v - Date.now(), rotulo).toBeLessThanOrEqual(505);
+    expect(v - agora(), rotulo).toBeLessThanOrEqual(505);
     expect(v - desde, rotulo).toBeGreaterThanOrEqual(495);
   };
 
@@ -1134,29 +1189,29 @@ describe('C37: soltar a fila', () => {
       ['reserva', achar, (c) => reserva(c, texto('Pousada Inventada'))],
     ];
     for (const [nome, responder, criar] of casos) {
-      const c = await cena();
+      const c = await cenaRapida();
       await criar(c);
       geoapify(responder);
       await liberar();
-      const comeco = Date.now();
+      const comeco = agora();
       await ler(c.leitor, c.viagem);
       await conferirSolta(comeco, nome);
       vi.restoreAllMocks();
     }
     // Pino solto: resultado sem pedido. Não há intervalo a guardar, então basta a fila não ficar presa.
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, 'https://maps.google.com/?q=12.3456,-45.6789');
     const pedidos = geoapify();
     await lerDeNovo(c.leitor, c.viagem);
     expect((await colunas('lugar', id)).osm_estado).toBe('nao_achou');
     expect(pedidos).toEqual([]);
-    expect((await ate()) - Date.now()).toBeLessThanOrEqual(505);
+    expect((await ate()) - agora()).toBeLessThanOrEqual(505);
   });
 
   it.each(['busca', 'raio', 'ficha', 'vizinhos'] as const)(
     'C37: falha no pedido "%s": a trava não é solta, e a leitura seguinte não busca nem outro item',
     async (passo) => {
-      const c = await cena();
+      const c = await cenaRapida();
       const primeiro = passo === 'busca' ? compartilhar(texto('Museu 0')) : barra('Museu 0');
       const outro = passo === 'busca' ? compartilhar(texto('Museu 1')) : barra('Museu 1');
       await lugar(c, primeiro);
@@ -1164,7 +1219,7 @@ describe('C37: soltar a fila', () => {
       const pedidos = geoapify(
         acharMenos({ ficha: () => ficha({ name: 'Museu 0', amenity: 'bank' }), [passo]: status(500) }),
       );
-      const comeco = Date.now();
+      const comeco = agora();
       await ler(c.leitor, c.viagem);
       const feitos = pedidos.length;
       expect(pedidos.at(-1)!.qual).toBe(passo);
@@ -1190,12 +1245,12 @@ describe('C37: soltar a fila', () => {
   it.each(['a atrasada termina primeiro', 'a atrasada termina por último'])(
     'C37: a vez atrasada, cuja trava passou a outra viagem, não solta a trava da outra: %s',
     async (ordem) => {
-      const c = await cena();
+      const c = await cenaRapida();
       const outra = await c.criador.criarViagem('Outra');
       await lugar(c, compartilhar(texto('Museu 0')));
       await lugar(c, compartilhar(texto('Museu 1')), 'Nome', outra);
       await lugar(c, compartilhar(texto('Museu 2')));
-      c.criador.enviar = viaApp(COM_CHAVE);
+      c.criador.enviar = viaBusca();
       const [a, b] = [preso(), preso()];
       const pedidos = geoapify(async (p, sinal) => {
         const x = p.texto.startsWith('Museu 1') ? b : a;
@@ -1207,11 +1262,11 @@ describe('C37: soltar a fila', () => {
       await a.aberto;
       const travaA = await ate();
       // A trava de A vence com o pedido dela ainda aberto, e B pega a fila.
-      await liberar();
+      await esperar(26_000);
       const vezB = ler(c.criador, outra);
       await b.aberto;
       const travaB = await ate();
-      expect(travaB).toBeGreaterThanOrEqual(travaA);
+      expect(travaB).toBeGreaterThan(travaA);
       expect(pedidos).toHaveLength(2);
       if (ordem === 'a atrasada termina primeiro') {
         a.soltar();
@@ -1228,7 +1283,7 @@ describe('C37: soltar a fila', () => {
         b.soltar();
         await vezB;
         // Uma terceira vez, de quem quer que seja, já pegou a fila.
-        const terceira = Date.now() + 20_000;
+        const terceira = agora() + 20_000;
         await mudarAte(terceira);
         a.soltar();
         await vezA;
@@ -1241,10 +1296,10 @@ describe('C37: soltar a fila', () => {
     'C37: na etapa do tipo, a trava trocada durante o pedido "%s" também não é solta, com resultado ou com falha',
     async (passo) => {
       for (const falha of [false, true]) {
-        const c = await cena();
+        const c = await cenaRapida();
         await lugar(c, barra('Museu Inventado'));
         await liberar();
-        const deOutra = Date.now() + 40_000;
+        const deOutra = agora() + 40_000;
         let trocou = false;
         geoapify(async (p, sinal) => {
           if (p.qual === passo) {
@@ -1266,7 +1321,7 @@ describe('C37: soltar a fila', () => {
 describe('C27: a reserva muda de link', () => {
   /** Uma reserva com o ponto já achado. */
   async function comPonto() {
-    const c = await cena();
+    const c = await cenaRapida();
     const link = compartilhar(texto('Pousada Inventada'));
     const id = await criarReserva(c.autor, c.viagem, { tipo: 'hospedagem', titulo: 'Pousada', mapsLink: link });
     const pedidos = geoapify();
@@ -1305,7 +1360,7 @@ describe('C27: a reserva muda de link', () => {
   });
 
   it('C27: a troca durante a busca: o resultado do link antigo não é gravado, e o novo é buscado depois', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await reserva(c, texto('Pousada Inventada'));
     let trocou = false;
     const pedidos = geoapify(async (p) => {
@@ -1342,7 +1397,7 @@ describe('C27: a reserva muda de link', () => {
     'C27 (P280): a troca durante o pedido do endereço %s: nada do link antigo é gravado no novo; sem troca, é',
     async (_, endereco, semTroca) => {
       for (const troca of [false, true]) {
-        const c = await cena();
+        const c = await cenaRapida();
         const id = await reserva(c, comNumero('Pousada Inventada'));
         let trocas = 0;
         const pedidos = geoapify(async (p, sinal) => {
@@ -1369,7 +1424,7 @@ describe('C27: a reserva muda de link', () => {
   );
 
   it('Borda: lugar excluído durante a busca: nada é gravado, e a leitura seguinte funciona', async () => {
-    const c = await cena();
+    const c = await cenaRapida();
     const id = await lugar(c, compartilhar(texto('Museu Inventado')));
     const pedidos = geoapify(async (p) => {
       if (p.qual === 'busca') exigir(await c.criador.pedir('DELETE', `${V(c.viagem)}/lugares/${id}`), 204);
@@ -1379,6 +1434,203 @@ describe('C27: a reserva muda de link', () => {
     expect(pedidos.length).toBeGreaterThan(0);
     expect(await colunas('lugar', id)).toBeNull();
     expect(await ler(c.leitor, c.viagem)).toEqual([]);
+  });
+});
+
+describe('P287 e P288 (F12): a vez atrasada e o item que muda antes do pedido', () => {
+  const OUTRO = { lat: 38.76543, lng: -9.18765 };
+  const buscar = (viagem: string, e: Env = COM_CHAVE) => buscarPontos(e as never, viagem, RELOGIO);
+
+  /** A primeira vez fica presa no pedido `passo` por `demora`; outra leitura chega; e só então a primeira termina. */
+  async function atrasada(passo: Pedido['qual'], link: string, daPrimeira: Responder, demora = HORA + 60_000) {
+    const c = await cenaRapida();
+    const id = await lugar(c, link);
+    let soltar!: () => void;
+    const solto = new Promise<void>((ok) => (soltar = ok));
+    let chegou!: () => void;
+    const aberto = new Promise<void>((ok) => (chegou = ok));
+    let presos = 0;
+    const pedidos = geoapify(async (p, sinal) => {
+      if (p.qual !== passo || presos++ > 0) return achar(p, sinal);
+      chegou();
+      await solto;
+      return daPrimeira(p, sinal);
+    });
+    const primeira = buscar(c.viagem);
+    await aberto;
+    await esperar(demora);
+    await buscar(c.viagem);
+    const daSegunda = await colunas('lugar', id);
+    soltar();
+    await primeira;
+    return { c, id, pedidos, daSegunda, depois: await colunas('lugar', id) };
+  }
+  const atrasos: [string, Responder][] = [
+    ['não achou', nada],
+    ['achou outro ponto', (p) => resultado(p.texto.split(',')[0]!, { lat: OUTRO.lat, lon: OUTRO.lng })],
+    ['falhou', status(500)],
+  ];
+
+  it.each([
+    ['ponto', 'busca', compartilhar(texto('Museu Inventado')), COM_PONTO()],
+    ['tipo', 'ficha', barra('Museu Inventado'), { osm_estado: 'achou', osm_ref: 'R700' }],
+  ] as const)(
+    'P287: etapa do %s: a trava de 25 s vence com o pedido aberto: o item não é buscado de novo, e o resultado atrasado é gravado',
+    async (_, passo, link, gravado) => {
+      const r = await atrasada(passo, link, achar, 26_000);
+      expect(quais(r.pedidos).filter((q) => q === passo)).toHaveLength(1);
+      expect(r.daSegunda).toMatchObject({ osm_estado: null, osm_lat: null });
+      expect(r.depois).toMatchObject(gravado);
+    },
+  );
+
+  // Só passando 1 hora o item volta a ser buscado; o prazo de 8 s não deixa isso acontecer, mas a gravação se protege.
+  it.each(atrasos)(
+    'P287: etapa do ponto: 1 hora depois, a segunda vez grava o ponto, e a atrasada, que %s, não muda nada',
+    async (_, daPrimeira) => {
+      const r = await atrasada('busca', compartilhar(texto('Museu Inventado')), daPrimeira);
+      expect(quais(r.pedidos)).toEqual(['busca', 'busca']);
+      expect(r.daSegunda).toEqual({ ...VAZIAS, ...COM_PONTO() });
+      expect(r.depois).toEqual(r.daSegunda);
+      // E a etapa do tipo segue dali.
+      await liberar();
+      await buscar(r.c.viagem);
+      expect(await colunas('lugar', r.id)).toMatchObject({ ...COM_PONTO(), osm_estado: 'achou', osm_ref: 'R700' });
+    },
+  );
+
+  it.each([
+    ['não achou', nada],
+    ['falhou', status(500)],
+  ] as [string, Responder][])(
+    'P287: etapa do tipo: 1 hora depois, a segunda vez grava o tipo, e a atrasada, que %s, não muda nada',
+    async (_, daPrimeira) => {
+      const r = await atrasada('raio', barra('Museu Inventado'), daPrimeira);
+      expect(r.daSegunda).toMatchObject({ osm_estado: 'achou', osm_ref: 'R700' });
+      expect(r.depois).toEqual(r.daSegunda);
+    },
+  );
+
+  /** O D1 de verdade, com uma ação logo antes da primeira escrita. */
+  function comAntesDeEscrever(acao: () => Promise<void>): { e: Env; aconteceu: () => boolean } {
+    let feita = false;
+    const antes = async () => {
+      if (feita) return;
+      feita = true;
+      await acao();
+    };
+    const reais = new WeakMap<object, D1PreparedStatement>();
+    const embrulhar = (real: D1PreparedStatement): D1PreparedStatement => {
+      const depois =
+        (nome: 'run' | 'all' | 'first' | 'raw') =>
+        async (...a: unknown[]) => {
+          await antes();
+          return (real[nome] as (...x: unknown[]) => unknown)(...a);
+        };
+      const falsa = {
+        bind: (...a: unknown[]) => embrulhar(real.bind(...a)),
+        run: depois('run'),
+        all: depois('all'),
+        first: depois('first'),
+        raw: depois('raw'),
+      } as unknown as D1PreparedStatement;
+      reais.set(falsa, real);
+      return falsa;
+    };
+    const DB = {
+      prepare: (sql: string) => {
+        const real = env.DB.prepare(sql);
+        return /^\s*(update|insert|delete|with)/i.test(sql) ? embrulhar(real) : real;
+      },
+      batch: async (l: D1PreparedStatement[]) => {
+        await antes();
+        return env.DB.batch(l.map((x) => reais.get(x) ?? x));
+      },
+    };
+    return { e: { ...COM_CHAVE, DB } as unknown as Env, aconteceu: () => feita };
+  }
+
+  it.each(['excluído', 'com outro link'] as const)(
+    'P288: o item %s entre a leitura e o começo da vez: nenhum pedido, a fila fica livre, e a leitura seguinte busca o que há',
+    async (caso) => {
+      const c = await cenaRapida();
+      const id = await reserva(c, texto('Pousada Inventada'));
+      const pedidos = geoapify();
+      const { e, aconteceu } = comAntesDeEscrever(async () => {
+        if (caso === 'excluído') exigir(await c.autor.pedir('DELETE', R(c.viagem, id)), 204);
+        else exigir(await editarReserva(c.autor, c.viagem, id, { mapsLink: compartilhar(texto('Museu Novo')) }), 200);
+      });
+      await buscar(c.viagem, e);
+      expect(aconteceu()).toBe(true);
+      expect(pedidos).toEqual([]);
+      expect(Number((await fila())[0]!.ate) - agora(), 'sem os 25 s').toBeLessThanOrEqual(505);
+      if (caso === 'excluído') await reserva(c, texto('Museu Novo'));
+      await esperar(600);
+      await buscar(c.viagem);
+      expect(pedidos.map((p) => p.texto.split(',')[0])).toEqual(['Museu Novo']);
+    },
+  );
+});
+
+describe('C17 (F12): migração 0012', () => {
+  it('C17: ponto achado pela regra antiga volta a pendente e é buscado de novo; pino, versão e o resto não mudam', async () => {
+    const c = await cenaRapida();
+    const achado = await lugar(c, compartilhar(comNumero('Museu Inventado')));
+    const comPino = await lugar(c, barra('Museu Novo'));
+    const pendente = await lugar(c, compartilhar(texto('Museu Pendente')));
+    const daReserva = await reserva(c, comNumero('Pousada Inventada'));
+    const reservaComPino = await criarReserva(c.autor, c.viagem, { tipo: 'evento', mapsLink: barra('Teatro') });
+    const VELHO = { lat: 38.70001, lng: -9.10001 };
+    for (const [tabela, id] of [
+      ['lugar', achado],
+      ['reserva', daReserva],
+    ] as const)
+      await env.DB.prepare(
+        `UPDATE ${tabela} SET osm_lat = ?, osm_lng = ?, osm_estado = 'achou', osm_em = ?, osm_tentativas = 3 WHERE id = ?`,
+      )
+        .bind(VELHO.lat, VELHO.lng, agora(), id)
+        .run();
+    // Ponto achado, com a etapa do tipo já feita.
+    await env.DB.prepare("UPDATE lugar SET osm_ref = 'W9', osm_wikidata = 'Q9' WHERE id = ?").bind(achado).run();
+    const linhas = async () => {
+      const r: Record<string, unknown>[] = [];
+      for (const t of ['lugar', 'reserva', 'lugar_dia', 'ordem_dia', 'viagem'])
+        r.push(...(await env.DB.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all()).results);
+      return r;
+    };
+    const semOsm = (l: Record<string, unknown>[]) =>
+      l.map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => !k.startsWith('osm_'))));
+    const antes = await linhas();
+    const pedidos = geoapify(
+      acharMenos({
+        // O prédio de outra rua, com o mesmo CEP e número: a regra antiga aceitava.
+        endereco: () =>
+          resultado('Prédio', {
+            result_type: 'building',
+            housenumber: '10',
+            street: 'Rua Trocada',
+            lat: VELHO.lat,
+            lon: VELHO.lng,
+          }),
+      }),
+    );
+
+    await env.DB.prepare("DELETE FROM d1_migrations WHERE name >= '0012'").run();
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    expect(semOsm(await linhas())).toEqual(semOsm(antes));
+    expect(await colunas('lugar', achado)).toEqual(VAZIAS);
+    expect(await colunas('reserva', daReserva)).toEqual(VAZIAS);
+    for (const id of [comPino, pendente]) expect(await colunas('lugar', id)).toEqual(VAZIAS);
+
+    await lerTudo(c.leitor, c.viagem, pedidos, 'reservas');
+    expect(await um(c.leitor, c.viagem, achado)).toMatchObject({ pontoAproximado: PONTO, tipoLugar: 'museu' });
+    expect(await um(c.leitor, c.viagem, daReserva, 'reservas')).toMatchObject({ pontoAproximado: PONTO });
+    expect(await um(c.leitor, c.viagem, comPino)).toMatchObject({ ponto: { lat: 12.3456, lng: -45.6789 } });
+    expect(await um(c.leitor, c.viagem, reservaComPino, 'reservas')).toMatchObject({
+      ponto: { lat: 12.3456, lng: -45.6789 },
+      pontoAproximado: null,
+    });
   });
 });
 

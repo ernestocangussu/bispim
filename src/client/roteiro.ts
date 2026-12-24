@@ -104,6 +104,16 @@ export function moverLugar(itens: ItemDoDia[], lugarId: string, para: number): I
   return [...outros.slice(0, posicao), lugar, ...outros.slice(posicao)];
 }
 
+/**
+ * Cada item do dia e o seguinte, na ordem. Com uma hospedagem em curso, e só uma, o primeiro trecho sai dela: com duas,
+ * não dá para saber de qual cada pessoa sai.
+ */
+export function trechosDoDia(itens: ItemDoDia[], hospedagens: Reserva[]): { de: ItemDoDia; para: ItemDoDia }[] {
+  const paradas: ItemDoDia[] =
+    hospedagens.length === 1 ? [{ tipo: 'reserva', reserva: hospedagens[0]! }, ...itens] : itens;
+  return paradas.slice(1).map((para, i) => ({ de: paradas[i]!, para }));
+}
+
 export type Contagem =
   { tipo: 'faltam'; dias: number } | { tipo: 'dia'; n: number; total: number } | { tipo: 'encerrada' };
 

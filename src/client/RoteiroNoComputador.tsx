@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import { textos } from '../shared/textos';
 import type { Lugar, Reserva, Viagem } from './api';
 import { CreditoOsm } from './CreditoOsm';
@@ -6,9 +6,11 @@ import { hojeLocal } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar, IconeDoTipo } from './icones';
+import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { foraDaViagem, ondeEsta } from './lugares';
 import { diasDoRoteiro, idDoItem, moverLugar, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
 import { textoDaHospedagem } from './RoteiroNoIphone';
+import { trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, BotaoRedondo, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import type { useOrdem } from './useOrdem';
 import type { ParteDaViagem } from './useReservas';
@@ -35,7 +37,8 @@ interface Arrasto {
  * subindo. Assim, soltar sobre um item toma o lugar dele, e soltar entre dois fica entre os dois.
  */
 function posicaoEm(lista: Element, y: number, de: number): number {
-  const caixas = [...lista.children].map((e) => e.getBoundingClientRect());
+  // Só os itens: as linhas dos trechos ficam entre eles.
+  const caixas = [...lista.querySelectorAll(':scope > .cartao')].map((e) => e.getBoundingClientRect());
   const abaixo = caixas.filter((c, i) => i > de && y >= c.top).length;
   const acima = caixas.filter((c, i) => i < de && y <= c.bottom).length;
   return de + abaixo - acima;
@@ -191,10 +194,9 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
     );
   }
 
-  function blocoDoDia(d: DiaDoRoteiro) {
+  function blocoDoDia({ d, itens, trechos }: { d: DiaDoRoteiro; itens: ItemDoDia[]; trechos: TrechoNaTela[] }) {
     const { dia } = d;
     const id = `roteiro-${viagem.id}-${dia}`;
-    const itens = ordenarDia(d.reservas, d.lugares, ordem.listaDe(dia));
     const de = arrasto?.dia === dia ? itens.findIndex((i) => idDoItem(i) === arrasto.lugarId) : -1;
     const para = de < 0 ? null : arrasto!.para;
     /** A linha que mostra onde o lugar cai, e o próprio lugar mais claro. */
@@ -234,11 +236,18 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
           <p className="leve">{t.nadaNoDia}</p>
         ) : (
           <ol className="pilha-curta">
-            {itens.map((item, i) =>
-              item.tipo === 'reserva'
-                ? itemDaReserva(item.reserva, classeDe(i))
-                : itemDoLugar(item.lugar, dia, itens, i, classeDe(i)),
-            )}
+            {itens.map((item, i) => {
+              const id = idDoItem(item);
+              const trecho = trechos.find((x) => x.antesDe === id);
+              return (
+                <Fragment key={id}>
+                  {trecho && <LinhaDoTrecho trecho={trecho} dia={dia} />}
+                  {item.tipo === 'reserva'
+                    ? itemDaReserva(item.reserva, classeDe(i))
+                    : itemDoLugar(item.lugar, dia, itens, i, classeDe(i))}
+                </Fragment>
+              );
+            })}
           </ol>
         )}
       </section>
@@ -272,8 +281,11 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
         <p className="leve">{t.carregando}</p>
       );
     }
-    const dias = diasDoRoteiro(viagem, reservas.lista, hojeLocal(), lugares.lista);
-    const comLugar = dias.flatMap((d) => d.lugares);
+    const dias = diasDoRoteiro(viagem, reservas.lista, hojeLocal(), lugares.lista).map((d) => {
+      const itens = ordenarDia(d.reservas, d.lugares, ordem.listaDe(d.dia));
+      return { d, itens, trechos: trechosNaTela(itens, d.hospedagens) };
+    });
+    const comLugar = dias.flatMap(({ d }) => d.lugares);
     return (
       <>
         {partes.some((p) => p.desatualizada) && (
@@ -284,7 +296,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem }: Props)
         )}
         {souCriador && comLugar.length > 0 && <p className="leve">{t.comoMover}</p>}
         {dias.length === 0 ? <p className="vazio">{t.semDias}</p> : dias.map(blocoDoDia)}
-        <CreditoOsm lugares={comLugar} />
+        <CreditoOsm lugares={comLugar} comEstimativa={dias.some((x) => x.trechos.some((y) => y.usaAproximado))} />
       </>
     );
   }

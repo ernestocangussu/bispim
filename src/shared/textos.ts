@@ -136,7 +136,8 @@ export const textos = {
     dia_invalido: 'Um dos dias não é válido. Escolha até 60 dias, sem repetir.',
     dia_fora_da_viagem: 'Um dos dias está fora das datas da viagem.',
     lugar_repetido: 'Este lugar já está na viagem.',
-    ordem_mudou: 'A ordem deste dia mudou em outro lugar. A tela mostra a de agora: confira antes de mover de novo.',
+    ordem_mudou:
+      'A ordem deste dia mudou em outro lugar, e os movimentos ainda não gravados foram desfeitos. A tela mostra a ordem de agora: confira antes de mover de novo.',
     limite_de_lugares: 'A viagem já tem o máximo de 300 lugares.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
@@ -307,7 +308,15 @@ export const textos = {
     posicao: (nome: string, n: number, total: number) => `${nome}: posição ${n} de ${total}`,
     soCriador: 'Só quem criou a viagem muda a ordem dos lugares.',
     mudouSemAtualizar:
-      'A ordem deste dia mudou em outro lugar, e não foi possível atualizar a tela: toque em Atualizar antes de mover de novo.',
+      'A ordem deste dia mudou em outro lugar, e os movimentos ainda não gravados foram desfeitos. Não foi possível atualizar a tela: toque em Atualizar antes de mover de novo.',
+    // Entre um item e o seguinte (F12, PR 3).
+    trecho: {
+      aPe: (min: number) => `cerca de ${min} min a pé`,
+      distancia: (km: string) => `cerca de ${km} km`,
+      verRota: 'Ver rota',
+      rotulo: (de: string, para: string, quanto: string | null) =>
+        `De ${de} a ${para}${quanto ? `, ${quanto}` : ''}. Abrir rota no Google Maps`,
+    },
   },
   participar: {
     titulo: 'Convite para uma viagem',

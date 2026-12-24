@@ -1493,6 +1493,66 @@
     left: 2.875rem;
     border-top: 0.5px solid var(--lin);
   }
+  /* ---- Trecho: de um item do Roteiro ao seguinte ---- */
+
+  .trecho > * {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: max(44px, 2.75rem);
+    padding: 0.25rem 0.75rem;
+    border-radius: 1.375rem;
+    color: var(--ink2);
+    font-size: 0.875rem;
+    line-height: 1.3;
+  }
+  .trecho > a:active {
+    background: var(--realce);
+  }
+  .trecho .icone {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  .trecho .icone:last-child:not(:first-child) {
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-inline-start: -0.25rem;
+  }
+  /* Os 44 px do toque já são o espaço entre os cartões. No computador, a lista soma o dela. */
+  .pilha-curta > .trecho {
+    margin-block: -0.5rem;
+  }
+  /* No iPhone, o ícone fica na coluna dos ícones das reservas. */
+  .dia-itens > .trecho {
+    position: relative;
+  }
+  .dia-itens > .trecho > * {
+    gap: 1.25rem;
+    padding-inline: 0.6875rem 0.75rem;
+  }
+  .dia-itens > .trecho .icone:last-child:not(:first-child) {
+    margin-inline-start: -1rem;
+  }
+  .dia-itens > .dia-reserva:has(+ .trecho) {
+    padding-bottom: 0;
+  }
+  /* O fio entre duas reservas continua, interrompido pelo ícone do trecho. */
+  .dia-reserva:has(+ .trecho + .dia-reserva)::before,
+  .dia-reserva + .trecho:has(+ .dia-reserva)::after {
+    content: '';
+    position: absolute;
+    left: 1.1875rem;
+    border-left: 2px dashed var(--lin);
+    pointer-events: none;
+  }
+  .dia-reserva:has(+ .trecho + .dia-reserva)::before {
+    top: 1.25rem;
+    bottom: -0.5rem;
+  }
+  .dia-reserva + .trecho:has(+ .dia-reserva)::after {
+    top: calc(50% + 0.75rem);
+    bottom: -0.75rem;
+  }
   .dia-livre {
     padding: 0.875rem 1rem;
     border-radius: 1.375rem;
@@ -1505,7 +1565,9 @@
     .dia-reserva {
       padding-left: 0;
     }
-    .dia-reserva:has(+ .dia-reserva)::before {
+    .dia-reserva:has(+ .dia-reserva)::before,
+    .dia-reserva:has(+ .trecho + .dia-reserva)::before,
+    .dia-reserva + .trecho:has(+ .dia-reserva)::after {
       display: none;
     }
     .dia-reserva > .ladrilho {
