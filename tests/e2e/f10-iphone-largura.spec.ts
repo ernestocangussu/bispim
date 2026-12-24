@@ -252,3 +252,54 @@ for (const tema of ['light', 'dark'] as const)
         expect(Math.min(v.width, v.height)).toBeGreaterThanOrEqual(43.99);
       }
     });
+
+// P372: no Linux do CI, a letra do sistema é uns 25% mais larga. A Verdana tem no Mac quase a mesma largura; no Linux, onde
+// ela não existe, vale a letra de lá, que já é larga.
+for (const [caso, letra, larga] of [
+  ['letra em 100%', 100, false],
+  ['letra em 125%', 125, false],
+  ['letra em 125% e uns 25% mais larga', 125, true],
+] as const)
+  test(`C45: nas quatro seções do /admin, ${caso}: "Voltar" e o resto do topo inteiros, sem sobrepor, com 44 px ou mais`, async ({
+    page,
+  }) => {
+    await abrirIphone(page, { caminho: ENDERECO, nome: NOME, mais: cheia });
+    for (const secao of ['roteiro', 'lugares', 'reservas', 'grupo']) {
+      await page.goto(`/admin/viagens/v1/${secao}`);
+      await expect(page.getByTestId('titulo-viagem')).toHaveText(NOME);
+      await esperarLeitura(page);
+      const largura = await page.evaluate(
+        ([f, larga]) => {
+          const medir = () => {
+            const e = document.createElement('span');
+            e.style.cssText = 'position:fixed;white-space:nowrap';
+            e.textContent = 'Voltar Viagens Atualizar Reservas';
+            document.body.append(e);
+            const w = e.getBoundingClientRect().width;
+            e.remove();
+            return w;
+          };
+          const raiz = document.documentElement;
+          raiz.style.setProperty('font-size', `${parseFloat(getComputedStyle(raiz).fontSize) * f}px`, 'important');
+          const antes = medir();
+          if (larga) {
+            const regras = new CSSStyleSheet();
+            regras.replaceSync('* { font-family: Verdana, system-ui, sans-serif !important; }');
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, regras];
+          }
+          return medir() / antes;
+        },
+        [letra / 100, larga] as const,
+      );
+      if (larga && process.platform === 'darwin') expect(largura, 'a letra ficou mais larga').toBeGreaterThan(1.15);
+      await expect(page.getByTestId('trocar-viagem')).toHaveAccessibleName(/viagens/i);
+      for (const tema of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: tema });
+        await esperarParada(page);
+        const onde = `${secao}, ${tema}`;
+        expect.soft(await problemasNoTopo(page, ['voltar-ao-iphone']), onde).toEqual([]);
+        await alcancavel(voltar(page), onde);
+        await conferirDentroDaTela(page, onde);
+      }
+    }
+  });
