@@ -534,6 +534,8 @@ export async function abrirIphone(
   o: {
     eu?: 'ana' | 'bia';
     caminho?: string;
+    /** O nome da viagem, se `mais` o mudar. */
+    nome?: string;
     mais?: (m: MundoF10, v: ViagemSim) => void;
     /** Com a API simulada pronta e antes de abrir a página. */
     antes?: (m: MundoF10) => Promise<void>;
@@ -580,7 +582,7 @@ export async function abrirIphone(
   await recuperacaoSimulada(page, true);
   await o.antes?.(m);
   await page.goto(o.caminho ?? IPHONE);
-  await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+  await expect(page.getByTestId('titulo-viagem')).toHaveText(o.nome ?? 'Praia');
   await esperarLeitura(page);
   return { m, v: m.viagemPorId('v1')! };
 }

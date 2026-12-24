@@ -113,12 +113,22 @@ for (const semDia of [false, true])
     if (!semDia) await expect(cartao(page, 'cafe', J(17))).toContainText('Café & Pão');
   });
 
-test('Interface: sem nenhum lugar, a aba Lugares diz isso, sem oferecer o que o iPhone não faz', async ({ page }) => {
-  await abrirIphone(page, { caminho: IPHONE_LUGARES, mais: (m) => void (m.lugares = []) });
-  await expect(page.getByTestId('sem-lugares')).toContainText('Nenhum lugar ainda.');
-  await expect(page.getByTestId('sem-lugares')).not.toContainText(/Cole o link/);
-  await expect(page.getByTestId('novo-lugar')).toHaveCount(0);
-});
+for (const [eu, texto] of [
+  ['ana', 'Adicionar ou editar'],
+  ['bia', 'Adicionar lugar'],
+] as const)
+  test(`C46: ${eu === 'ana' ? 'criador' : 'outro membro'}: sem nenhum lugar, a aba Lugares diz isso e mostra o botão "${texto}", sem outra ação`, async ({
+    page,
+  }) => {
+    await abrirIphone(page, { eu, caminho: IPHONE_LUGARES, mais: (m) => void (m.lugares = []) });
+    await expect(page.getByTestId('sem-lugares')).toContainText('Nenhum lugar ainda.');
+    await expect(page.getByTestId('sem-lugares')).not.toContainText(/Cole o link|no computador/);
+    await expect(page.getByTestId('novo-lugar')).toHaveCount(0);
+    const botao = page.getByTestId('editar-lugares');
+    await expect(botao).toHaveText(texto);
+    await expect(botao).toHaveAttribute('href', `/admin${IPHONE_LUGARES}`);
+    await alcancavel(botao, 'editar-lugares');
+  });
 
 // ---------------------------------------------------------------------------------------------------------------------
 /** Conteúdo que faz as quatro abas rolarem. */
@@ -382,7 +392,7 @@ for (const outra of [true, false])
 
 // ---------------------------------------------------------------------------------------------------------------------
 for (const eu of ['ana', 'bia'] as const)
-  test(`C20: ${eu === 'ana' ? 'quem criou a viagem' : 'outro membro'}: nem no Roteiro nem em Lugares há adicionar, mudar o dia, renomear ou excluir`, async ({
+  test(`C20/C47: ${eu === 'ana' ? 'quem criou a viagem' : 'outro membro'}: nem no Roteiro nem em Lugares há adicionar, mudar o dia, renomear ou excluir; em Lugares, só o botão que abre o /admin`, async ({
     page,
   }) => {
     const { m } = await abrirIphone(page, { eu });
@@ -403,13 +413,33 @@ for (const eu of ['ana', 'bia'] as const)
       ).toHaveCount(0);
       const controles = await dentro
         .locator('button:visible, a:visible, [role="button"]:visible, [role="menuitem"]:visible')
-        .evaluateAll((es) => es.map((e) => `${e.getAttribute('aria-label') ?? ''} ${e.textContent ?? ''}`.trim()));
+        .evaluateAll((es) =>
+          es.map((e) => ({
+            id: (e as HTMLElement).dataset.testid,
+            href: e.getAttribute('href'),
+            nome: `${e.getAttribute('aria-label') ?? ''} ${e.textContent ?? ''}`.trim(),
+          })),
+        );
+      // C47: a única ação de edição é o link para o /admin, uma vez, e só na aba Lugares.
       expect(
-        controles.filter((t) =>
-          /\b(adicionar|novo lugar|mudar|escolher|renomear|editar|excluir|apagar|tirar)\b/i.test(t),
+        controles.filter(
+          (c) =>
+            c.id === 'editar-lugares' ||
+            c.href?.startsWith('/admin') ||
+            /\b(adicionar|novo lugar|mudar|escolher|renomear|editar|excluir|apagar|tirar)\b/i.test(c.nome),
         ),
         onde,
-      ).toEqual([]);
+      ).toEqual(
+        onde === 'lugares'
+          ? [
+              {
+                id: 'editar-lugares',
+                href: `/admin${IPHONE_LUGARES}`,
+                nome: eu === 'ana' ? 'Adicionar ou editar' : 'Adicionar lugar',
+              },
+            ]
+          : [],
+      );
       await expect(dentro.locator('input:visible, select:visible, textarea:visible'), onde).toHaveCount(0);
       // Em cada lugar, só os dois links, também nos que a própria pessoa adicionou.
       for (const d of [J(15), J(17), J(23)])

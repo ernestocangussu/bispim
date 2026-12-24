@@ -1,10 +1,12 @@
 import { textos } from '../shared/textos';
-import type { Lugar } from './api';
+import type { Lugar, Viagem } from './api';
 import { ComoChegar } from './ComoChegar';
 import { CreditoOsm } from './CreditoOsm';
 import { diaPorExtenso } from './datas';
 import { Icone, IconeDoLugar } from './icones';
 import { blocoDe, foraDaViagem, lugaresPorDia, type Periodo } from './lugares';
+import { caminhoDaSecao } from './rota';
+import { Link } from './ui';
 
 const t = textos.lugares;
 
@@ -41,14 +43,34 @@ export function LinhaDoLugar({ lugar: l, dia }: { lugar: Lugar; dia: string | nu
   );
 }
 
-/** Aba Lugares do iPhone (F10): "Para visitar" e um bloco por dia. Só para ler: adicionar e mudar são do computador. */
-export function LugaresNoIphone({ viagem, lugares }: { viagem: Periodo; lugares: Lugar[] }) {
+/**
+ * Aba Lugares do iPhone (F10): "Para visitar" e um bloco por dia. As linhas são só para ler: adicionar e mudar são na
+ * seção Lugares do `/admin`, que o link do alto abre.
+ */
+export function LugaresNoIphone({
+  viagem,
+  lugares,
+}: {
+  viagem: Periodo & Pick<Viagem, 'id' | 'papel'>;
+  lugares: Lugar[];
+}) {
+  const editar = (
+    <Link
+      para={caminhoDaSecao(viagem.id, 'lugares', true)}
+      data-testid="editar-lugares"
+      className="bt bt-suave bt-largo"
+      foco
+    >
+      <Icone nome="plus" />
+      {viagem.papel === 'criador' ? t.adicionarOuEditar : t.adicionar}
+    </Link>
+  );
   if (lugares.length === 0) {
     return (
       <div data-testid="sem-lugares" className="nada">
         <Icone nome="map-pin" />
         <p className="nada-titulo">{t.nenhumNoIphone}</p>
-        <p>{t.adicionadosNoComputador}</p>
+        {editar}
       </div>
     );
   }
@@ -75,6 +97,7 @@ export function LugaresNoIphone({ viagem, lugares }: { viagem: Periodo; lugares:
   });
   return (
     <>
+      {editar}
       {blocos}
       <CreditoOsm lugares={lugares} />
     </>

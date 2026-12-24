@@ -130,6 +130,25 @@ test('C19, C21 e C26: a distância vira tempo sem mudar a altura, um pedido por 
   expect(await m.contarEnviadosDepois(PEDIR_TEMPO)).toBe(3);
 });
 
+test('P359: esperarLeitura só termina com a leitura dos tempos respondida, mesmo atrasada', async ({ page }, info) => {
+  const api: string[] = [];
+  page.on('requestfinished', (r) => void api.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  await abrir(
+    page,
+    telaDe(info),
+    1,
+    () => 'servico',
+    (c) => {
+      const liberar = c.m.segurar(LER_TEMPOS);
+      page.on('request', (r) => {
+        if (LER_TEMPOS.test(`${r.method()} ${new URL(r.url()).pathname}`)) setTimeout(liberar, 1500);
+      });
+    },
+  );
+  // `abrir` termina em esperarLeitura.
+  expect(api.filter((c) => LER_TEMPOS.test(c))).toHaveLength(1);
+});
+
 test('C20 e C26: mais lento que andar: o tempo a pé, com a rota a pé e sem o crédito do Transitous', async ({
   page,
 }, info) => {

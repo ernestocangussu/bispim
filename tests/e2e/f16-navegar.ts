@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 
 // F16, PRs 1 e 2a: onde cada controle foi parar no layout novo. Os testes das outras features chegam aos controles por aqui, e
 // não por passos repetidos em cada arquivo. Nenhum ajudante confere regra: só abre a camada ou a seção certa.
@@ -24,19 +24,66 @@ export async function esperarAcaoAcabar(page: Page): Promise<void> {
   await expect(page.locator('button[aria-disabled="true"]')).toHaveCount(0);
 }
 
+/** Leituras (`GET /api/`) pendentes de cada contexto, e quando saiu ou acabou a última. */
+const leituras = new WeakMap<BrowserContext, { pendentes: Map<Request, Page>; ultima: number }>();
+
+/** Todo contexto novo do navegador anota as próprias leituras, para `esperarLeitura`. Já chamada por `test` (helpers.ts). */
+export function anotarLeituras(navegador: Browser): void {
+  const original = navegador.newContext.bind(navegador);
+  navegador.newContext = async (opcoes) => {
+    const ctx = await original(opcoes);
+    const l = { pendentes: new Map<Request, Page>(), ultima: 0 };
+    leituras.set(ctx, l);
+    ctx.on('request', (r) => {
+      if (r.method() !== 'GET' || !new URL(r.url()).pathname.startsWith('/api/')) return;
+      try {
+        l.pendentes.set(r, r.frame().page());
+        l.ultima = Date.now();
+      } catch {
+        // Pedido do service worker: sem página.
+      }
+    });
+    const fim = (r: Request) => {
+      if (l.pendentes.delete(r)) l.ultima = Date.now();
+    };
+    ctx.on('requestfinished', fim);
+    ctx.on('requestfailed', fim);
+    return ctx;
+  };
+}
+
+/** Espera a página ficar `quieto` ms sem leitura pendente: a dos tempos (F12) só sai depois das outras. */
+async function esperarLeiturasPendentes(page: Page, quieto = 100, limite = 10_000): Promise<void> {
+  const l = leituras.get(page.context());
+  if (!l) throw new Error('esperarLeitura sem anotarLeituras: use o `test` de helpers.ts');
+  const pendentes = () => [...l.pendentes].filter(([, p]) => p === page).map(([r]) => new URL(r.url()).pathname);
+  const inicio = Date.now();
+  while (pendentes().length > 0 || Date.now() - Math.max(l.ultima, inicio) < quieto) {
+    if (Date.now() - inicio > limite)
+      throw new Error(`Leituras ainda pendentes após ${limite} ms: ${pendentes().join(', ') || '(não ficou quieto)'}`);
+    await page.waitForTimeout(20);
+  }
+}
+
 /**
  * Espera a leitura do que está à vista terminar. Antes disso, mudar os dados do servidor ou contar pedidos pega a leitura
  * que ainda está a caminho (I01). No iPhone, a seção à vista (Roteiro, Reservas ou Grupo) tem `aria-busy="true"` enquanto
  * lê, inclusive ao reler (F16, 2c, P181): espera a tela da viagem aparecer, para não terminar antes de ela existir, e o
- * sinal sair. O computador não tem o sinal: lá, espera o "Carregando…" sair.
+ * sinal sair. O computador não tem o sinal: lá, espera o "Carregando…" sair. Depois, nas duas telas, espera as leituras que
+ * não têm sinal, como a dos tempos (P359). As escritas não contam: há teste que as segura de propósito.
  */
 export async function esperarLeitura(page: Page): Promise<void> {
-  if (new URL(page.url()).pathname.startsWith('/admin')) {
-    await expect(page.getByText(/^Carregando.*…$/).filter({ visible: true })).toHaveCount(0);
-    return;
-  }
-  await expect(page.getByTestId('titulo-viagem')).toBeAttached();
-  await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
+  const semSinal = async () => {
+    if (new URL(page.url()).pathname.startsWith('/admin')) {
+      await expect(page.getByText(/^Carregando.*…$/).filter({ visible: true })).toHaveCount(0);
+      return;
+    }
+    await expect(page.getByTestId('titulo-viagem')).toBeAttached();
+    await expect(page.locator('[aria-busy="true"]').filter({ visible: true })).toHaveCount(0);
+  };
+  await semSinal();
+  await esperarLeiturasPendentes(page);
+  await semSinal();
 }
 
 /** Abre "Sua conta" pelo avatar (trocar nome, código de recuperação, Sair), se ainda não estiver aberta. */

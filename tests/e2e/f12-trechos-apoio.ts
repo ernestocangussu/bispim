@@ -97,10 +97,18 @@ export function simularTempos(m: MundoF10, responder: (par: string, vez: number)
   const antes = m.responder.bind(m);
   m.responder = (metodo, caminho, corpo, req) => {
     const pedido = `${metodo} ${caminho}`;
-    if (LER_TEMPOS.test(pedido)) return { status: 200, json: { ...gravados } };
-    if (!PEDIR_TEMPO.test(pedido)) return antes(metodo, caminho, corpo, req);
-    const { de, para } = corpo as { de: string; para: string };
-    if (!ponto(de) || !ponto(para)) return ERRO_404;
+    const pedindo = PEDIR_TEMPO.test(pedido);
+    if (!pedindo && !LER_TEMPOS.test(pedido)) return antes(metodo, caminho, corpo, req);
+    // As recusas, na ordem da API de verdade: sessão, corpo, viagem, item, ponto (f10-contrato.passkey.spec.ts, P357).
+    const erro = (status: number, codigo: string): Resp => ({ status, json: { erro: codigo } });
+    if (!m.eu) return erro(401, 'sem_sessao');
+    const { de, para } = (corpo ?? {}) as { de: string; para: string };
+    if (pedindo && (typeof de !== 'string' || typeof para !== 'string')) return erro(400, 'corpo_invalido');
+    const v = m.viagemPorId(caminho.split('/')[3]!);
+    if (!v?.ativos.includes(m.eu.id)) return ERRO_404;
+    if (!pedindo) return { status: 200, json: { ...gravados } };
+    if ([de, para].some((id) => (m.lugarPorId(id) ?? m.porId(id))?.viagemId !== v.id)) return ERRO_404;
+    if (!ponto(de) || !ponto(para)) return erro(400, 'sem_ponto');
     const k = chave(de, para);
     pares.push(`${de}>${para}`);
     if (k in gravados) return { status: 200, json: { chave: k, minutos: gravados[k] } };

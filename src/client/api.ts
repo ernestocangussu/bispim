@@ -132,6 +132,8 @@ export function guardarSessaoNaTela() {
   return {
     perdeu: () => avisarSessaoPerdida(ouvinte),
     mudouConta: () => avisarContaMudou(ouvinte),
+    /** A sessão na tela ainda é a mesma? */
+    vale: () => ouvinte !== null && ouvinte === sessaoNaTela,
   };
 }
 

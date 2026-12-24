@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { ErroApi, listarLugares, listarReservas, type Lugar, type Membro, type Reserva } from './api';
 import { useVivo } from './ui';
 
@@ -28,6 +28,21 @@ export interface LeituraReservas {
 
 /** A tela já não vale: a sessão acabou (401) ou é de outra conta (409 conta_mudou). O App refaz a tela. */
 export const telaSemConta = (e: unknown) => e instanceof ErroApi && (e.status === 401 || e.codigo === 'conta_mudou');
+
+interface Montada {
+  listar: unknown;
+  conta: string;
+  viagemId: string;
+  reler: () => void;
+}
+
+/** As listas na página agora. */
+const montadas = new Set<Montada>();
+
+/** Uma escrita terminou depois de a tela dela fechar: relê a mesma lista na tela que está aberta, se houver. */
+export function relerListas(listar: unknown, conta: string, viagemId: string) {
+  for (const m of montadas) if (m.listar === listar && m.conta === conta && m.viagemId === viagemId) m.reler();
+}
 
 /** Leitura e releitura de uma parte da viagem aberta. `listar` não pode mudar entre um desenho e outro. */
 export function useParteDaViagem<T>(
@@ -69,8 +84,11 @@ export function useParteDaViagem<T>(
   const chaveMembros = membros.map((m) => `${m.id}:${m.papel}`).join(' ');
   useEffect(() => {
     if (!ligada) return;
-    carregar().catch((e: unknown) => {
-      if (!vivo.current || telaSemConta(e)) return;
+    const leitura = carregar();
+    const numero = ultima.current;
+    leitura.catch((e: unknown) => {
+      // Outra leitura já saiu: é ela que diz como a lista está.
+      if (!vivo.current || telaSemConta(e) || numero !== ultima.current) return;
       setFalhou(true);
     });
   }, [carregar, chaveMembros, vivo, ligada]);
@@ -88,11 +106,25 @@ export function useParteDaViagem<T>(
         return 'fim';
       }
       setDesatualizada(true);
+      // Pode ter tomado o lugar da primeira leitura: sem isto, a tela ficaria em "Carregando".
+      setFalhou(true);
       return 'velha';
     }
   }
 
   useImperativeHandle(ref, () => ({ reler }));
+
+  const relerAtual = useRef(reler);
+  useLayoutEffect(() => {
+    relerAtual.current = reler;
+  });
+  useLayoutEffect(() => {
+    const m: Montada = { listar, conta, viagemId, reler: () => void relerAtual.current() };
+    montadas.add(m);
+    return () => {
+      montadas.delete(m);
+    };
+  }, [listar, conta, viagemId]);
 
   // A primeira leitura só sai depois do primeiro desenho.
   const lendoAgora = lendo > 0 || (lista === null && !falhou);

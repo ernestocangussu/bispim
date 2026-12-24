@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { textos } from '../shared/textos';
-import { lerOrdem, type OrdemDaViagem, type Reserva } from './api';
+import { lerOrdem, type OrdemDaViagem, type Reserva, type Viagem } from './api';
 import { DetalheReserva, nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { FILTROS, reservasPorTipo, type FiltroReservas } from './filtros';
 import { diaCurto } from './datas';
@@ -63,7 +63,7 @@ function Linha({ reserva: r }: { reserva: Reserva }) {
 interface Props extends LeituraReservas {
   /** A aba à vista. No Grupo, nada da lista aparece, mas ela e o que a pessoa escolheu nas outras continuam guardados. */
   aba: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
-  viagem: { dataInicio: string; dataFim: string };
+  viagem: Viagem;
   /** O que é só da leitura dos lugares; o resto é igual ao das reservas. */
   leituraDosLugares: Pick<LeituraReservas, 'ref' | 'aoLer'>;
   /** Idem, da ordem de cada dia do Roteiro (F12). */
@@ -75,7 +75,7 @@ interface Props extends LeituraReservas {
 /**
  * As reservas e os lugares no iPhone, lidos uma vez para as três abas: o Roteiro, dia a dia, Reservas, por tipo e com
  * filtros, e Lugares. O detalhe da reserva abre pelo `?reserva=` do endereço. Só para ler: criar, editar, anexar e
- * excluir são do computador.
+ * excluir são do `/admin`.
  */
 export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, leituraDaOrdem, ...leitura }: Props) {
   const raiz = useRef<HTMLElement>(null);

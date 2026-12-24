@@ -40,6 +40,8 @@ const DESENHOS = {
   'chevron-down': <path d="M6 9L12 15L18 9" />,
   // nav-arrow-up
   'chevron-up': <path d="M6 15L12 9L18 15" />,
+  // nav-arrow-left
+  'chevron-left': <path d="M15 6L9 12L15 18" />,
   // nav-arrow-right
   'chevron-right': <path d="M9 6L15 12L9 18" />,
   // arrow-right

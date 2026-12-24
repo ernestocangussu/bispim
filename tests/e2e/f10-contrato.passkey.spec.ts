@@ -1,11 +1,13 @@
+import { createServer } from 'node:http';
 import type { Browser, Page } from '@playwright/test';
-import { barra, compartilhar, D, PINO_SOLTO, simularF10, VISITAR } from './f10-apoio';
+import { barra, compartilhar, D, PINO_SOLTO, simularF10, VISITAR, type MundoF10 } from './f10-apoio';
 import { linkDoLugar } from './f03-tela-apoio';
+import { simularTempos, type TempoSim } from './f12-trechos-apoio';
 import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_BANCO, test } from './helpers';
 
 // F10, C14 (P177): o servidor simulado dos testes de tela (f10-apoio.ts) contra a API de verdade (wrangler dev): os mesmos
 // pedidos, na mesma ordem, e a mesma resposta: código, tipo do conteúdo e corpo inteiro (com os ids trocados por rótulos).
-// As rotas de lugares e, pela F12 (C10), as duas da ordem dos dias. No fim do arquivo, um percurso da tela contra a API de verdade. Chromium com passkey virtual.
+// As rotas de lugares e, pela F12 (C10), as duas da ordem dos dias e as duas dos tempos (/trechos, P357), com um Transitous falso. No fim do arquivo, um percurso da tela contra a API de verdade. Chromium com passkey virtual.
 
 test.skip(!TEM_BANCO, 'precisa do servidor local');
 test.describe.configure({ timeout: 180_000 });
@@ -73,9 +75,9 @@ async function deVerdade(browser: Browser): Promise<Lado> {
   return { viagem, outra, ids, pedir };
 }
 
-async function simulado(browser: Browser): Promise<Lado> {
+async function simulado(browser: Browser, preparo?: (m: MundoF10) => void): Promise<Lado> {
   const { page } = await contextoNovo(browser);
-  const m = await simularF10(page);
+  const m = await simularF10(page, preparo);
   const pessoas = Object.fromEntries(Object.entries(NOMES).map(([q, nome]) => [q, m.pessoa(nome, `sim-${q}`)]));
   const nova = (id: string, outros: string[]) =>
     m.viagem({
@@ -379,6 +381,167 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
     { status: 409, texto: '{"erro":"lugar_repetido"}' },
   ]);
   expect(limite[1]).toEqual(limite[0]);
+});
+
+// ---------- F12, PR 3b: os tempos (P357) ----------
+
+/** O que o Transitous falso responde a quem vai para esta latitude: minutos, nenhuma viagem, ou um código de erro. */
+const DESTINOS: Record<string, { minutos: number | null } | { status: number }> = {
+  '12.3': { minutos: 40 },
+  '12.36': { minutos: 35 },
+  '12.42': { minutos: null },
+  '12.48': { status: 500 },
+  '12.54': { status: 429 },
+};
+/** Transitous falso na 8793, para onde o servidor dos testes aponta (TRANSITOUS_URL); nunca o serviço de verdade. */
+async function transitousFalso() {
+  const pedidos: string[] = [];
+  const servidor = createServer((req, res) => {
+    const u = new URL(req.url!, 'http://localhost:8793');
+    const [de, para] = ['fromPlace', 'toPlace'].map((p) => String(Number(u.searchParams.get(p)?.split(',')[0])));
+    pedidos.push(`${u.pathname} ${de}>${para}`);
+    const r = DESTINOS[para!] ?? { status: 404 };
+    res.writeHead('status' in r ? r.status : 200, { 'content-type': 'application/json' });
+    if ('status' in r) return void res.end('{}');
+    const hora = Date.parse(u.searchParams.get('time')!);
+    const em = (min: number) => new Date(hora + min * 60_000).toISOString();
+    res.end(
+      JSON.stringify({
+        itineraries:
+          r.minutos === null ? [] : [{ startTime: em(1), endTime: em(1 + r.minutos), duration: r.minutos * 60 }],
+      }),
+    );
+  });
+  await new Promise<void>((ok, falha) => servidor.once('error', falha).listen(8793, ok));
+  const fechar = () =>
+    new Promise<void>((ok) => {
+      servidor.close(() => ok());
+      servidor.closeAllConnections();
+    });
+  return { pedidos, fechar };
+}
+
+test('P357: /trechos, em sucesso e em cada erro: o simulado responde igual à API de verdade', async ({ browser }) => {
+  const falso = await transitousFalso();
+  try {
+    // O simulado: o mesmo serviço; o trecho que falhou há pouco responde "trecho", como manda a spec.
+    const falharam = new Set<string>();
+    const PARA: Record<string, TempoSim> = { a: 40, b: 35, c: null, d: 'falhou', e: 'servico' };
+    const rotulos = new Map<string, string>();
+    const sim = await simulado(browser, (m) => {
+      simularTempos(m, (par) => {
+        if (falharam.has(par)) return 'trecho';
+        const r = PARA[rotulos.get(par.split('>')[1]!)!]!;
+        if (typeof r === 'string') falharam.add(par);
+        return r;
+      });
+    });
+    const lados = { real: await deVerdade(browser), simulado: sim };
+    const ids = { real: {}, simulado: {} } as Record<keyof typeof lados, Record<string, string>>;
+    for (const [qual, l] of Object.entries(lados) as [keyof typeof lados, Lado][]) {
+      const criar = async (rotulo: string, viagem: string, mapsLink: string) => {
+        const r = await l.pedir('ana', 'POST', `/api/viagens/${viagem}/lugares`, { nome: rotulo, mapsLink });
+        expect(r.status, `${qual}: ${rotulo}`).toBe(201);
+        ids[qual][rotulo] = (JSON.parse(r.texto) as { id: string }).id;
+      };
+      for (const [i, r] of ['a', 'b', 'c', 'd', 'e'].entries())
+        await criar(r, l.viagem, barra(`0xc${i}:0x3`, r, Number((12.3 + i * 0.06).toFixed(2)), -45.6));
+      await criar('semPonto', l.viagem, compartilhar('0xc8:0x3', 'Café Exemplo, Rua Exemplo 1'));
+      await criar('alheio', l.outra, barra('0xc9:0x3', 'alheio', 12.6, -45.6));
+    }
+    for (const [r, id] of Object.entries(ids.simulado)) rotulos.set(id, r);
+
+    interface Tempo {
+      nome: string;
+      quem: Quem;
+      /** De e para, pelos rótulos; sem ele, é a leitura. */
+      par?: [string, string];
+      corpo?: unknown;
+      viagem?: string;
+      conta?: 'bia' | null;
+      espera: [number, unknown?];
+    }
+    const ler = (nome: string, quem: Quem, espera: Tempo['espera'], resto: Partial<Tempo> = {}): Tempo => ({
+      nome,
+      quem,
+      espera,
+      ...resto,
+    });
+    const tempo = (
+      quem: Quem,
+      de: string,
+      para: string,
+      espera: Tempo['espera'],
+      resto: Partial<Tempo> = {},
+    ): Tempo => ({ nome: `${quem}: ${de}>${para}`, quem, par: [de, para], espera, ...resto });
+    const ruim = (nome: string, corpo: unknown): Tempo => ({
+      nome,
+      quem: 'ana',
+      corpo,
+      par: ['', ''],
+      espera: [400, { erro: 'corpo_invalido' }],
+    });
+    const aguarde = (motivo: string) => [202, { estado: 'aguarde', motivo }] as [number, unknown];
+    const NAO: [number, unknown] = [404, { erro: 'nao_encontrado' }];
+    const passos: Tempo[] = [
+      ler('nada gravado', 'ana', [200, {}]),
+      tempo('ana', 'a', 'b', [200]),
+      tempo('bia', 'a', 'b', [200]),
+      tempo('bia', 'b', 'a', [200]),
+      tempo('ana', 'b', 'c', [200]),
+      tempo('ana', 'b', 'c', [200]),
+      tempo('ana', 'c', 'd', aguarde('falhou')),
+      tempo('bia', 'c', 'd', aguarde('trecho')),
+      tempo('ana', 'd', 'e', aguarde('servico')),
+      tempo('ana', 'd', 'e', aguarde('trecho')),
+      ler('os gravados, sem os que falharam', 'ana', [200]),
+      ler('o membro lê', 'bia', [200]),
+      ruim('sem corpo', undefined),
+      ruim('lista no corpo', []),
+      ruim('sem para', { de: 'x' }),
+      ruim('id que não é texto', { de: 1, para: 2 }),
+      tempo('ana', 'a', 'semPonto', [400, { erro: 'sem_ponto' }]),
+      tempo('ana', 'semPonto', 'a', [400, { erro: 'sem_ponto' }]),
+      tempo('ana', 'a', 'inexistente', NAO),
+      tempo('ana', 'alheio', 'a', NAO),
+      ...(['ex', 'estranho'] as const).flatMap((q) => [ler(`${q} lê`, q, NAO), tempo(q, 'a', 'b', NAO)]),
+      ler('viagem inexistente', 'ana', NAO, { viagem: 'nao-existe' }),
+      tempo('ana', 'a', 'b', NAO, { viagem: 'nao-existe' }),
+      ler('sem sessão', 'ninguem', [401, { erro: 'sem_sessao' }]),
+      tempo('ninguem', 'a', 'b', [401, { erro: 'sem_sessao' }]),
+      ler('X-Conta de outra', 'ana', [409, { erro: 'conta_mudou' }], { conta: 'bia' }),
+      tempo('ana', 'a', 'b', [409, { erro: 'conta_mudou' }], { conta: null }),
+    ];
+    const rodar = async (qual: keyof typeof lados, p: Tempo) => {
+      const l = lados[qual];
+      const id = (r: string) => ids[qual][r] ?? 'nao-existe';
+      const r = await l.pedir(
+        p.quem,
+        p.par ? 'POST' : 'GET',
+        `/api/viagens/${p.viagem ?? l.viagem}/trechos`,
+        'corpo' in p ? p.corpo : p.par && { de: id(p.par[0]), para: id(p.par[1]) },
+        p.conta ? l.ids[p.conta] : p.conta,
+      );
+      return { status: r.status, tipo: r.tipo, corpo: r.texto ? (JSON.parse(r.texto) as unknown) : null };
+    };
+    const minutos: unknown[] = [];
+    for (const [i, p] of passos.entries()) {
+      const [real, simulado] = [await rodar('real', p), await rodar('simulado', p)];
+      const rotulo = `passo ${i + 1}: ${p.nome}`;
+      expect.soft(real.status, `${rotulo}: API de verdade ${JSON.stringify(real.corpo)}`).toBe(p.espera[0]);
+      if (p.espera[1]) expect.soft(real.corpo, `${rotulo}: API de verdade`).toEqual(p.espera[1]);
+      expect.soft(simulado, `${rotulo}: simulado diferente da API de verdade`).toEqual(real);
+      if (p.par && real.status === 200) minutos.push((real.corpo as { minutos: unknown }).minutos);
+      if (p.nome.startsWith('os gravados'))
+        expect.soft(Object.values(real.corpo as object).sort(), rotulo).toEqual([35, 40, null]);
+    }
+    expect(minutos).toEqual([35, 35, 40, null, null]);
+    expect(falso.pedidos, 'só ao serviço falso, uma vez cada').toEqual(
+      ['12.3>12.36', '12.36>12.3', '12.36>12.42', '12.42>12.48', '12.48>12.54'].map((p) => `/api/v6/plan ${p}`),
+    );
+  } finally {
+    await falso.fechar();
+  }
 });
 
 test('C1/C2/C3 de ponta a ponta: a tela contra a API de verdade: link da barra e link curto, dias, e tudo volta depois de recarregar', async ({
