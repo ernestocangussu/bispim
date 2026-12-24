@@ -334,6 +334,15 @@ describe('C16 (P342): a resposta do serviço com o CEP "L-1234" ou "1234"', () =
     const lista = filiais(doServico);
     expect(semEComRecusa(nome, cep, lista)).toEqual(serve ? lista[1] : null);
   });
+
+  it.each([
+    ['L-1234', false],
+    ['1234', false],
+    ['1235', true],
+  ])('C16 (P347): o CEP "L-1234" sozinho não serve como nome, resposta "%s": aceita: %s', (doServico, serve) => {
+    const c = cand('L-1234', { cep: doServico, estabelecimento: false, categoria: 'building' });
+    expect(semEComRecusa('L-1234', '1234', [c])).toEqual(serve ? c : null);
+  });
 });
 
 describe('C28: escolherCandidato', () => {
