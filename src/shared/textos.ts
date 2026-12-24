@@ -481,6 +481,7 @@ export const textos = {
       tituloLongo: 'O título da reserva pode ter no máximo 80 caracteres.',
       tituloNaoAceito: 'O título da reserva tem caracteres que não são aceitos.',
       semData: 'Escolha a data de início.',
+      pelaMetade: 'Complete a data ou a hora, ou apague o que digitou.',
       fimSemData: 'Para pôr a hora do fim, escolha também a data do fim.',
       dataInvalida: 'A data ou a hora não é válida.',
       fusoInvalido: 'Escolha um fuso da lista.',

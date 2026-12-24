@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   fimFora,
   inicioFora,
@@ -118,6 +118,11 @@ export function reservaTem(r: Reserva, dados: DadosReserva): boolean {
       (dados.pessoas.length === pessoas.size && dados.pessoas.every((id) => pessoas.has(id))))
   );
 }
+
+/** Os campos de data e hora, na ordem da tela. */
+const DATAS_E_HORAS = ['inicioData', 'inicioHora', 'fimData', 'fimHora'] as const;
+type DataOuHora = (typeof DATAS_E_HORAS)[number];
+const parDe = (campo: DataOuHora) => (campo.startsWith('inicio') ? 'inicio' : 'fim');
 
 interface CampoFusoProps {
   /** Qual ponta da reserva, em minúsculas ("início" ou "fim"): vai nos dois rótulos. */
@@ -268,7 +273,9 @@ export function FormReserva({
   // Datas presas à viagem (I09). A mensagem aparece ao sair de um dos campos de data, ao trocar o tipo ou ao salvar, e
   // some assim que a data fica certa. Depois disso, só volta numa nova conferência: nunca no meio da digitação do ano.
   const campoInicioData = useRef<HTMLInputElement>(null);
+  const campoInicioHora = useRef<HTMLInputElement>(null);
   const campoFimData = useRef<HTMLInputElement>(null);
+  const campoFimHora = useRef<HTMLInputElement>(null);
   const [cobrado, setCobrado] = useState({ inicio: false, fim: false });
   const gravada = reserva && datasDaReserva(reserva);
   const foraDe = (v: Periodo, doTipo: TipoReserva) => ({
@@ -294,6 +301,62 @@ export function FormReserva({
           formatarData(ultimoDiaDoFim(viagem, tipo)),
         )
       : null;
+
+  // Data ou hora pela metade (D13b): o valor é vazio, e só o campo sabe que há algo digitado. Salvar cobra; a mensagem de
+  // cada par some quando ele não tem mais campo pela metade, e só volta no próximo Salvar.
+  const [incompletos, setIncompletos] = useState<DataOuHora[]>([]);
+  const camposDeData = {
+    inicioData: campoInicioData,
+    inicioHora: campoInicioHora,
+    fimData: campoFimData,
+    fimHora: campoFimHora,
+  };
+  const lerIncompletos = () => DATAS_E_HORAS.filter((c) => camposDeData[c].current?.validity.badInput);
+  function reconferirIncompletos() {
+    if (incompletos.length === 0) return;
+    const agora = lerIncompletos().filter((c) => incompletos.some((i) => parDe(i) === parDe(c)));
+    if (agora.join() !== incompletos.join()) setIncompletos(agora);
+  }
+  /** Trocar `min` ou `max` apaga, no Chrome, a data pela metade: os novos esperam a pessoa completar ou apagar. */
+  function porLimites() {
+    for (const [campo, { min, max }] of [
+      [campoInicioData.current, limites.inicio],
+      [campoFimData.current, limites.fim],
+    ] as const) {
+      if (!campo || campo.validity.badInput) continue;
+      if (campo.min !== min) campo.min = min;
+      if (campo.max !== max) campo.max = max;
+    }
+  }
+  function aoMexerNasDatas() {
+    porLimites();
+    reconferirIncompletos();
+  }
+  // Valor novo, digitado ou vindo da busca de voo. Apagar o que sobrou não muda o valor nem dispara `input`: aí é a tecla
+  // que avisa (onKeyUp) ou, sem teclado, a saída do campo.
+  useLayoutEffect(aoMexerNasDatas);
+  const aoSairDoPar = useAoSairDoCampo(aoMexerNasDatas);
+  const inicioIncompleto = incompletos.some((c) => parDe(c) === 'inicio');
+  const fimIncompleto = incompletos.some((c) => parDe(c) === 'fim');
+  const mensagemDoParInicio = inicioIncompleto ? t.pelaMetade : erroDoInicio;
+  const mensagemDoParFim = fimIncompleto ? t.pelaMetade : erroDoFim;
+  /** `aria-invalid` e `aria-describedby` de um campo do par. `fora`: a data dele está fora da viagem. */
+  const ligarAoErro = (campo: DataOuHora, idDoErro: string, parIncompleto: boolean, fora = false) => {
+    const errado = parIncompleto ? incompletos.includes(campo) : fora;
+    return { 'aria-invalid': errado, 'aria-describedby': errado ? idDoErro : undefined };
+  };
+
+  /** Mostra o que está pela metade e leva o foco ao primeiro. false: nada está. */
+  function recusarIncompletos(): boolean {
+    const achados = lerIncompletos();
+    setIncompletos(achados);
+    const [primeiro] = achados;
+    if (primeiro === undefined) return false;
+    // A data do outro par pode estar fora da viagem: a mensagem dela aparece junto.
+    setCobrado(fora);
+    camposDeData[primeiro].current?.focus();
+    return true;
+  }
 
   /** Mostra o que está fora e leva o foco ao primeiro campo errado. false: as datas estão na viagem. */
   function recusarDatas(problema: { inicio: boolean; fim: boolean }): boolean {
@@ -453,7 +516,7 @@ export function FormReserva({
     linkMaps.cobrar();
     setCobrarTelefone(true);
     setRecusaTelefone(false);
-    if (recusarDatas(fora)) {
+    if (recusarIncompletos() || recusarDatas(fora)) {
       // A mensagem fica no campo.
       aoErrar(null);
       return;
@@ -635,7 +698,7 @@ export function FormReserva({
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.inicio}</legend>
         <div>
-          <div className="dois-campos">
+          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
             <Rotulado rotulo={t.data}>
               <input
                 ref={campoInicioData}
@@ -643,24 +706,24 @@ export function FormReserva({
                 data-testid="campo-inicio-data"
                 value={inicioData}
                 readOnly={salvando}
-                {...limites.inicio}
-                aria-invalid={erroDoInicio !== null}
-                aria-describedby={erroDoInicio ? `${id}-erro-inicio` : undefined}
+                {...ligarAoErro('inicioData', `${id}-erro-inicio`, inicioIncompleto, erroDoInicio !== null)}
                 onBlur={aoSairDaData}
                 onChange={(e) => setInicioData(e.target.value)}
               />
             </Rotulado>
             <Rotulado rotulo={t.hora}>
               <input
+                ref={campoInicioHora}
                 type="time"
                 data-testid="campo-inicio-hora"
                 value={inicioHora}
                 readOnly={salvando}
+                {...ligarAoErro('inicioHora', `${id}-erro-inicio`, inicioIncompleto)}
                 onChange={(e) => setInicioHora(e.target.value)}
               />
             </Rotulado>
           </div>
-          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={erroDoInicio} />
+          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={mensagemDoParInicio} />
         </div>
         <CampoFuso
           momento={t.inicio.toLowerCase()}
@@ -674,7 +737,7 @@ export function FormReserva({
       <fieldset className="pilha-curta">
         <legend className="font-semibold">{t.fim}</legend>
         <div>
-          <div className="dois-campos">
+          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
             <Rotulado rotulo={t.data}>
               <input
                 ref={campoFimData}
@@ -682,24 +745,24 @@ export function FormReserva({
                 data-testid="campo-fim-data"
                 value={fimData}
                 readOnly={salvando}
-                {...limites.fim}
-                aria-invalid={erroDoFim !== null}
-                aria-describedby={erroDoFim ? `${id}-erro-fim` : undefined}
+                {...ligarAoErro('fimData', `${id}-erro-fim`, fimIncompleto, erroDoFim !== null)}
                 onBlur={aoSairDaData}
                 onChange={(e) => setFimData(e.target.value)}
               />
             </Rotulado>
             <Rotulado rotulo={t.hora}>
               <input
+                ref={campoFimHora}
                 type="time"
                 data-testid="campo-fim-hora"
                 value={fimHora}
                 readOnly={salvando}
+                {...ligarAoErro('fimHora', `${id}-erro-fim`, fimIncompleto)}
                 onChange={(e) => setFimHora(e.target.value)}
               />
             </Rotulado>
           </div>
-          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={erroDoFim} />
+          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={mensagemDoParFim} />
         </div>
         <CampoFuso
           momento="fim"
