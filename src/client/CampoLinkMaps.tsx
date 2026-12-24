@@ -55,6 +55,8 @@ export interface EnvioDoLink {
 }
 
 export interface LinkMaps {
+  /** O campo como está, mesmo com um link que não serve ou com a regra que o esconde. */
+  texto: string;
   /** Link a gravar, aparado; null se está vazio ou se a regra não usa link. */
   link: string | null;
   /** Falta ler o link curto: não dá para salvar. */
@@ -189,6 +191,7 @@ export function useLinkMaps({ conta, inicial, regra, nome, nomeMax, aoLerNome, a
   }
 
   return {
+    texto,
     link: limpo || null,
     faltaLer,
     temProblema: problema !== null,
@@ -238,9 +241,11 @@ interface Props {
   estado: LinkMaps;
   /** `data-testid` de cada parte: dois formulários podem estar montados ao mesmo tempo. */
   testids: { campo: string; erro: string; lendo: string; lido: string };
+  /** O formulário está sendo salvo: o campo não aceita digitação. */
+  travado?: boolean;
 }
 
-export function CampoLinkMaps({ estado, testids }: Props) {
+export function CampoLinkMaps({ estado, testids, travado = false }: Props) {
   const id = useId();
   const { ref, texto, regra, lido, erro, lendo, mudar } = estado.campo;
   return (
@@ -253,6 +258,7 @@ export function CampoLinkMaps({ estado, testids }: Props) {
           data-testid={testids.campo}
           value={texto}
           autoComplete="off"
+          readOnly={travado}
           aria-required={regra === 'obrigatorio'}
           aria-invalid={erro !== null}
           aria-busy={lendo || undefined}

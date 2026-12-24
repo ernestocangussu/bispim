@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { Icone, type NomeIcone } from './icones';
+import { irPara } from './guarda';
 import { navegar } from './rota';
 
 /** Onde as telas mostram erro e aviso: um só lugar por vez, em camadas.tsx. */
@@ -302,8 +303,10 @@ export function Link({
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (ocupado) return;
-    navegar(para, { substituir, foco });
-    aoNavegar?.();
+    irPara(para, () => {
+      navegar(para, { substituir, foco });
+      aoNavegar?.();
+    });
   }
   return (
     <a

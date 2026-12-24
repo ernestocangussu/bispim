@@ -103,6 +103,8 @@ interface CamadaProps {
   alca?: boolean;
   /** `aoFechar` abre uma pergunta em vez de fechar: a folha fica no lugar. */
   pergunta?: boolean;
+  /** false: voltar não troca de tela nem fecha a camada; ela espera uma resposta. */
+  voltarFecha?: boolean;
   /** `data-testid` do X. */
   testidFechar?: string;
   /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
@@ -128,6 +130,7 @@ export function Camada({
   noEndereco = false,
   alca = false,
   pergunta = false,
+  voltarFecha = true,
   testidFechar = 'fechar-folha',
   aoFechar,
   pe,
@@ -140,11 +143,11 @@ export function Camada({
   const pedirFechar = useRef(() => {});
   const fecharJa = useRef(() => {});
   const folha = useRef<Folha>(null);
-  const agora = useRef({ alca, travada });
+  const agora = useRef({ alca, travada, voltarFecha });
   // Selecionar um texto e soltar o dedo fora da caixa não é tocar fora: o toque precisa começar lá.
   const comecouFora = useRef(false);
   useLayoutEffect(() => {
-    agora.current = { alca, travada };
+    agora.current = { alca, travada, voltarFecha };
     // Confere de novo no fim da saída: uma ação pode ter começado, ou o código aparecido, com a folha descendo.
     fecharJa.current = () => {
       if (travada || pergunta) folha.current?.voltar();
@@ -191,6 +194,7 @@ export function Camada({
     const soltar = noEndereco
       ? null
       : segurarVoltar(() => {
+          if (!agora.current.voltarFecha) return;
           // O navegador já animou a volta.
           if (folha.current?.saindo()) folha.current.apressar();
           else fecharJa.current();
@@ -265,6 +269,10 @@ interface ConfirmacaoProps {
   /** Informação ou botão extra entre o texto e os botões. */
   extra?: ReactNode;
   rotulo: string;
+  /** O botão que não confirma, se "Cancelar" não diz o que ele faz. */
+  rotuloCancelar?: string;
+  /** Com false, só um dos botões ou Esc responde. */
+  voltarFecha?: boolean;
   ocupado: boolean;
   /** O que se confirma apaga ou tira algo: o botão fica vermelho. */
   perigo?: boolean;
@@ -281,6 +289,8 @@ export function Confirmacao({
   texto,
   extra,
   rotulo,
+  rotuloCancelar = textos.botoes.cancelar,
+  voltarFecha,
   ocupado,
   perigo = true,
   aoConfirmar,
@@ -295,11 +305,12 @@ export function Confirmacao({
       descricao={descricao}
       travada={ocupado}
       foraFecha={false}
+      voltarFecha={voltarFecha}
       aoFechar={aoCancelar}
       pe={
         <>
           <Botao tipo="suave" data-testid="cancelar" data-foco-inicial ocupado={ocupado} onClick={aoCancelar}>
-            {textos.botoes.cancelar}
+            {rotuloCancelar}
           </Botao>
           <Botao
             tipo={perigo ? 'perigo-cheio' : 'cheio'}

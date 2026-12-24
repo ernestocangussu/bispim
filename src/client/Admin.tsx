@@ -4,11 +4,12 @@ import { ErroApi, listarPessoas, type Pessoa } from './api';
 import { Camada, Mensagens } from './camadas';
 import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
+import { aoContinuarEditando, irPara } from './guarda';
 import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
 import { NovaViagem } from './NovaViagem';
 import { Pessoas } from './Pessoas';
-import { caminhoDaSecao, caminhoDaViagem, navegar, secaoNoComputador, useLocal, type Rota } from './rota';
+import { caminhoDaSecao, caminhoDaViagem, secaoNoComputador, useLocal, type Rota } from './rota';
 import { Botao, BotaoRedondo, Link, useLargo, useTelaDeIphone } from './ui';
 import { useViagens } from './useViagens';
 
@@ -41,6 +42,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
 
   // Escolheu algo na barra lateral estreita: ela sai da frente.
   useEffect(() => setGavetaAberta(false), [local]);
+  useEffect(() => aoContinuarEditando(() => setGavetaAberta(false)), []);
 
   useEffect(() => {
     let ativo = true;
@@ -72,7 +74,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
         aberta={rota.tipo === 'admin-viagem' ? rota : undefined}
         aoTentarDeNovo={() => void recarregar()}
       />
-      <Botao tipo="suave" icone="plus" data-testid="nova-viagem" onClick={() => navegar('/admin/nova')}>
+      <Botao tipo="suave" icone="plus" data-testid="nova-viagem" onClick={() => irPara('/admin/nova')}>
         {textos.viagens.novaViagem}
       </Botao>
     </nav>

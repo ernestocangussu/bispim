@@ -113,6 +113,10 @@ function trocarPeloInicio() {
 if (inicial === null) window.history.replaceState(estadoAtual(), '');
 else if (inicial.uso !== uso) trocarPeloInicio();
 
+// O endereço de cada entrada, desde que a página carregou: `criarPiso` refaz as que ficam adiante.
+const enderecos = new Map([[posicao, window.location.href]]);
+const anotarEndereco = () => void enderecos.set(posicao, window.location.href);
+
 let navegou = false;
 /** Já houve navegação desde que a página carregou (link, voltar, avançar ou troca de endereço pelo app). */
 export const houveNavegacao = () => navegou;
@@ -176,7 +180,53 @@ function corrigirEndereco() {
 function empurrar(destino?: URL) {
   posicao += 1;
   esquecerDetalhesDesde(posicao);
+  for (const p of enderecos.keys()) if (p >= posicao) enderecos.delete(p);
   window.history.pushState(estadoAtual(), '', destino);
+  anotarEndereco();
+}
+
+// ---- Desfazer um "voltar" ----
+// `history.go` leva um instante, e até ele terminar o endereço é o da entrada errada: o que precisa do endereço espera
+// (P131).
+
+let desfazendo = false;
+const pendentes: (() => void)[] = [];
+let prazo: number | undefined;
+/** Sem resposta do navegador neste tempo, o que espera segue mesmo assim. */
+const PRAZO_MS = 1000;
+
+function desfazer(ondeEsta: number) {
+  desfazendo = true;
+  window.history.go(posicao - ondeEsta);
+  contarPrazo();
+}
+
+function contarPrazo() {
+  window.clearTimeout(prazo);
+  prazo = window.setTimeout(() => {
+    const onde = lerEntrada()?.posicao ?? posicao;
+    // Várias voltas seguidas podem cancelar o desfazer (no Safari, com o aviso do navegador recusado): começa de novo.
+    if (onde !== posicao && pendentes.length === 0) {
+      desfazer(onde);
+      return;
+    }
+    // Parte de onde o navegador ficou, para a posição e a entrada não se desencontrarem.
+    posicao = onde;
+    terminarDeDesfazer();
+  }, PRAZO_MS);
+}
+
+function terminarDeDesfazer() {
+  window.clearTimeout(prazo);
+  desfazendo = false;
+  // Um deles pode começar outro desfazer: os seguintes esperam de novo.
+  while (!desfazendo && pendentes.length > 0) pendentes.shift()!();
+}
+
+/** Roda `f` já ou, com um "voltar" sendo desfeito, quando o endereço for de novo o da tela. */
+export function comEnderecoCerto(f: () => void) {
+  if (desfazendo || pendentes.length > 0) pendentes.push(f);
+  else f();
 }
 
 // ---- Detalhe da reserva (`?reserva=`) ----
@@ -199,10 +249,12 @@ function enderecoCom(reserva: string | null): string {
 }
 
 /** Abre o detalhe na tela atual: cria uma entrada ou, com outro detalhe aberto, troca a dele. */
-export const abrirReserva = (id: string) => navegar(enderecoCom(id));
+export const abrirReserva = (id: string) => comEnderecoCerto(() => navegar(enderecoCom(id)));
 
 /** Fecha o detalhe e, com `erro`, deixa a mensagem na tela que fica. */
-export function fecharReserva(erro?: string) {
+export const fecharReserva = (erro?: string) => comEnderecoCerto(() => fecharJa(erro));
+
+function fecharJa(erro?: string) {
   // O voltar leva um instante: um segundo toque no X voltaria duas vezes.
   if (fechando || local.reserva === null) return;
   if (detalhesCriados.has(posicao)) {
@@ -215,7 +267,6 @@ export function fecharReserva(erro?: string) {
 // ---- Segurar o "voltar" ----
 
 const travas: (() => void)[] = [];
-let desfazendo = false;
 
 /**
  * Enquanto registrado, voltar (ou avançar) não troca de tela: o endereço é refeito, e `aoVoltar` decide o que fazer
@@ -225,7 +276,8 @@ let desfazendo = false;
  * ganha uma cópia na frente: o voltar cai na original, ainda no app. Depois, sair pede um voltar a mais.
  */
 export function segurarVoltar(aoVoltar: () => void): () => void {
-  if (posicao === 0) empurrar();
+  // Durante um desfazer, a posição já é a da entrada para onde ele leva.
+  if (posicao === 0) comEnderecoCerto(() => posicao === 0 && empurrar());
   travas.push(aoVoltar);
   return () => {
     const i = travas.lastIndexOf(aoVoltar);
@@ -243,36 +295,100 @@ export function ouvirVolta(f: () => void): () => void {
   };
 }
 
-window.addEventListener('popstate', () => {
+// ---- Texto não salvo ----
+
+/** Quem cuida dos formulários com texto não salvo (guarda.ts). */
+interface Vigia {
+  /** Há texto que se perderia ao sair? */
+  temTexto: () => boolean;
+  /** true: a volta a `destino` fica desfeita, e `seguir` a refaz se a pessoa descartar o texto. */
+  segurar: (destino: Rota, mesmoCaminho: boolean, seguir: () => void) => boolean;
+}
+let vigia: Vigia | null = null;
+export const vigiarVolta = (v: Vigia) => void (vigia = v);
+
+/**
+ * Com texto não salvo na primeira entrada do app, voltar sairia da página. Como em `segurarVoltar`, ela ganha uma cópia
+ * na frente; aqui, as entradas adiante são refeitas depois da cópia, para avançar continuar valendo.
+ */
+export function criarPiso() {
+  if (posicao !== 0) return;
+  comEnderecoCerto(() => {
+    if (posicao !== 0) return;
+    const adiante: string[] = [];
+    for (let p = 1; enderecos.has(p); p++) adiante.push(enderecos.get(p)!);
+    empurrar();
+    for (const endereco of adiante) empurrar(new URL(endereco));
+    if (adiante.length === 0) return;
+    const ultima = posicao;
+    posicao = 1;
+    desfazer(ultima);
+  });
+}
+
+/** Refaz a volta que foi segurada, de onde a pessoa está até a entrada `alvo`. */
+function irAteEntrada(alvo: number) {
+  comEnderecoCerto(() => {
+    // O desfazer não aconteceu, e o navegador já está lá: não virá outro evento.
+    if (alvo === posicao) chegar();
+    else window.history.go(alvo - posicao);
+  });
+}
+
+/** Mostra a tela da entrada em que o navegador está. */
+function chegar(erro: string | null = null) {
   const entrada = lerEntrada();
-  const nova = entrada?.posicao ?? null;
+  // Entrada que o app não criou (ex.: link com `#` aberto com o app na tela): é a seguinte à atual.
+  posicao = entrada?.posicao ?? posicao + 1;
+  if (entrada === null) {
+    esquecerDetalhesDesde(posicao);
+    for (const p of enderecos.keys()) if (p > posicao) enderecos.delete(p);
+    window.history.replaceState(estadoAtual(), '');
+  }
+  if (entrada !== null && entrada.uso !== uso) trocarPeloInicio();
+  corrigirEndereco();
+  anotarEndereco();
+  ouvintesDeVolta.forEach((f) => f());
+  mudar({ ...enderecoAtual(), erro, aviso: null, foco: false });
+  if (vigia?.temTexto()) criarPiso();
+}
+
+window.addEventListener('popstate', () => {
+  const nova = lerEntrada()?.posicao ?? null;
   const erro = erroAoFechar;
   erroAoFechar = null;
   fechando = false;
   if (desfazendo && nova !== null) {
     // Dois toques seguidos em voltar: o segundo chega no meio do desfazer do primeiro.
-    if (nova === posicao) desfazendo = false;
+    if (nova === posicao) terminarDeDesfazer();
     else window.history.go(posicao - nova);
     return;
   }
-  desfazendo = false;
-  const trava = travas.at(-1);
-  if (trava && nova !== null && nova !== posicao) {
-    desfazendo = true;
-    window.history.go(posicao - nova);
-    trava();
+  if (desfazendo && window.location.href === enderecos.get(posicao)) {
+    // Depois de um desfazer cancelado, o Safari volta à entrada certa sem o estado dela.
+    window.history.replaceState(estadoAtual(), '');
+    terminarDeDesfazer();
     return;
   }
-  // Entrada que o app não criou (ex.: link com `#` aberto com o app na tela): é a seguinte à atual.
-  posicao = nova ?? posicao + 1;
-  if (entrada === null) {
-    esquecerDetalhesDesde(posicao);
-    window.history.replaceState(estadoAtual(), '');
+  if (nova !== null && nova !== posicao) {
+    const trava = travas.at(-1);
+    if (trava) {
+      desfazer(nova);
+      trava();
+      return;
+    }
+    // Voltar à primeira entrada a partir da cópia dela é querer sair do app: descartado o texto, a volta passa das duas.
+    const alvo = nova === 0 && enderecos.get(posicao) === window.location.href ? -1 : nova;
+    const mesmoCaminho = window.location.pathname === local.caminho;
+    if (vigia?.segurar(interpretar(window.location.pathname), mesmoCaminho, () => irAteEntrada(alvo))) {
+      desfazer(nova);
+      return;
+    }
   }
-  if (entrada !== null && entrada.uso !== uso) trocarPeloInicio();
-  corrigirEndereco();
-  ouvintesDeVolta.forEach((f) => f());
-  mudar({ ...enderecoAtual(), erro, aviso: null, foco: false });
+  desfazendo = false;
+  chegar(erro);
+  // `chegar` pode ter criado a cópia da primeira entrada, que começa outro desfazer.
+  if (!desfazendo) terminarDeDesfazer();
 });
 
 export interface OpcoesNavegacao {
@@ -287,7 +403,10 @@ export interface OpcoesNavegacao {
 }
 
 /** `endereco`: caminho, com ou sem `?busca`. */
-export function navegar(endereco: string, opcoes: OpcoesNavegacao = {}) {
+export const navegar = (endereco: string, opcoes: OpcoesNavegacao = {}) =>
+  comEnderecoCerto(() => navegarJa(endereco, opcoes));
+
+function navegarJa(endereco: string, opcoes: OpcoesNavegacao) {
   const destino = new URL(endereco, window.location.href);
   const mesmaTela = destino.pathname === window.location.pathname;
   const reserva = destino.searchParams.get(PARAMETRO_RESERVA);
@@ -302,6 +421,7 @@ export function navegar(endereco: string, opcoes: OpcoesNavegacao = {}) {
     empurrar(destino);
     if (abreDetalhe) detalhesCriados.add(posicao);
   }
+  anotarEndereco();
   mudar({
     caminho: destino.pathname,
     reserva,
@@ -315,7 +435,9 @@ export function navegar(endereco: string, opcoes: OpcoesNavegacao = {}) {
  * Entrou outra conta (P130): `inicio` toma o lugar do endereço, e as entradas da anterior passam a levar ao início. Se a
  * pessoa já estava nele, não conta como navegação: o app ainda pode abrir a viagem dela sozinho.
  */
-export function recomecar(inicio: string, erro?: string) {
+export const recomecar = (inicio: string, erro?: string) => comEnderecoCerto(() => recomecarJa(inicio, erro));
+
+function recomecarJa(inicio: string, erro?: string) {
   if (window.location.pathname + window.location.search !== inicio) {
     navegar(inicio, { substituir: true, outroUso: true, erro });
     return;

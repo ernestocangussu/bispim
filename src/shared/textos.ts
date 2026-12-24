@@ -19,6 +19,13 @@ export const textos = {
     cancelar: 'Cancelar',
     fechar: 'Fechar',
   },
+  /** Texto digitado e não salvo (F16, PR 3b). */
+  descarte: {
+    titulo: 'Descartar o que você digitou?',
+    efeito: (onde: string[]) => `Você ainda não salvou o que está ${onde.join(' e ')}.`,
+    descartar: 'Descartar',
+    continuar: 'Continuar editando',
+  },
   conta: {
     titulo: 'Sua conta',
     abrirSemCodigo: 'Sua conta. Falta guardar um código de recuperação.',
@@ -426,6 +433,12 @@ export const textos = {
     confirmarVersaoNova: 'Trocar seu texto pela versão salva?',
     efeitoVersaoNova: 'O formulário passa a mostrar o que está salvo agora. O que você digitou e não foi salvo some.',
     botaoVersaoNova: 'Ver a versão nova',
+    // Onde está o texto que ainda não foi salvo.
+    noFormulario: (titulo: string) => `em ${titulo}`,
+    noFormularioNovo: 'na reserva nova',
+    // Por que o formulário não salva mais.
+    foiExcluida: 'Esta reserva foi excluída.',
+    semEdicao: 'Você não pode mais editar esta reserva.',
     // Os nomes do que se salvava, no aviso a quem saiu da tela.
     aReserva: (titulo: string) => `reserva ${titulo}`,
     asMudancas: (titulo: string) => `mudanças na reserva ${titulo}`,
