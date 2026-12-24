@@ -36,6 +36,9 @@ it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites;
     'DROP TABLE busca_osm',
     // F12: a ordem de cada dia, que aponta para a viagem.
     'DROP TABLE ordem_dia',
+    // F12, PR 3b (0013): os tempos de transporte, que apontam para a viagem, e o contador de pedidos.
+    'DROP TABLE trecho',
+    'DROP TABLE uso_transitous',
     // F10 (0009): lugares e os dias deles, que apontam para a viagem.
     'DROP TABLE lugar_dia',
     'DROP TABLE lugar',
