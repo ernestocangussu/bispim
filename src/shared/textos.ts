@@ -270,6 +270,7 @@ export const textos = {
     editar: 'Editar nome e datas',
     secoes: { roteiro: 'Roteiro', reservas: 'Reservas', lugares: 'Lugares', grupo: 'Grupo' },
     abas: 'Seções da viagem',
+    voltarAoIphone: 'Voltar',
   },
   roteiro: {
     // Em partes, para a tela destacar o número.
@@ -529,7 +530,8 @@ export const textos = {
     novo: 'Novo lugar',
     nenhum: 'Nenhum lugar ainda. Cole o link de um lugar do Google Maps.',
     nenhumNoIphone: 'Nenhum lugar ainda.',
-    adicionadosNoComputador: 'Os lugares são adicionados no computador e aparecem aqui.',
+    adicionarOuEditar: 'Adicionar ou editar',
+    adicionar: 'Adicionar lugar',
     carregando: 'Carregando lugares…',
     naoCarregou: 'Não foi possível carregar os lugares.',
     carregarDeNovo: 'Carregar lugares de novo',

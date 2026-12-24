@@ -673,6 +673,9 @@
     font-weight: 600;
     line-height: 1.25;
   }
+  .nada > .bt {
+    margin-top: 0.75rem;
+  }
   .vazio {
     padding: 2.5rem 1.5rem;
     border-radius: 1.375rem;

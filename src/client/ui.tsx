@@ -100,14 +100,22 @@ export function useVivo() {
   return vivo;
 }
 
-const consultaLarga = window.matchMedia('(min-width: 900px)');
-const assinarLargura = (f: () => void) => {
-  consultaLarga.addEventListener('change', f);
-  return () => consultaLarga.removeEventListener('change', f);
-};
+/** Hook que diz se a tela tem `minima` px ou mais de largura. */
+function larguraMinima(minima: number) {
+  const consulta = window.matchMedia(`(min-width: ${minima}px)`);
+  const assinar = (f: () => void) => {
+    consulta.addEventListener('change', f);
+    return () => consulta.removeEventListener('change', f);
+  };
+  return () => useSyncExternalStore(assinar, () => consulta.matches);
+}
 
 /** 900 px ou mais: a barra lateral do computador cabe ao lado da tela. */
-export const useLargo = () => useSyncExternalStore(assinarLargura, () => consultaLarga.matches);
+export const useLargo = larguraMinima(900);
+
+/** Menos de 600 px: a tela de um iPhone. */
+const useMedio = larguraMinima(600);
+export const useTelaDeIphone = () => !useMedio();
 
 /** Uma escrita por vez: o duplo toque não repete a chamada (a trava vale antes de a tela redesenhar). */
 export function useTrava(aoTerminar?: () => void) {
@@ -273,6 +281,8 @@ interface LinkProps {
   ocupado?: boolean;
   /** O link está numa camada, que fecha junto com a navegação; a tela nova recebe o foco. */
   aoNavegar?: () => void;
+  /** O link sai da tela com a navegação: a tela nova recebe o foco. */
+  foco?: boolean;
   'data-testid'?: string;
 }
 
@@ -285,13 +295,14 @@ export function Link({
   substituir,
   ocupado = false,
   aoNavegar,
+  foco = aoNavegar !== undefined,
   ...resto
 }: LinkProps) {
   function aoClicar(e: MouseEvent<HTMLAnchorElement>) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (ocupado) return;
-    navegar(para, { substituir, foco: aoNavegar !== undefined });
+    navegar(para, { substituir, foco });
     aoNavegar?.();
   }
   return (

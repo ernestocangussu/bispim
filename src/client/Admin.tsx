@@ -8,8 +8,8 @@ import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
 import { NovaViagem } from './NovaViagem';
 import { Pessoas } from './Pessoas';
-import { navegar, secaoNoComputador, useLocal, type Rota } from './rota';
-import { Botao, BotaoRedondo, Link, useLargo } from './ui';
+import { caminhoDaSecao, caminhoDaViagem, navegar, secaoNoComputador, useLocal, type Rota } from './rota';
+import { Botao, BotaoRedondo, Link, useLargo, useTelaDeIphone } from './ui';
 import { useViagens } from './useViagens';
 
 interface Props {
@@ -20,13 +20,20 @@ interface Props {
   conta: { avatar: ReactNode; rotulo: string; abrir: () => void };
 }
 
+/** A mesma seção no iPhone, onde o Roteiro é o endereço da viagem. */
+function caminhoNoIphone({ id, secao }: Extract<Rota, { tipo: 'admin-viagem' }>): string {
+  const aba = secaoNoComputador(secao);
+  return aba === 'roteiro' ? caminhoDaViagem(id, false) : caminhoDaSecao(id, aba, false);
+}
+
 /**
  * `/admin`, no computador: barra lateral com as viagens e, ao lado, a viagem, o formulário ou a página inicial. Abaixo
- * de 900 px, a barra lateral abre por um botão.
+ * de 900 px, a barra lateral abre por um botão. No iPhone, uma viagem aberta tem no topo o caminho de volta às abas.
  */
 export function Admin({ rota, usuario, principal, conta }: Props) {
   const { estado, recarregar } = useViagens(usuario.id);
   const largo = useLargo();
+  const noIphone = useTelaDeIphone();
   const local = useLocal();
   const [gavetaAberta, setGavetaAberta] = useState(false);
   // null: ainda não se sabe. A API responde 404 a quem não é o dono: nesse caso a página some, sem erro.
@@ -93,6 +100,12 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
       <main ref={principal} tabIndex={-1} className="meio">
         {!largo && (
           <header className="topo">
+            {noIphone && rota.tipo === 'admin-viagem' && (
+              <Link para={caminhoNoIphone(rota)} data-testid="voltar-ao-iphone" className="pilula vidro" foco>
+                <Icone nome="chevron-left" />
+                {textos.viagem.voltarAoIphone}
+              </Link>
+            )}
             <button
               type="button"
               tabIndex={0}
