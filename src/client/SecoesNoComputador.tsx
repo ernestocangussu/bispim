@@ -5,6 +5,7 @@ import { RoteiroNoComputador } from './RoteiroNoComputador';
 import { SecaoLugares } from './SecaoLugares';
 import { useOrdem } from './useOrdem';
 import { useLugares, useReservas, type LeituraReservas } from './useReservas';
+import { useTempos } from './useTempos';
 
 type Leitura = Pick<LeituraReservas, 'ref' | 'aoLer'>;
 
@@ -35,10 +36,13 @@ export function SecoesNoComputador(props: Props) {
   const [roteiroAberto, setRoteiroAberto] = useState(noRoteiro);
   if (noRoteiro && !roteiroAberto) setRoteiroAberto(true);
   const ordem = useOrdem({ ...comum, ...props.leituraDaOrdem, ligada: roteiroAberto }, relerTudo);
+  const tempos = useTempos(conta, viagemId);
 
   return (
     <>
-      {noRoteiro && <RoteiroNoComputador viagem={viagem} reservas={reservas} lugares={lugares} ordem={ordem} />}
+      {noRoteiro && (
+        <RoteiroNoComputador viagem={viagem} reservas={reservas} lugares={lugares} ordem={ordem} tempos={tempos} />
+      )}
       {/* Fora da vista, e não desmontadas: ver outra seção não apaga o que está sendo digitado nem corta um envio. */}
       <div hidden={secao !== 'reservas'}>
         <Reservas

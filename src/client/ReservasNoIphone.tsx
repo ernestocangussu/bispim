@@ -11,6 +11,7 @@ import { abrirReserva, fecharReserva, useLocal } from './rota';
 import { RoteiroNoIphone, type MemoriaDoRoteiro } from './RoteiroNoIphone';
 import { Botao, seletorDe, useFoco, useTrava } from './ui';
 import { useLugares, useParteDaViagem, useReservas, type LeituraReservas } from './useReservas';
+import { useTempos } from './useTempos';
 
 const tr = textos.reservas;
 const tl = textos.lugares;
@@ -88,6 +89,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   const ordemVelha = ordem.falhou || ordem.desatualizada;
   // Na abertura, os lugares esperam a ordem: apareceriam no fim do dia e mudariam de posição debaixo do dedo.
   const lugaresNoRoteiro = ordem.lista || ordemVelha ? lugares.lista : null;
+  const tempos = useTempos(leitura.conta, leitura.viagemId);
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
   const [anterioresAbertos, setAnterioresAbertos] = useState(false);
   const tocado = useRef<MemoriaDoRoteiro['tocado']['current']>(null);
@@ -177,6 +179,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
             reservas={lista}
             lugares={lugaresNoRoteiro}
             ordem={ordem.lista}
+            tempos={tempos}
             memoria={{ anterioresAbertos, abrirAnteriores: () => setAnterioresAbertos(true), tocado }}
           />
         ) : (

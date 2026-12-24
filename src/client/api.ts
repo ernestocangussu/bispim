@@ -420,6 +420,21 @@ export const lerOrdem = (conta: string, id: string) => pedir<OrdemDaViagem>(cont
 export const gravarOrdem = (conta: string, id: string, dia: string, itens: string[], rev: number) =>
   pedir<{ ok: true; rev: number }>(conta, 'PUT', `${rota(id)}/ordem/${encodeURIComponent(dia)}`, { itens, rev });
 
+// ---- Tempo de transporte entre os itens do Roteiro (F12, PR 3b) ----
+
+/** Minutos por trecho (chaveDoTrecho); null: não há rota. O que não está aqui ainda não foi buscado. */
+export type TemposDeTransporte = Record<string, number | null>;
+
+export type RespostaDoTrecho =
+  | { chave: string; minutos: number | null }
+  /** `trecho`: só este espera. `servico`: não adianta pedir outro agora. */
+  | { estado: 'aguarde'; motivo: 'trecho' | 'servico' };
+
+export const lerTrechos = (conta: string, id: string) => pedir<TemposDeTransporte>(conta, 'GET', `${rota(id)}/trechos`);
+/** `de` e `para`: ids de itens. Os pontos são os que o servidor tem: a `chave` da resposta diz quais. */
+export const pedirTrecho = (conta: string, id: string, de: string, para: string) =>
+  pedir<RespostaDoTrecho>(conta, 'POST', `${rota(id)}/trechos`, { de, para });
+
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>
   pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link });

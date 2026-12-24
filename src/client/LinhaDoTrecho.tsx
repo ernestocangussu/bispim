@@ -1,12 +1,20 @@
-import { Icone } from './icones';
+import { Icone, type NomeIcone } from './icones';
 import type { TrechoNaTela } from './trechos';
 
+const ICONES = { pe: 'walking', transporte: 'train-front' } as const satisfies Record<string, NomeIcone>;
+
 /** Entre dois itens do dia: quanto se leva de um ao outro. Tocar abre a rota no Google Maps, fora do app. */
-export function LinhaDoTrecho({ trecho: { n, aPe, texto, rotulo, link }, dia }: { trecho: TrechoNaTela; dia: string }) {
+export function LinhaDoTrecho({
+  trecho: { n, modo, texto, rotulo, link },
+  dia,
+}: {
+  trecho: TrechoNaTela;
+  dia: string;
+}) {
   const testid = `trecho-${dia}-${n}`;
   const conteudo = (
     <>
-      <Icone nome={aPe ? 'walking' : 'navigation'} />
+      <Icone nome={modo ? ICONES[modo] : 'navigation'} />
       <span>{texto}</span>
     </>
   );

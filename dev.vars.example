@@ -11,3 +11,4 @@ BETTER_AUTH_SECRET=troque-por-um-valor-aleatorio-de-32-bytes-ou-mais
 # Busca de voo (F17): AERODATABOX_KEY (opcional) também não funciona neste arquivo. Sem ela, a busca responde 503.
 # Para testar com a API real: npm run dev -- --var AERODATABOX_KEY:<chave do RapidAPI> (gasta a cota do mês).
 # Ponto e tipo dos lugares (F10): GEOAPIFY_KEY (opcional), do mesmo jeito. Sem ela, a busca fica desligada.
+# Tempo de transporte (F12): REPOSITORIO_URL (opcional), do mesmo jeito. Sem ela, nada é pedido ao Transitous.

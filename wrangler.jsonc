@@ -52,12 +52,16 @@
   // endereço por um servidor falso.
   // Ponto e tipo dos lugares (F10, PR 3): endereço da Geoapify, o que processa só na União Europeia. A chave GEOAPIFY_KEY é
   // segredo opcional, como a de voo: `wrangler secret put GEOAPIFY_KEY`, um por ambiente. Sem ela, a busca fica desligada.
+  // Tempo de transporte público entre os itens do Roteiro (F12, PR 3b): endereço do Transitous; vazio, fica desligado. O
+  // endereço do repositório público, que vai no User-Agent como contato, é segredo opcional, para não ficar escrito aqui:
+  // `wrangler secret put REPOSITORIO_URL`, um por ambiente. Sem ele, também fica desligado.
   "vars": {
     "ANEXOS_MAX_MB": 600,
     "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
     "VOO_BUSCAS_MES": 180,
     "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
     "GEOAPIFY_URL": "https://api-eu.geoapify.com",
+    "TRANSITOUS_URL": "https://api.transitous.org",
   },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
@@ -114,6 +118,7 @@
         "VOO_BUSCAS_MES": 15,
         "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
         "GEOAPIFY_URL": "https://api-eu.geoapify.com",
+        "TRANSITOUS_URL": "https://api.transitous.org",
       },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [

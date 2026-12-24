@@ -92,6 +92,13 @@
       "when": 1798067531828,
       "tag": "0012_pontos_de_novo",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798099440939,
+      "tag": "0013_trecho",
+      "breakpoints": true
     }
   ]
 }

@@ -1,18 +1,27 @@
-// O que cada trecho do dia mostra (F12, PR 3), igual no iPhone e no computador. Sem tela.
+// O que cada trecho do dia mostra, e que tempos faltam buscar (F12, PR 3), igual no iPhone e no computador. Sem tela.
+import { diaTodo } from '../shared/reserva';
 import { regraDoLink, type Ponto } from '../shared/rota-maps';
 import { textos } from '../shared/textos';
-import { coladas, estimar, kmNaTela, linkEntre, minutosNaTela, type Parada } from '../shared/trecho';
-import type { Reserva } from './api';
+import { chaveDoTrecho, coladas, estimar, kmNaTela, linkEntre, minutosNaTela, type Parada } from '../shared/trecho';
+import type { Reserva, TemposDeTransporte } from './api';
 import { idDoItem, trechosDoDia, type ItemDoDia } from './roteiro';
 
 const t = textos.roteiro.trecho;
+
+/** Um tempo de transporte a pedir: os ids dos dois itens e a chave que a resposta deve ter. */
+export interface TrechoAPedir {
+  chave: string;
+  de: string;
+  para: string;
+}
 
 export interface TrechoNaTela {
   /** Posição em `trechosDoDia`, a partir de 0. */
   n: number;
   /** Id do item a que o trecho chega: a linha fica logo antes dele. */
   antesDe: string;
-  aPe: boolean;
+  /** null: só a distância, ou só o link. */
+  modo: 'pe' | 'transporte' | null;
   texto: string;
   /** Para o leitor de tela. */
   rotulo: string;
@@ -20,6 +29,8 @@ export interface TrechoNaTela {
   link: string | null;
   /** A estimativa usou um ponto achado pelo nome e endereço: a tela deve o crédito ao OpenStreetMap. */
   usaAproximado: boolean;
+  /** null: não precisa de tempo de transporte, ou já tem a resposta. */
+  falta: TrechoAPedir | null;
 }
 
 interface Lado extends Parada {
@@ -42,28 +53,70 @@ function ladoDe(item: ItemDoDia, saindo: boolean): Lado {
   return { nome: titulo, ponto, texto, transporte: false, aproximado: pontoAproximado ?? null };
 }
 
+/**
+ * Sai de uma reserva que termina (ou, sem fim, começa) das 22h até antes das 5h. O tempo gravado é o das 10h: à noite pode
+ * não haver transporte.
+ */
+function saiDeNoite(item: ItemDoDia): boolean {
+  if (item.tipo === 'lugar') return false;
+  const { local } = item.reserva.fim ?? item.reserva.inicio;
+  if (diaTodo(local)) return false;
+  const hora = Number(local.slice(11, 13));
+  return hora >= 22 || hora < 5;
+}
+
 /** Os trechos do dia que têm o que mostrar. */
-export function trechosNaTela(itens: ItemDoDia[], hospedagens: Reserva[]): TrechoNaTela[] {
+export function trechosNaTela(
+  itens: ItemDoDia[],
+  hospedagens: Reserva[],
+  tempos: TemposDeTransporte = {},
+): TrechoNaTela[] {
   return trechosDoDia(itens, hospedagens).flatMap((trecho, i) => {
     const de = ladoDe(trecho.de, true);
     const para = ladoDe(trecho.para, false);
     const [pontoDe, pontoPara] = [de.ponto ?? de.aproximado, para.ponto ?? para.aproximado];
     if (pontoDe && pontoPara && coladas(pontoDe, pontoPara)) return [];
     const estimativa = pontoDe && pontoPara && estimar(pontoDe, pontoPara);
-    const aPe = estimativa?.modo === 'pe';
-    const link = linkEntre(de, para, aPe ? 'walking' : 'transit');
+
+    let modo: TrechoNaTela['modo'] = null;
+    let quanto: string | null = null;
+    let falta: TrechoAPedir | null = null;
+    if (estimativa?.modo === 'pe') {
+      modo = 'pe';
+      quanto = t.aPe(minutosNaTela(estimativa.min));
+    } else if (estimativa) {
+      quanto = t.distancia(kmNaTela(estimativa.km));
+      if (!saiDeNoite(trecho.de)) {
+        const chave = chaveDoTrecho(pontoDe!, pontoPara!);
+        const min = tempos[chave];
+        if (min === undefined) falta = { chave, de: idDoItem(trecho.de), para: idDoItem(trecho.para) };
+        else if (min !== null) {
+          const [transporte, aPe] = [minutosNaTela(min), minutosNaTela(estimativa.minPe)];
+          // Pelos números que a tela mostra: com os dois iguais, vale ir a pé.
+          modo = transporte < aPe ? 'transporte' : 'pe';
+          quanto = modo === 'pe' ? t.aPe(aPe) : t.transporte(transporte);
+        }
+      }
+    }
+
+    const link = linkEntre(de, para, modo === 'pe' ? 'walking' : 'transit');
     if (!estimativa && !link) return [];
-    const quanto =
-      estimativa &&
-      (estimativa.modo === 'pe' ? t.aPe(minutosNaTela(estimativa.min)) : t.distancia(kmNaTela(estimativa.km)));
     return {
       n: i,
       antesDe: idDoItem(trecho.para),
-      aPe,
+      modo,
       texto: quanto ?? t.verRota,
       rotulo: t.rotulo(de.nome, para.nome, quanto),
       link,
       usaAproximado: !!estimativa && (!de.ponto || !para.ponto),
+      falta,
     };
   });
+}
+
+/** Os tempos a pedir, na ordem: de hoje em diante e depois os dias passados. */
+export function trechosAPedir(dias: { dia: string; trechos: TrechoNaTela[] }[], hoje: string): TrechoAPedir[] {
+  return [...dias.filter((d) => d.dia >= hoje), ...dias.filter((d) => d.dia < hoje)].flatMap((d) =>
+    d.trechos.flatMap((x) => x.falta ?? []),
+  );
 }
