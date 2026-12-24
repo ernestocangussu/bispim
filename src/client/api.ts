@@ -427,8 +427,8 @@ export type TemposDeTransporte = Record<string, number | null>;
 
 export type RespostaDoTrecho =
   | { chave: string; minutos: number | null }
-  /** `trecho`: só este espera. `servico`: não adianta pedir outro agora. */
-  | { estado: 'aguarde'; motivo: 'trecho' | 'servico' };
+  /** `trecho`: só este espera. `falhou`: o pedido saiu agora e falhou. `servico`: não adianta pedir outro agora. */
+  | { estado: 'aguarde'; motivo: 'trecho' | 'falhou' | 'servico' };
 
 export const lerTrechos = (conta: string, id: string) => pedir<TemposDeTransporte>(conta, 'GET', `${rota(id)}/trechos`);
 /** `de` e `para`: ids de itens. Os pontos são os que o servidor tem: a `chave` da resposta diz quais. */

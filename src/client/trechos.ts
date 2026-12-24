@@ -3,7 +3,7 @@ import { diaTodo } from '../shared/reserva';
 import { regraDoLink, type Ponto } from '../shared/rota-maps';
 import { textos } from '../shared/textos';
 import { chaveDoTrecho, coladas, estimar, kmNaTela, linkEntre, minutosNaTela, type Parada } from '../shared/trecho';
-import type { Reserva, TemposDeTransporte } from './api';
+import type { Reserva, RespostaDoTrecho, TemposDeTransporte } from './api';
 import { idDoItem, trechosDoDia, type ItemDoDia } from './roteiro';
 
 const t = textos.roteiro.trecho;
@@ -119,4 +119,17 @@ export function trechosAPedir(dias: { dia: string; trechos: TrechoNaTela[] }[], 
   return [...dias.filter((d) => d.dia >= hoje), ...dias.filter((d) => d.dia < hoje)].flatMap((d) =>
     d.trechos.flatMap((x) => x.falta ?? []),
   );
+}
+
+const FALHAS_SEGUIDAS_MAX = 2;
+
+/**
+ * Depois de cada resposta (null: erro), as falhas seguidas até aqui, ou null para parar até a próxima abertura. Uma falha
+ * só pode ser do trecho; duas seguidas dizem que é o serviço.
+ */
+export function falhasDepoisDe(resposta: RespostaDoTrecho | null, falhas: number): number | null {
+  if (!resposta) return null;
+  if ('chave' in resposta) return 0;
+  if (resposta.motivo === 'trecho') return falhas;
+  return resposta.motivo === 'falhou' && falhas + 1 < FALHAS_SEGUIDAS_MAX ? falhas + 1 : null;
 }

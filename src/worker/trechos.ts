@@ -14,15 +14,16 @@ const ESPERA_MS = 12_000;
 /** Quanto a busca reserva o trecho: mais que a espera. */
 const RESERVA_MS = 20_000;
 const GUARDA_MS = 30 * 24 * 60 * 60 * 1000;
-/** Sem rota ou com falha: tenta de novo depois disto. */
-const OUTRA_VEZ_MS = 6 * 60 * 60 * 1000;
+/** Quanto esperar para pedir de novo o trecho sem rota e o que falhou. */
+const SEM_ROTA_MS = 6 * 60 * 60 * 1000;
+const FALHOU_MS = 60 * 60 * 1000;
 const APP = 'Bispim/1.0';
 
 const SOU_MEMBRO = `EXISTS (SELECT 1 FROM ${ACESSO})`;
 const QUEM = `SELECT 1 AS membro FROM ${ACESSO}`;
 /** A linha de `trecho` ainda vale. */
 const VALE = `em > ${AGORA} - CASE estado WHEN 'achou' THEN ${GUARDA_MS} WHEN 'buscando' THEN ${RESERVA_MS}
-  ELSE ${OUTRA_VEZ_MS} END`;
+  WHEN 'sem_rota' THEN ${SEM_ROTA_MS} ELSE ${FALHOU_MS} END`;
 const HOJE = `date('now')`;
 
 /** Os tempos gravados que ainda valem (null: não há rota), pela chave; null se a pessoa não é membro ativo. */
@@ -107,7 +108,7 @@ function configuracao(env: Env): Servico | null {
   return { base: base.replace(/\/+$/, ''), identificacao: `${APP} (+${contato})` };
 }
 
-/** Um pedido, com 12 s no máximo, contando a leitura do corpo. null em qualquer falha. */
+/** Um pedido, com 12 s no máximo, contando a leitura do corpo. null em qualquer falha; 'freado' no 429. */
 async function pedir({ base, identificacao }: Servico, parametros: Record<string, string>): Promise<unknown> {
   const controle = new AbortController();
   let relogio: ReturnType<typeof setTimeout> | null = null;
@@ -129,7 +130,7 @@ async function pedir({ base, identificacao }: Servico, parametros: Record<string
       void resposta.body?.cancel().catch(() => undefined);
       // Só o código: diz se o serviço está fora do ar ou freando o app (429).
       console.warn(`Tempo de transporte: o Transitous respondeu ${resposta.status}.`);
-      return null;
+      return resposta.status === 429 ? 'freado' : null;
     } catch {
       return null;
     }
@@ -141,7 +142,11 @@ async function pedir({ base, identificacao }: Servico, parametros: Record<string
   }
 }
 
-type Resultado = { estado: 'achou'; minutos: number } | { estado: 'sem_rota' | 'falhou'; minutos: null };
+type Resultado =
+  | { estado: 'achou'; minutos: number }
+  | { estado: 'sem_rota'; minutos: null }
+  /** `freado`: o serviço pediu para esperar (429). */
+  | { estado: 'falhou'; minutos: null; freado: boolean };
 
 async function consultar(servico: Servico, de: Ponto, para: Ponto): Promise<Resultado> {
   const pedida = dataDeReferencia(new Date().toISOString().slice(0, 10), de.lng);
@@ -158,7 +163,7 @@ async function consultar(servico: Servico, de: Ponto, para: Ponto): Promise<Resu
   });
   // Sem a lista, o formato é outro: não quer dizer que não há rota.
   if (!Array.isArray((resposta as { itineraries?: unknown } | null)?.itineraries))
-    return { estado: 'falhou', minutos: null };
+    return { estado: 'falhou', minutos: null, freado: resposta === 'freado' };
   const minutos = escolherViagem(resposta, pedida);
   return minutos === null ? { estado: 'sem_rota', minutos } : { estado: 'achou', minutos };
 }
@@ -167,10 +172,15 @@ async function consultar(servico: Servico, de: Ponto, para: Ponto): Promise<Resu
 
 export type RespostaDoTrecho =
   | { chave: string; minutos: number | null }
-  /** `trecho`: só este espera. `servico`: não adianta pedir outro agora. */
-  | { estado: 'aguarde'; motivo: 'trecho' | 'servico' };
+  /**
+   * `trecho`: só este espera, porque falhou há pouco. `falhou`: o pedido saiu agora e falhou. `servico`: não adianta pedir
+   * outro agora.
+   */
+  | { estado: 'aguarde'; motivo: Motivo };
 
-const aguarde = (motivo: 'trecho' | 'servico'): RespostaDoTrecho => ({ estado: 'aguarde', motivo });
+type Motivo = 'trecho' | 'falhou' | 'servico';
+
+const aguarde = (motivo: Motivo): RespostaDoTrecho => ({ estado: 'aguarde', motivo });
 
 /**
  * O tempo gravado ou, se falta, o do Transitous. Um pedido só, mesmo com duas pessoas juntas, e nunca mais que o teto do dia:
@@ -221,7 +231,8 @@ export async function tempoDoTrecho(
     return aguarde(linha?.estado === 'falhou' ? 'trecho' : 'servico');
   }
 
-  const { estado, minutos } = await consultar(servico, de, para);
+  const resultado = await consultar(servico, de, para);
+  const { estado, minutos } = resultado;
   // Se a vez venceu e outra pessoa reservou o trecho, `em` é outro, e a resposta atrasada não vale.
   await comando(
     db,
@@ -229,5 +240,6 @@ export async function tempoDoTrecho(
      WHERE viagem_id = ?1 AND chave = ?2 AND estado = 'buscando' AND em = ?5`,
     [viagemId, chave, estado, minutos, linha.em],
   ).run();
-  return estado === 'falhou' ? aguarde('servico') : { chave, minutos };
+  if (resultado.estado === 'falhou') return aguarde(resultado.freado ? 'servico' : 'falhou');
+  return { chave, minutos };
 }

@@ -2,7 +2,7 @@
 // mostra erro: sem o tempo, a tela fica com a distância.
 import { useEffect, useRef, useState } from 'react';
 import { lerTrechos, pedirTrecho, type TemposDeTransporte } from './api';
-import type { TrechoAPedir } from './trechos';
+import { falhasDepoisDe, type TrechoAPedir } from './trechos';
 import { useVivo } from './ui';
 import { useReleitura } from './useReleitura';
 
@@ -24,6 +24,8 @@ export function useTempos(conta: string, viagemId: string) {
   const faltam = useRef<TrechoAPedir[]>([]);
   // Os já pedidos nesta abertura, com qualquer resposta.
   const pedidos = useRef(new Set<string>());
+  // Falhas seguidas nesta abertura.
+  const falhas = useRef(0);
 
   async function esvaziar() {
     if (rodando.current) return;
@@ -38,25 +40,24 @@ export function useTempos(conta: string, viagemId: string) {
         const trecho = faltam.current.find((f) => !pedidos.current.has(f.chave));
         if (!trecho) return;
         pedidos.current.add(trecho.chave);
-        const pedido = pedirTrecho(conta, viagemId, trecho.de, trecho.para);
-        const fim = pedido.then(
-          () => undefined,
-          () => undefined,
-        );
-        emCurso = fim;
+        const abertura = leitura.current;
+        const pedido = pedirTrecho(conta, viagemId, trecho.de, trecho.para).catch(() => null);
+        emCurso = pedido;
         try {
           const r = await pedido;
           // De novo: o Roteiro pode ter sido reaberto no meio, e a lista, recomeçada.
           pedidos.current.add(trecho.chave);
           // Pela chave da resposta: se o ponto mudou no meio, é de outro trecho, e este fica sem tempo.
-          if ('chave' in r) setTempos((t) => ({ ...t, [r.chave]: r.minutos }));
-          else if (r.motivo !== 'trecho') pedindo.current = false;
+          if (r && 'chave' in r) setTempos((t) => ({ ...t, [r.chave]: r.minutos }));
+          // A resposta a um pedido de antes não conta nesta abertura.
+          if (abertura !== leitura.current) continue;
+          const seguidas = falhasDepoisDe(r, falhas.current);
+          if (seguidas === null) pedindo.current = false;
+          else falhas.current = seguidas;
         } finally {
-          if (emCurso === fim) emCurso = null;
+          if (emCurso === pedido) emCurso = null;
         }
       }
-    } catch {
-      pedindo.current = false;
     } finally {
       rodando.current = false;
     }
@@ -77,6 +78,7 @@ export function useTempos(conta: string, viagemId: string) {
     if (!lidos) return;
     setTempos(lidos);
     pedidos.current = new Set(Object.keys(lidos));
+    falhas.current = 0;
     pedindo.current = true;
     void esvaziar();
   }
