@@ -184,6 +184,92 @@ test('E3: reservas do mesmo tipo no mesmo dia: nenhuma some da conta', async ({ 
   expect(icones! + mais!).toBe(5);
 });
 
+// P445: o dia no meio de uma hospedagem (depois da entrada e antes da saída, pelas datas locais). Só o nome lido muda.
+const nomeDe = async (page: Page, d: number) =>
+  (await diaGeral(page, J(d)).getAttribute('aria-label')) ?? (await diaGeral(page, J(d)).innerText());
+/** Os títulos ditos como "hospedagem: {título}" no nome do dia, entre os da lista, um por vez que aparecem. */
+const hospedagensLidas = async (page: Page, d: number, titulos: string[]) => {
+  const nome = await nomeDe(page, d);
+  const lidas = titulos.flatMap((x) =>
+    Array<string>(nome.split(new RegExp(`hospedagem: ${x}`, 'i')).length - 1).fill(x),
+  );
+  // Nenhuma a mais, com título fora da lista.
+  expect(nome.match(/hospedagem: /gi)?.length ?? 0, `${d}: "${nome}"`).toBe(lidas.length);
+  return lidas;
+};
+const HOTEL = 'Hotel Exemplo';
+
+test('E3 (P445): dia no meio de uma hospedagem, sem mais nada: o nome diz a hospedagem, e não "nada marcado"; na tela, nada muda', async ({
+  page,
+}) => {
+  await abrirGeral(page);
+  for (const [d, semana, extenso] of [
+    [13, 'dom', 'domingo, 13 de junho'],
+    [14, 'seg', 'segunda-feira, 14 de junho'],
+  ] as const) {
+    await expect(diaGeral(page, J(d))).toHaveText(new RegExp(`^${semana}\\s*${d}$`));
+    await expect(diaGeral(page, J(d)).locator('svg'), `${d}: ícones`).toHaveCount(0);
+    await expect(diaGeral(page, J(d))).toHaveAccessibleName(new RegExp(`^${extenso}.*hospedagem: ${HOTEL}`, 'i'));
+    await expect(diaGeral(page, J(d))).not.toHaveAccessibleName(/nada marcado/i);
+    expect(await hospedagensLidas(page, d, [HOTEL])).toEqual([HOTEL]);
+  }
+});
+
+test('E3 (P445): dia do meio com reservas ou lugar: o nome diz os dois; os ícones e o "+n" não mudam', async ({
+  page,
+}) => {
+  await abrirGeral(page, { mais: (m) => void m.lugarPorId('farol')!.dias.push(J(14)) });
+  for (const [d, texto, icones, diz] of [
+    [14, /^seg\s*14\s*1$/, 1, [/1 lugar\b/]],
+    [15, /^ter\s*15\s*1$/, 3, [/hoje/, /2 reservas/, /1 lugar\b/]],
+    [16, /^qua\s*16$/, 2, [/2 reservas/]],
+    [17, /^qui\s*17\s*\+2\s*2$/, 3, [/4 reservas/, /2 lugares/]],
+  ] as const) {
+    await expect(diaGeral(page, J(d))).toHaveText(texto);
+    await expect(diaGeral(page, J(d)).locator('svg'), `${d}: ícones`).toHaveCount(icones);
+    for (const x of diz) await expect(diaGeral(page, J(d))).toHaveAccessibleName(x);
+    await expect(diaGeral(page, J(d))).not.toHaveAccessibleName(/nada marcado/i);
+    expect(await hospedagensLidas(page, d, [HOTEL]), `${d}`).toEqual([HOTEL]);
+  }
+});
+
+test('E3 (P445): duas hospedagens no mesmo dia: uma vez cada; no dia em que a segunda entra ou sai, só a primeira', async ({
+  page,
+}) => {
+  await abrirGeral(page, {
+    mais: (m, v) => void reservar(m, v)('casa', 'hospedagem', 'Casa Azul', `${J(13)}T15:00`, `${J(16)}T11:00`),
+  });
+  const lidas = (d: number) => hospedagensLidas(page, d, [HOTEL, 'Casa Azul']);
+  for (const d of [14, 15]) expect(await lidas(d), `${d}`).toEqual([HOTEL, 'Casa Azul']);
+  for (const d of [13, 16]) expect(await lidas(d), `${d}`).toEqual([HOTEL]);
+  await expect(diaGeral(page, J(13))).toHaveAccessibleName(/1 reserva\b/);
+  await expect(diaGeral(page, J(14)).locator('svg')).toHaveCount(0);
+});
+
+test('E3 (P445): o dia do meio sai das datas locais da hospedagem, e não das do computador', async ({ page }) => {
+  // Em São Paulo, a entrada é ainda no dia 18 e a saída, no dia 20.
+  await abrirGeral(page, {
+    mais: (m, v) =>
+      void reservar(m, v)('longe', 'hospedagem', 'Casa Longe', `${J(19)}T08:00`, `${J(21)}T10:00`, {
+        fuso: 'Pacific/Auckland',
+      }),
+  });
+  expect(await hospedagensLidas(page, 20, ['Casa Longe'])).toEqual(['Casa Longe']);
+  for (const d of [19, 21]) expect(await hospedagensLidas(page, d, ['Casa Longe']), `${d}`).toEqual([]);
+});
+
+test('E3 (P445): na entrada, na saída e depois de uma hospedagem sem fim, o nome não diz a mais; dia livre continua "nada marcado"', async ({
+  page,
+}) => {
+  await abrirGeral(page, {
+    mais: (m, v) => void reservar(m, v)('semfim', 'hospedagem', 'Pousada', `${J(19)}T15:00`),
+  });
+  // 12: entrada do hotel; 18: saída; 19: entrada na pousada sem fim; 20 e 21: livres.
+  for (const d of [12, 18, 19, 20, 21]) expect(await hospedagensLidas(page, d, [HOTEL, 'Pousada']), `${d}`).toEqual([]);
+  for (const d of [12, 19]) await expect(diaGeral(page, J(d))).toHaveAccessibleName(/1 reserva\b/);
+  for (const d of [20, 21]) await expect(diaGeral(page, J(d))).toHaveAccessibleName(/nada marcado/i);
+});
+
 test('B6: mais de 60 dias: a faixa mostra só os dias com algo, e hoje; as noites são contadas em todos', async ({
   page,
 }) => {
