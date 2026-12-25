@@ -14,6 +14,7 @@ import {
   textoDoHorario,
   type Periodo,
 } from './lugares';
+import { NotaDoLugar } from './NotaDoLugar';
 import { caminhoDaSecao } from './rota';
 import { Link } from './ui';
 
@@ -50,6 +51,7 @@ export function LinhaDoLugar({ lugar: l, dia }: { lugar: Lugar; dia: string | nu
         <ComoChegar
           reserva={{ tipo: 'atracao', titulo: l.nome, origem: l.nome, ponto: l.ponto, lugarMaps: l.lugarMaps }}
         />
+        <NotaDoLugar lugar={l} dia={dia} />
       </div>
     </li>
   );

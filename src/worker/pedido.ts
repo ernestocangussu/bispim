@@ -47,9 +47,18 @@ export function depois(c: Context<ComSessao>, tarefa: Promise<unknown>): void {
 
 /** Corpo JSON, se for um objeto e couber no limite (em caracteres); null se não. */
 export async function lerCorpo(req: Request, max = 1000): Promise<Record<string, unknown> | null> {
+  const texto = await lerTextoDoCorpo(req, max);
+  return texto === null ? null : lerObjeto(texto);
+}
+
+/** O corpo como veio; null se passa do limite. */
+async function lerTextoDoCorpo(req: Request, max: number): Promise<string | null> {
   if (Number(req.headers.get('content-length')) > max) return null;
   const texto = await req.text();
-  if (texto.length > max) return null;
+  return texto.length > max ? null : texto;
+}
+
+function lerObjeto(texto: string): Record<string, unknown> | null {
   try {
     const valor: unknown = JSON.parse(texto);
     return typeof valor === 'object' && valor !== null && !Array.isArray(valor)
@@ -69,7 +78,21 @@ export async function lerCampos<Campo extends string>(
   campos: readonly Campo[],
   max = CORPO_COM_NOME_MAX,
 ): Promise<Partial<Record<Campo, unknown>> | null> {
-  const corpo = await lerCorpo(req, max);
+  return soCampos(await lerCorpo(req, max), campos);
+}
+
+/** Como `lerCampos`, para o pedido que pode vir sem corpo: aí, undefined. */
+export async function lerCamposSeHouver<Campo extends string>(
+  req: Request,
+  campos: readonly Campo[],
+  max = CORPO_COM_NOME_MAX,
+): Promise<Partial<Record<Campo, unknown>> | null | undefined> {
+  const texto = await lerTextoDoCorpo(req, max);
+  if (texto === '') return undefined;
+  return soCampos(texto === null ? null : lerObjeto(texto), campos);
+}
+
+function soCampos<Campo extends string>(corpo: Record<string, unknown> | null, campos: readonly Campo[]) {
   if (!corpo || !Object.keys(corpo).every((c) => (campos as readonly string[]).includes(c))) return null;
   return corpo as Partial<Record<Campo, unknown>>;
 }

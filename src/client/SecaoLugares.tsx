@@ -7,6 +7,7 @@ import {
   ErroApi,
   ErroRespostaPerdida,
   excluirLugar,
+  gravarNota,
   listarLugares,
   mensagemDe,
   type DadosLugar,
@@ -17,12 +18,14 @@ import { Camada, Confirmacao } from './camadas';
 import { ComoChegar } from './ComoChegar';
 import { CreditoOsm } from './CreditoOsm';
 import { diaEMesCurto } from './datas';
+import { DialogoNota, type FimDaNota } from './DialogoNota';
 import { EscolhaDeDias, type AcoesDosDias } from './EscolhaDeDias';
 import { conferirNomeDoLugar, FormLugar } from './FormLugar';
 import { HorarioDoLugar } from './HorarioDoLugar';
 import { tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar } from './icones';
 import { algumHorario, blocoDe, foraDaViagem, horarioDoLugar, lugaresPorDia, ondeEsta } from './lugares';
+import { NotaDoLugar } from './NotaDoLugar';
 import { Botao, BotaoRedondo, Campo, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
 import { useSalvamento } from './useSalvamento';
@@ -45,6 +48,7 @@ type Pedido =
   | { tipo: 'excluir'; lugar: Lugar; bloco: string }
   | { tipo: 'dias'; lugar: Lugar; bloco: string; dias: string[] }
   | { tipo: 'nome'; lugar: Lugar; bloco: string; nome: string }
+  | { tipo: 'nota'; lugar: Lugar; bloco: string }
   | null;
 
 const botaoDosDias = (id: string, bloco: string) => `escolher-dias-${id}-${bloco}`;
@@ -53,7 +57,8 @@ const mesmosDias = (a: string[], b: string[]) => a.join() === b.join();
 
 /**
  * Seção "Lugares" da viagem aberta no computador (F10): adicionar pelo link do Google Maps, escolher os dias, renomear e
- * excluir. Quem não pode fazer uma ação não vê o botão dela; a proteção de verdade é o servidor.
+ * excluir; e a nota, que qualquer membro escreve (PR 6). Quem não pode fazer uma ação não vê o botão dela; a proteção de
+ * verdade é o servidor.
  */
 export function SecaoLugares(props: Props) {
   const { viagemId, conta, viagem, relerViagem } = props;
@@ -109,7 +114,13 @@ export function SecaoLugares(props: Props) {
     acao: () => Promise<unknown>,
     conferir: (lida: Lugar[]) => boolean,
     /** O lugar mudado, ou a mensagem quando a resposta de um lugar novo se perde e ele não foi gravado. */
-    alvo: { lugarId: string } | { semResposta: (lida: Lugar[]) => string },
+    alvo:
+      | {
+          lugarId: string;
+          /** O diálogo fica aberto se o lugar sumiu, e ele mesmo diz. */
+          fica?: boolean;
+        }
+      | { semResposta: (lida: Lugar[]) => string },
     /** O nome da escrita, se der para sair da tela antes do fim dela. */
     oQue?: string,
   ): Promise<'ok' | 'fim' | ErroApi> {
@@ -134,7 +145,7 @@ export function SecaoLugares(props: Props) {
       if (!lida) erro(perdida ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
       else if ('semResposta' in alvo) erro(perdida ? alvo.semResposta(lida) : mensagemDe(e));
       else if (lida.some((l) => l.id === alvo.lugarId)) erro(mensagemDe(e));
-      else {
+      else if (!alvo.fica) {
         setPedido(null);
         focoAoTerminar.current = [titulo];
         erro(t.naoExiste);
@@ -284,12 +295,62 @@ export function SecaoLugares(props: Props) {
     });
   }
 
+  function salvarNota(
+    { lugar, bloco }: Extract<Pedido, { tipo: 'nota' }>,
+    nota: string | null,
+    antes: string | null,
+    responder: (fim: FimDaNota) => void,
+  ): Promise<void> {
+    return rodar(async () => {
+      limparMensagens();
+      const resultado = await escrever(
+        () => gravarNota(conta, viagemId, lugar.id, nota, antes),
+        (lida) => lida.some((l) => l.id === lugar.id && (l.nota ?? null) === nota),
+        { lugarId: lugar.id, fica: true },
+      );
+      if (resultado === 'fim') return;
+      if (resultado !== 'ok') {
+        const { codigo } = resultado;
+        if (codigo === 'nota_mudou') {
+          responder({ atual: resultado.nota });
+          // A lista por baixo também estava velha.
+          await lerLugares();
+        } else if (codigo === 'nota_longa' || codigo === 'nota_invalida') {
+          responder({ noCampo: mensagemDe(resultado) });
+        } else erro(mensagemDe(resultado));
+        return;
+      }
+      responder('salva');
+      await terminar(nota === null ? t.nota.apagada : t.nota.salva);
+      if (!vivo.current) return;
+      setPedido(null);
+      focoAoTerminar.current = [seletorDe(botaoDoMenu(lugar.id, bloco)), titulo];
+    });
+  }
+
+  /** A nota foi escrita ou trocada depois de a confirmação abrir: nada foi apagado, e ela volta com a nota de agora. */
+  async function confirmarDeNovo(lugar: Lugar, nota: string | null) {
+    const lida = await lerLugares();
+    if (!vivo.current) return;
+    const agora = lida ? lida.find((l) => l.id === lugar.id) : { ...lugar, nota };
+    if (!agora) {
+      setPedido(null);
+      focoAoTerminar.current = [titulo];
+      erro(t.naoExiste);
+      return;
+    }
+    setPedido((p) => (p?.tipo === 'excluir' ? { ...p, lugar: agora } : p));
+    // Como ao abrir: o foco sai de Excluir.
+    focoAoTerminar.current = [seletorDe('cancelar')];
+    erro(t.nota.mudouAntesDeExcluir);
+  }
+
   function excluir(lugar: Lugar) {
     void rodar(async () => {
       erro(null);
       aviso(null);
       const resultado = await escrever(
-        () => excluirLugar(conta, viagemId, lugar.id),
+        () => excluirLugar(conta, viagemId, lugar.id, lugar.nota ?? null),
         (lida) => !lida.some((l) => l.id === lugar.id),
         { lugarId: lugar.id },
       );
@@ -303,7 +364,8 @@ export function SecaoLugares(props: Props) {
           setPedido(null);
           focoAoTerminar.current = [titulo];
           erro(agora && agora.dias.length > 0 ? t.jaTemDia : mensagemDe(resultado));
-        } else erro(mensagemDe(resultado));
+        } else if (resultado.codigo === 'nota_mudou') await confirmarDeNovo(lugar, resultado.nota);
+        else erro(mensagemDe(resultado));
         return;
       }
       setPedido(null);
@@ -371,6 +433,7 @@ export function SecaoLugares(props: Props) {
               {t.adicionadoPor(criadoPor.ativo ? criadoPor.nome : textos.reservas.exMembro(criadoPor.nome))}
             </p>
           </div>
+          <NotaDoLugar lugar={l} dia={dia} />
           <div className="acoes">
             <ComoChegar
               reserva={{ tipo: 'atracao', titulo: l.nome, origem: l.nome, ponto: l.ponto, lugarMaps: l.lugarMaps }}
@@ -400,17 +463,15 @@ export function SecaoLugares(props: Props) {
                 {t.escolherDias}
               </Botao>
             )}
-            {(l.podeEditar || l.podeExcluir) && (
-              <BotaoRedondo
-                rotulo={t.opcoesDe(l.nome)}
-                data-testid={botaoDoMenu(l.id, bloco)}
-                aria-haspopup="dialog"
-                aria-disabled={ocupado || undefined}
-                onClick={() => !ocupado && abrir({ tipo: 'menu', lugar: l, bloco })}
-              >
-                <Icone nome="ellipsis" />
-              </BotaoRedondo>
-            )}
+            <BotaoRedondo
+              rotulo={t.opcoesDe(l.nome)}
+              data-testid={botaoDoMenu(l.id, bloco)}
+              aria-haspopup="dialog"
+              aria-disabled={ocupado || undefined}
+              onClick={() => !ocupado && abrir({ tipo: 'menu', lugar: l, bloco })}
+            >
+              <Icone nome="ellipsis" />
+            </BotaoRedondo>
           </div>
         </div>
       </li>
@@ -507,6 +568,9 @@ export function SecaoLugares(props: Props) {
 
   function camadaDe(p: NonNullable<Pedido>) {
     const { lugar, bloco } = p;
+    // A releitura pode ter trazido outra nota, outros dias ou o horário.
+    const relido = lista?.find((l) => l.id === lugar.id);
+    const atual = relido ?? lugar;
     if (p.tipo === 'menu') {
       return (
         <Camada
@@ -516,6 +580,10 @@ export function SecaoLugares(props: Props) {
           ancora={botaoDoMenu(lugar.id, bloco)}
           aoFechar={fechar}
         >
+          <button type="button" data-testid="editar-nota" onClick={() => abrir({ tipo: 'nota', lugar: atual, bloco })}>
+            <Icone nome="file-text" />
+            {atual.nota ? t.nota.editar : t.nota.escrever}
+          </button>
           {lugar.podeEditar && (
             <button
               type="button"
@@ -531,7 +599,7 @@ export function SecaoLugares(props: Props) {
               type="button"
               data-testid="excluir-lugar"
               className="menu-perigo"
-              onClick={() => abrir({ tipo: 'excluir', lugar, bloco })}
+              onClick={() => abrir({ tipo: 'excluir', lugar: atual, bloco })}
             >
               <Icone nome="trash-2" />
               {t.excluir}
@@ -540,11 +608,33 @@ export function SecaoLugares(props: Props) {
         </Camada>
       );
     }
+    if (p.tipo === 'nota') {
+      return (
+        <DialogoNota
+          lugar={lugar}
+          sumiu={lista !== null && !relido}
+          ocupado={ocupado}
+          // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
+          continuaEm={(destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId}
+          aoSalvar={(nota, antes, responder) => salvarNota(p, nota, antes, responder)}
+          aoFechar={fechar}
+          aoLimparErro={() => erro(null)}
+        />
+      );
+    }
     if (p.tipo === 'excluir') {
+      const efeito = lugar.dias.length > 1 ? t.efeitoExcluirDosDias(ondeEsta(lugar.dias)) : t.efeitoExcluir;
       return (
         <Confirmacao
           titulo={t.confirmarExcluir(lugar.nome)}
-          texto={lugar.dias.length > 1 ? t.efeitoExcluirDosDias(ondeEsta(lugar.dias)) : t.efeitoExcluir}
+          texto={lugar.nota ? `${efeito} ${t.nota.tambemApagada}` : efeito}
+          extra={
+            lugar.nota && (
+              <p data-testid="nota-a-apagar" className="nota-lugar nota-citada">
+                {lugar.nota}
+              </p>
+            )
+          }
           rotulo={t.botaoExcluir}
           ocupado={ocupado}
           aoConfirmar={() => excluir(lugar)}
@@ -576,8 +666,6 @@ export function SecaoLugares(props: Props) {
         </Camada>
       );
     }
-    // A releitura pode ter trazido outros dias, ou o horário.
-    const atual = lista?.find((l) => l.id === lugar.id) ?? lugar;
     return (
       <Camada
         tipo="folha"

@@ -150,6 +150,11 @@ export const textos = {
     ordem_mudou:
       'A ordem deste dia mudou em outro lugar, e os movimentos ainda não gravados foram desfeitos. A tela mostra a ordem de agora: confira antes de mover de novo.',
     limite_de_lugares: 'A viagem já tem o máximo de 300 lugares.',
+    nota_longa: 'A nota pode ter no máximo 1.000 caracteres.',
+    nota_invalida: 'A nota tem um caractere que não é aceito.',
+    nota_mudou: 'Outra pessoa mudou a nota deste lugar.',
+    limite_de_notas:
+      'As notas desta viagem já somam o máximo de 60.000 caracteres. Encurte esta ou outra nota e salve de novo.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
     espaco_da_viagem: 'Os arquivos desta viagem já ocupam o máximo de 200 MB. Apague algum para enviar outro.',
@@ -661,6 +666,29 @@ export const textos = {
     salvarDias: 'Salvar dias',
     dialogoNome: 'Renomear lugar',
     salvarNome: 'Salvar nome',
+    nota: {
+      escrever: 'Escrever nota',
+      editar: 'Editar nota',
+      dialogo: (nome: string) => `Nota de ${nome}`,
+      campo: 'Nota, que todos da viagem veem',
+      salvar: 'Salvar nota',
+      restam: (n: number) =>
+        n < 0
+          ? `${-n} ${n === -1 ? 'caractere' : 'caracteres'} acima do limite`
+          : n === 1
+            ? 'Resta 1 caractere'
+            : `Restam ${n} caracteres`,
+      muitoLonga: 'Texto muito acima do limite',
+      salva: 'Nota salva.',
+      apagada: 'Nota apagada.',
+      // Onde está o texto que ainda não foi salvo.
+      onde: (nome: string) => `na nota de ${nome}`,
+      mudaram: 'Outra pessoa mudou esta nota. Junte os textos, ou salve para ficar só o seu.',
+      apagaram: 'Outra pessoa apagou esta nota. Salve para pôr o seu texto.',
+      lugarSumiu: 'Este lugar não existe mais. Copie o seu texto, se quiser guardá-lo.',
+      tambemApagada: 'A nota dele também será apagada.',
+      mudouAntesDeExcluir: 'A nota deste lugar mudou, e nada foi excluído. Confira e confirme de novo.',
+    },
   },
   nomes: {
     seuNome: (nome: string) => `Seu nome: ${nome}`,

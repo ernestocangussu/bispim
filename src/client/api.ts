@@ -69,6 +69,8 @@ export class ErroApi extends Error {
     mensagem: string,
     readonly status: number,
     readonly codigo: string | null = null,
+    /** Só no 409 `nota_mudou` (F10, PR 6): a nota de agora; null, se foi apagada. */
+    readonly nota: string | null = null,
   ) {
     super(mensagem);
   }
@@ -157,6 +159,7 @@ function lerCorpoErro(texto: string): CorpoErro {
 interface CorpoErro {
   erro?: unknown;
   mensagem?: unknown;
+  nota?: unknown;
 }
 
 /** O erro de uma resposta que não é 2xx, avisando a tela da sessão perdida (401) ou da conta trocada (409). */
@@ -168,7 +171,12 @@ function erroDoStatus(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTel
     corpoErro.erro === 'nome_invalido' && typeof corpoErro.mensagem === 'string'
       ? corpoErro.mensagem
       : mensagemDoCodigo(corpoErro.erro);
-  return new ErroApi(mensagem, status, typeof corpoErro.erro === 'string' ? corpoErro.erro : null);
+  return new ErroApi(
+    mensagem,
+    status,
+    typeof corpoErro.erro === 'string' ? corpoErro.erro : null,
+    typeof corpoErro.nota === 'string' ? corpoErro.nota : null,
+  );
 }
 
 async function erroDaResposta(resposta: Response, ouvinte: SessaoNaTela | null): Promise<ErroApi> {
@@ -386,6 +394,8 @@ export interface Lugar {
   tipoLugar?: TipoLugar | null;
   /** `opening_hours` do OpenStreetMap, como veio (F10, PR 4). Quem lê é `horarioDoLugar`. */
   horario?: string | null;
+  /** Uma por lugar, do grupo todo (F10, PR 6). Opcional, como os de cima. */
+  nota?: string | null;
   /** AAAA-MM-DD, em ordem. Vazio: "Para visitar". */
   dias: string[];
   criadoPor: PessoaReserva;
@@ -408,8 +418,15 @@ export const criarLugar = (conta: string, id: string, dados: DadosLugar) =>
 /** `dias` é a lista inteira: repetir o pedido dá o mesmo resultado. */
 export const editarLugar = (conta: string, id: string, lugarId: string, dados: Partial<Pick<Lugar, 'nome' | 'dias'>>) =>
   pedir<{ ok: true }>(conta, 'PATCH', rotaLugar(id, lugarId), dados);
-export const excluirLugar = (conta: string, id: string, lugarId: string) =>
-  pedir<void>(conta, 'DELETE', rotaLugar(id, lugarId));
+/**
+ * `antes`: a nota que a pessoa viu. Se a gravada é outra, a API responde 409 `nota_mudou`, com ela, a não ser que já seja
+ * igual à nova: repetir o pedido dá o mesmo resultado.
+ */
+export const gravarNota = (conta: string, id: string, lugarId: string, nota: string | null, antes: string | null) =>
+  pedir<{ nota: string | null }>(conta, 'PUT', `${rotaLugar(id, lugarId)}/nota`, { nota: nota ?? '', antes });
+/** `nota`: a que a confirmação mostrou. Se a gravada é outra, 409 `nota_mudou`, e nada é apagado. */
+export const excluirLugar = (conta: string, id: string, lugarId: string, nota: string | null) =>
+  pedir<void>(conta, 'DELETE', rotaLugar(id, lugarId), { nota });
 
 // ---- Ordem do dia no Roteiro (F12) ----
 

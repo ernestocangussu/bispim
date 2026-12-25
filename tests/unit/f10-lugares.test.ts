@@ -100,6 +100,8 @@ describe('Banco: migração 0009', () => {
       c('maps_link', 'text'),
       c('maps_lugar', 'text', 0),
       c('nome', 'text'),
+      // PR 6 (0015): a nota do lugar, nula quando não há.
+      c('nota', 'text', 0),
       // PR 3 (0010): o ponto aproximado e o tipo achados pela busca.
       c('osm_em', 'integer', 0),
       c('osm_estado', 'text', 0),
@@ -154,6 +156,8 @@ describe('C1 a C4: adicionar', () => {
       tipoLugar: null,
       // PR 4: nulo até a ficha chegar.
       horario: null,
+      // PR 6: nula até alguém escrever.
+      nota: null,
       dias: [],
       criadoPor: { id: c.criador.id, nome: 'Criador', ativo: true },
       podeEditar: true,

@@ -1,0 +1,1 @@
+ALTER TABLE `lugar` ADD `nota` text;

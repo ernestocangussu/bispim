@@ -800,6 +800,25 @@
     /* Da altura da linha do texto. */
     height: 1.3em;
   }
+  /* A nota do lugar (F10): inteira, com as quebras de linha de quem escreveu. */
+  .nota-lugar {
+    color: var(--ink);
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+  }
+  .nota-citada {
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.875rem;
+    background: var(--card2);
+  }
+  .nota-restam:empty {
+    display: none;
+  }
+  .nota-restam {
+    margin: 0.25rem 0.25rem 0;
+    font-variant-numeric: tabular-nums;
+  }
   .lugar-fechado,
   .dia-fechado {
     color: var(--verm);
@@ -1669,6 +1688,12 @@
   }
   .lugar-e-rota > .acoes {
     padding-block: 0.4375rem;
+  }
+  /* Embaixo do nome e dos botões, fora do link. */
+  .lugar-e-rota > .nota-lugar {
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0 0.25rem 0.75rem 0;
   }
   .linha-lugar .bt {
     padding-inline: 0.75rem;

@@ -26,6 +26,8 @@ export interface LugarSim {
   tipoLugar: TipoSim | null;
   /** PR 4: o horário cru, como veio da ficha. */
   horario: string | null;
+  /** PR 6: a nota do lugar. */
+  nota: string | null;
 }
 export type TipoSim = 'museu' | 'restaurante' | 'cafe' | 'loja' | 'hotel' | 'parque' | 'atracao';
 export const TIPOS_LUGAR: TipoSim[] = ['museu', 'restaurante', 'cafe', 'loja', 'hotel', 'parque', 'atracao'];
@@ -46,6 +48,19 @@ export function chaveSim(link: string, lido: LidoDoLink): string {
   const id = [daBarra, doCompartilhar].find((x) => x && x !== '0x0:0x0');
   return id?.toLowerCase() ?? `${lido.ponto!.lat.toFixed(5)},${lido.ponto!.lng.toFixed(5)}`;
 }
+/** PR 6: a nota pela spec: sem \r e sem espaços nas pontas, até 1.000 caracteres e 5.000 unidades; nunca corta. */
+export const NOTA_MAX = 1000;
+export const SOMA_NOTAS_MAX = 60_000;
+function notaSim(bruto: string): { nota: string | null } | { problema: string } {
+  if (bruto.includes('\0')) return { problema: 'nota_invalida' };
+  const t = bruto.replace(/\r\n?/g, '\n').trim();
+  const n = [...new Intl.Segmenter('pt', { granularity: 'grapheme' }).segment(t)].length;
+  if (n > NOTA_MAX || t.length > 5000) return { problema: 'nota_longa' };
+  return { nota: t || null };
+}
+/** O tamanho como o banco conta: pontos de código. */
+const tamanho = (nota: string | null) => [...(nota ?? '')].length;
+const textoOuNull = (x: unknown): x is string | null => x === null || typeof x === 'string';
 const existe = (d: unknown): d is string =>
   typeof d === 'string' &&
   /^\d{4}-\d{2}-\d{2}$/.test(d) &&
@@ -71,6 +86,7 @@ export class MundoF10 extends MundoF03 {
       tipoLugar?: TipoSim;
       pontoAproximado?: { lat: number; lng: number };
       horario?: string;
+      nota?: string;
     } = {},
   ) {
     const mapsLink = o.mapsLink ?? barra(`0x${(this.lugares.length + 0x100).toString(16)}:0x9`);
@@ -87,6 +103,7 @@ export class MundoF10 extends MundoF03 {
       pontoAproximado: o.pontoAproximado ?? null,
       tipoLugar: o.tipoLugar ?? null,
       horario: o.horario ?? null,
+      nota: o.nota ?? null,
     };
     this.lugares.push(l);
     return l;
@@ -122,6 +139,28 @@ export class MundoF10 extends MundoF03 {
     return { status: 200, json: { ok: true, rev: c.rev + 1 } };
   }
 
+  /** PR 6: gravar a nota de um lugar: 400, 404, nota_mudou, limite_de_notas. */
+  private responderNota(viagemId: string, lugarId: string, corpo: unknown): Resp {
+    if (!this.eu) return erro(401, 'sem_sessao');
+    const c = corpo as { nota: string; antes: string | null };
+    if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
+    if (JSON.stringify(c).length > 80_000 || Object.keys(c).sort().join() !== 'antes,nota')
+      return erro(400, 'corpo_invalido');
+    if (typeof c.nota !== 'string' || !textoOuNull(c.antes)) return erro(400, 'corpo_invalido');
+    const nova = notaSim(c.nota);
+    if ('problema' in nova) return erro(400, nova.problema);
+    const v = this.viagemPorId(viagemId);
+    const l = this.lugares.find((x) => x.id === lugarId && x.viagemId === viagemId);
+    if (!v || !v.ativos.includes(this.eu.id) || !l) return ERRO_404;
+    if (l.nota === nova.nota) return { status: 200, json: nova };
+    if (l.nota !== c.antes) return { status: 409, json: { erro: 'nota_mudou', nota: l.nota } };
+    const cresce = tamanho(nova.nota) - tamanho(l.nota);
+    const soma = this.lugares.filter((x) => x.viagemId === viagemId).reduce((n, x) => n + tamanho(x.nota), 0);
+    if (cresce > 0 && soma + cresce > SOMA_NOTAS_MAX) return erro(409, 'limite_de_notas');
+    l.nota = nova.nota;
+    return { status: 200, json: nova };
+  }
+
   override responder(metodo: string, caminho: string, corpo: unknown, req?: Request): Resp {
     if (caminho === '/api/maps/link-longo' && this.eu) {
       const link = this.links[String((corpo as { link?: unknown } | null)?.link).trim()];
@@ -129,6 +168,8 @@ export class MundoF10 extends MundoF03 {
     }
     const o = /^\/api\/viagens\/([^/]+)\/ordem(?:\/([^/]+))?$/.exec(caminho);
     if (o && (o[2] ? metodo === 'PUT' : metodo === 'GET')) return this.responderOrdem(o[1]!, o[2], corpo);
+    const n = /^\/api\/viagens\/([^/]+)\/lugares\/([^/]+)\/nota$/.exec(caminho);
+    if (n && metodo === 'PUT') return this.responderNota(n[1]!, n[2]!, corpo);
     const m = /^\/api\/viagens\/([^/]+)\/lugares(?:\/([^/]+))?$/.exec(caminho);
     if (!m) return super.responder(metodo, caminho, corpo, req);
     const eu = this.eu;
@@ -160,6 +201,10 @@ export class MundoF10 extends MundoF03 {
       if (dias.length > 60 || !dias.every(existe) || new Set(dias).size !== dias.length)
         return erro(400, 'dia_invalido');
     }
+    // PR 6: o corpo do DELETE é opcional; se vem, é {nota}.
+    const comNota = metodo === 'DELETE' && corpo !== null && corpo !== undefined;
+    if (comNota && (typeof c !== 'object' || Object.keys(c).join() !== 'nota' || !textoOuNull(c.nota)))
+      return erro(400, 'corpo_invalido');
 
     const v = this.viagemPorId(viagemId!);
     if (!v || !v.ativos.includes(eu.id)) return ERRO_404;
@@ -182,6 +227,7 @@ export class MundoF10 extends MundoF03 {
             pontoAproximado: l.pontoAproximado,
             tipoLugar: l.tipoLugar,
             horario: l.horario,
+            nota: l.nota,
             dias: l.dias,
             criadoPor: {
               id: l.criadoPor,
@@ -206,6 +252,7 @@ export class MundoF10 extends MundoF03 {
     if (!l || (metodo !== 'PATCH' && metodo !== 'DELETE')) return ERRO_404;
     if (metodo === 'DELETE') {
       if (!podeExcluir(l)) return erro(403, 'sem_permissao');
+      if (comNota && c.nota !== l.nota) return { status: 409, json: { erro: 'nota_mudou', nota: l.nota } };
       this.lugares = this.lugares.filter((x) => x !== l);
       return { status: 204 };
     }
@@ -246,7 +293,9 @@ export const APAGAR = /^DELETE \/api\/viagens\/[^/]+\/lugares\/[^/]+$/;
 /** F12: ler as ordens e gravar a de um dia. */
 export const LER_ORDEM = /^GET \/api\/viagens\/[^/]+\/ordem$/;
 export const GRAVAR_ORDEM = /^PUT \/api\/viagens\/[^/]+\/ordem\/[^/]+$/;
-export const ESCRITA = /^(POST|PATCH|DELETE) \/api\/viagens\/[^/]+\/lugares/;
+/** PR 6: gravar a nota de um lugar. */
+export const GRAVAR_NOTA = /^PUT \/api\/viagens\/[^/]+\/lugares\/[^/]+\/nota$/;
+export const ESCRITA = /^(POST|PATCH|DELETE|PUT) \/api\/viagens\/[^/]+\/lugares/;
 
 // ---------- Cena ----------
 
@@ -320,6 +369,12 @@ export async function abrirMenu(page: Page, id: string, b: string) {
   await page.getByTestId(`opcoes-lugar-${id}-${b}`).click();
   await expect(page.getByTestId('menu')).toBeVisible();
 }
+/** O que o menu aberto oferece. */
+export const itensDoMenu = (page: Page) =>
+  page
+    .getByTestId('menu')
+    .locator('button, a, [role="menuitem"]')
+    .evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.testid ?? e.outerHTML));
 export const semCamada = (page: Page) => expect(page.locator('dialog[open]')).toHaveCount(0);
 
 // ---------- Teclado ----------

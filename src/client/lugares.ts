@@ -1,5 +1,6 @@
 // Contas dos lugares (F10), sem tela.
-import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
+import { DIAS_POR_LUGAR_MAX, NOTA_LUGAR_MAX } from '../shared/lugar';
+import { contarCaracteres } from '../shared/nome';
 import type { Periodo } from '../shared/datas-da-viagem';
 import { horarioNoDia, type Faixa } from '../shared/horario';
 import { textos } from '../shared/textos';
@@ -44,6 +45,15 @@ export function textoDoHorario(faixas: Faixa[]): string {
   if (faixas.length === 0) return t.fechado;
   if (faixas.some(([inicio, fim]) => inicio === 0 && fim >= 1440)) return t.sempreAberto;
   return t.faixas(faixas.map(([inicio, fim]) => t.faixa(hora(inicio), hora(fim))));
+}
+
+/**
+ * Quantos caracteres, como a pessoa os vê, ainda cabem na nota: negativo, se passou do limite. null: longa demais para
+ * contar a cada tecla.
+ */
+export function restamNaNota(texto: string): number | null {
+  const nota = texto.trim();
+  return nota.length > NOTA_LUGAR_MAX * 5 ? null : NOTA_LUGAR_MAX - contarCaracteres(nota);
 }
 
 export type { Periodo };
