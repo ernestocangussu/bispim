@@ -1885,6 +1885,104 @@
     }
   }
 
+  /* ---- Painel da reserva, no computador ---- */
+  /* Ao lado da lista, quando cabe (painel.ts); senão, por cima dela. Fixo: a lista rola sozinha. */
+
+  .painel {
+    position: fixed;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    background: var(--card);
+    visibility: visible;
+  }
+  .painel:focus {
+    outline: none;
+  }
+  [data-painel='ao-lado'] .painel {
+    top: max(env(safe-area-inset-top), 0.625rem);
+    right: calc(2rem + env(safe-area-inset-right));
+    bottom: calc(max(env(safe-area-inset-bottom), 0.625rem) + var(--faixa));
+    width: 26rem;
+    border-radius: 1.375rem;
+    box-shadow: 0 0 0 1px var(--lin);
+  }
+  [data-painel='ao-lado'] > .meio-corpo {
+    margin-right: 27.5rem;
+  }
+  /* A lista continua embaixo, na mesma rolagem, fora do alcance do teclado. */
+  [data-painel='cobre'] > .meio-corpo {
+    visibility: hidden;
+  }
+  /* A tela toda, com os botões do topo por cima. */
+  [data-painel='cobre'] .painel {
+    inset: 0 0 var(--faixa);
+    padding-top: var(--alto);
+  }
+  @media (min-width: 900px) {
+    [data-painel='cobre'] .painel {
+      /* Até a barra lateral (.lado). */
+      left: calc(min(18rem, 40vw) + 0.625rem + env(safe-area-inset-left));
+    }
+  }
+  .painel-topo {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: max(44px, 2.75rem);
+    padding-inline: 1rem;
+  }
+  .painel-topo h3 {
+    min-width: 0;
+    font-weight: 600;
+  }
+  .painel-topo .redondo {
+    background: var(--card2);
+  }
+  .painel > .mensagens {
+    flex: none;
+    max-height: 40%;
+    margin-inline: 1rem;
+    overflow-y: auto;
+  }
+  .painel .mensagem {
+    background: var(--card2);
+    box-shadow: none;
+  }
+  .painel-conteudo {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    border-radius: inherit;
+    box-shadow: none;
+  }
+  .painel-corpo {
+    flex: 1;
+    min-height: 0;
+    padding: 0.3125rem 1rem 1rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .painel-corpo > * {
+    flex: none;
+  }
+  .painel-pe {
+    flex: none;
+    padding: 0.75rem 1rem max(env(safe-area-inset-bottom), 0.75rem);
+    border-top: 0.5px solid var(--lin);
+  }
+  .painel-pe > .erro-do-campo {
+    margin-bottom: 0.5rem;
+  }
+  .linha-envio {
+    padding: 0 1rem 0.75rem;
+  }
+
   /* ---- Camadas ---- */
 
   .camada {

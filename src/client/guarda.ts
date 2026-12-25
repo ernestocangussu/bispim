@@ -55,6 +55,9 @@ export const usePergunta = () => useSyncExternalStore(assinar, () => pergunta);
 
 const emRisco = (t: RefObject<Registrado>) => t.current.fase.current === 'aberto' && t.current.alterado();
 
+/** Fechar o formulário `parte` agora perderia algum texto? */
+export const temTextoNaoSalvo = (parte: string) => [...abertos].some((t) => t.current.parte === parte && emRisco(t));
+
 /** Roda `acao` já ou, se algum destes textos se perderia, só depois de "Descartar". */
 function perguntarAntes(textos: RefObject<Registrado>[], acao: () => void) {
   const perdidos = textos.filter(emRisco);
@@ -128,9 +131,22 @@ export function confirmarDescarte() {
 
 // ---- Registro ----
 
+// Tocar num telefone não sai da página, mas o Chrome pergunta como se saísse (P396). Só a pergunta desse toque é calada: a
+// marca vale para uma, e some logo depois.
+let ligando = false;
+function aoTocar(e: MouseEvent) {
+  if (e.defaultPrevented || !(e.target as Element).closest?.('a[href^="tel:"]')) return;
+  ligando = true;
+  setTimeout(() => (ligando = false));
+}
+
 // Recarregar, fechar a aba, ou várias voltas seguidas que passem da primeira entrada do app antes de ele poder desfazê-las:
 // aí só o navegador consegue perguntar. Durante o salvamento também: a página levaria o pedido junto.
 function aoDescarregar(e: BeforeUnloadEvent) {
+  if (ligando) {
+    ligando = false;
+    return;
+  }
   if (![...abertos].some((t) => t.current.fase.current !== 'resolvido' && t.current.alterado())) return;
   e.preventDefault();
   e.returnValue = true;
@@ -172,13 +188,19 @@ export function useTextoAberto(
     if (raiz?.contains(document.activeElement) && document.activeElement?.matches(CAMPOS)) {
       campo.current = document.activeElement as HTMLElement;
     }
-    if (abertos.size === 0) window.addEventListener('beforeunload', aoDescarregar);
+    if (abertos.size === 0) {
+      window.addEventListener('beforeunload', aoDescarregar);
+      window.addEventListener('click', aoTocar);
+    }
     abertos.add(atual);
     return () => {
       raiz?.removeEventListener('focusin', aoFocar);
       raiz?.removeEventListener('keyup', aoTeclar);
       abertos.delete(atual);
-      if (abertos.size === 0) window.removeEventListener('beforeunload', aoDescarregar);
+      if (abertos.size === 0) {
+        window.removeEventListener('beforeunload', aoDescarregar);
+        window.removeEventListener('click', aoTocar);
+      }
       // O formulário saiu por outro motivo (ex.: a sessão venceu): não há mais o que perguntar.
       if (pergunta?.textos.every((t) => !abertos.has(t))) mostrar(null);
     };

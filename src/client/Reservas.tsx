@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { foraDasDatas, type Periodo } from '../shared/datas-da-viagem';
-import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, TIPOS_ARQUIVO, tipoDoArquivo } from '../shared/reserva';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import { flushSync } from 'react-dom';
+import type { Periodo } from '../shared/datas-da-viagem';
+import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import {
   apagarAnexo,
@@ -21,13 +22,11 @@ import {
   type Reserva,
 } from './api';
 import { Confirmacao } from './camadas';
-import { ComoChegar } from './ComoChegar';
-import { DadosDoTransporte } from './DadosDoTransporte';
-import { datasDaReserva } from './datas';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
-import { agruparPorDia, fusoDoComputador, horarioDaReserva, tituloDoDia } from './horarioReserva';
-import { antesDeDescartar, type FaseDoTexto } from './guarda';
-import { Icone, IconeDoTipo } from './icones';
+import { agruparPorDia, fusoDoComputador, tituloDoDia } from './horarioReserva';
+import { antesDeDescartar, temTextoNaoSalvo, type FaseDoTexto } from './guarda';
+import { DetalheNoPainel, LinhaDaReserva, PainelDaReserva, useLugarDoPainel, type Envio } from './PainelDaReserva';
+import { abrirReserva, abrirReservaNova, enderecoPronto, esquecerReserva, fecharReserva, useLocal } from './rota';
 import { Botao, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
 import { useSalvamento } from './useSalvamento';
@@ -49,15 +48,6 @@ type Pedido =
   | { tipo: 'versaoNova'; reservaId: string }
   | null;
 
-interface Envio {
-  reservaId: string;
-  nome: string;
-  i: number;
-  n: number;
-  enviados: number;
-  total: number;
-}
-
 /** Uma ação da seção. Os arquivos que chegam durante ela não vão, e a tela diz. */
 interface EmCurso {
   /** O que fazer com eles enquanto ela não termina. */
@@ -72,10 +62,6 @@ interface EmCurso {
 
 const tr = textos.reservas;
 const ta = textos.reservas.anexos;
-
-const ACEITOS = Object.values(TIPOS_ARQUIVO)
-  .flatMap((t) => t.extensoes.map((x) => `.${x}`))
-  .join(',');
 
 // Último fuso salvo em cada viagem, por conta, enquanto a aba estiver aberta.
 const ultimosFusos = new Map<string, string>();
@@ -105,6 +91,13 @@ function salvarArquivo(conteudo: Blob, nome: string) {
 
 const temArquivos = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
+/** As outras reservas, na ordem em que recebem o foco se esta sair da lista: as seguintes e, depois, as anteriores. */
+function vizinhasDe(id: string, lista: Reserva[]): string[] {
+  const ids = agruparPorDia(lista).flatMap((g) => g.reservas.map((r) => r.id));
+  const i = ids.indexOf(id);
+  return [...ids.slice(i + 1), ...ids.slice(0, Math.max(i, 0)).reverse()].map((x) => seletorDe(`abrir-reserva-${x}`));
+}
+
 /** Corpo do POST: só os campos com valor. */
 function corpoDeCriar(d: DadosCompletos): DadosReserva {
   const corpo: DadosReserva = { tipo: d.tipo, titulo: d.titulo, inicio: d.inicio };
@@ -119,6 +112,8 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
 }
 
 interface Props {
+  /** A seção está à vista. Fora dela, continua montada. */
+  visivel: boolean;
   viagemId: string;
   /** A conta que a tela mostra (P64): vai em todo pedido. */
   conta: string;
@@ -131,17 +126,31 @@ interface Props {
 }
 
 /**
- * Seção "Reservas" da viagem aberta no computador (F03): lista por dia local, criar, editar, excluir, anexar
- * (escolher ou arrastar), baixar e apagar anexos. Quem não pode editar uma reserva não vê os botões dela; a proteção
- * de verdade é o servidor.
+ * Seção "Reservas" da viagem aberta no computador (F03): lista por dia local e, no painel, o detalhe da reserva do
+ * endereço (`?reserva=`) ou o formulário. Criar, editar, excluir, anexar (escolher ou arrastar), baixar e apagar anexos.
  */
 export function Reservas(props: Props) {
-  const { viagemId, conta, membros, viagem, relerViagem } = props;
+  const { visivel, viagemId, conta, membros, viagem, relerViagem } = props;
   const mensagens = useMensagens();
   /** null: nenhuma ação em curso. */
   const emCurso = useRef<EmCurso | null>(null);
   const raiz = useRef<HTMLElement>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
+  const painel = useRef<HTMLElement>(null);
+  const idDoPainel = useId();
+  const { lista, ultimaLida, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
+  const [modo, setModo] = useState<Modo>(null);
+  const local = useLocal();
+  /** A reserva do endereço: a do detalhe ou, em edição, a do formulário. */
+  const aberta = visivel ? local.reserva : null;
+  const detalhe = modo || aberta === null ? undefined : lista?.find((r) => r.id === aberta);
+  const comPainel = lista !== null && (modo !== null || detalhe !== undefined);
+  useLugarDoPainel(raiz, visivel && comPainel, aberta);
+  // O que vale agora, para o que termina depois de uma espera.
+  const agora = useRef({ visivel, modo, aberta });
+  useLayoutEffect(() => {
+    agora.current = { visivel, modo, aberta };
+  });
   const pedirFoco = useFoco(raiz);
   // Para onde vai o foco quando a ação em curso terminar. Pedido no fim (e não no meio) da ação: um pedido feito
   // no meio seria trocado pelo do fim, que só leva o foco se ele se perdeu.
@@ -164,13 +173,11 @@ export function Reservas(props: Props) {
     const pedido = focoAoTerminar.current;
     focoAoTerminar.current = null;
     if (pedido) pedirFoco(pedido.destinos, pedido.sempre);
-    else pedirFoco([seletorDe('cancelar'), titulo, 'main']);
+    else pedirFoco([seletorDe('cancelar'), painel, titulo, 'main']);
   });
   const focarAoTerminar = (destinos: DestinoDeFoco[], sempre = false) => {
     focoAoTerminar.current = { destinos, sempre };
   };
-  const { lista, ultimaLida, falhou, desatualizada, setDesatualizada, carregar, reler, aoPerder } = props.leitura;
-  const [modo, setModo] = useState<Modo>(null);
   // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);
   const fase = useRef<FaseDoTexto>('aberto');
@@ -194,6 +201,58 @@ export function Reservas(props: Props) {
       window.removeEventListener('drop', segurar);
     };
   }, []);
+
+  // ---- Painel e endereço ----
+
+  // A pessoa trocou de seção e voltou, ou voltou com o formulário sendo salvo: o que se perderia continua aberto, com o
+  // endereço dele; o resto fecha.
+  useEffect(() => {
+    if (!modo) return;
+    const noEndereco = modo.tipo === 'nova' ? local.nova : local.reserva === modo.reserva.id;
+    if (visivel && noEndereco) return;
+    if (fase.current !== 'salvando' && !temTextoNaoSalvo(PARTE)) setModo(null);
+    else if (visivel && modo.tipo === 'nova') abrirReservaNova();
+    else if (visivel && modo.tipo === 'editar') abrirReserva(modo.reserva.id);
+  }, [local, visivel]);
+
+  /** A última lista com a reserva aberta: diz se ela existia, e quem recebe o foco se sumir. */
+  const listaComAberta = useRef<{ id: string; lista: Reserva[] } | null>(null);
+  const excluindo = useRef<string | null>(null);
+  const focoAoFechar = useRef<string[]>([]);
+  // Não existe (B5), ou outra pessoa a excluiu com o detalhe aberto (D26).
+  const sumiu = lista !== null && aberta !== null && !modo && !detalhe;
+  useEffect(() => {
+    if (lista && aberta !== null && lista.some((r) => r.id === aberta)) listaComAberta.current = { id: aberta, lista };
+    if (!sumiu || aberta === null || excluindo.current === aberta) return;
+    const antes = listaComAberta.current?.id === aberta ? listaComAberta.current.lista : null;
+    if (antes) focoAoFechar.current = vizinhasDe(aberta, antes);
+    esquecerReserva(aberta);
+    fecharReserva({ erro: antes ? tr.foiExcluida : textos.errosApi.nao_encontrado });
+  }, [lista, aberta, sumiu]);
+
+  // O painel fechou com o foco nele: vai para a reserva que estava aberta ou, da reserva nova, para o botão dela.
+  const anterior = useRef({ aberta, nova: visivel && local.nova });
+  useEffect(() => {
+    const de = anterior.current;
+    anterior.current = { aberta, nova: visivel && local.nova };
+    const vizinhas = focoAoFechar.current;
+    focoAoFechar.current = [];
+    if (!visivel || aberta !== null || local.nova) return;
+    if (de.aberta !== null) {
+      pedirFoco([...(vizinhas.length > 0 ? vizinhas : [seletorDe(`abrir-reserva-${de.aberta}`)]), titulo, 'main']);
+    } else if (de.nova) pedirFoco([seletorDe('nova-reserva'), titulo, 'main']);
+  }, [aberta, visivel, local, pedirFoco]);
+
+  /** Abre a reserva no painel. Com texto não salvo de outra, pergunta antes. */
+  function abrirDetalhe(r: Reserva) {
+    if (salvando || aberta === r.id) return;
+    antesDeDescartar(() => {
+      setPedido(null);
+      setModo(null);
+      abrirReserva(r.id);
+      pedirFoco([painel], true);
+    }, PARTE);
+  }
 
   // ---- Mensagens, e os arquivos que chegam durante uma ação ----
 
@@ -335,7 +394,7 @@ export function Reservas(props: Props) {
         else {
           erro(mensagemDe(e));
           setPedido(null);
-          focarAoTerminar([titulo, 'main']);
+          focarAoTerminar([painel, titulo, 'main']);
         }
         await reler();
       } else erro(mensagemDe(e));
@@ -360,7 +419,7 @@ export function Reservas(props: Props) {
           impedida: m.tipo === 'nova' ? mensagemDe(e) : semPermissao ? tr.semEdicao : tr.foiExcluida,
         },
     );
-    focarAoTerminar([seletorDe('cancelar-reserva'), titulo, 'main']);
+    focarAoTerminar([seletorDe('cancelar-reserva'), painel, 'main']);
   }
 
   /** "Ver a versão nova": com texto alterado, pede confirmação antes; senão, relê direto. */
@@ -392,41 +451,42 @@ export function Reservas(props: Props) {
       const nova = lida.find((r) => r.id === reservaId);
       if (!nova) {
         // Não há o que pôr no lugar: o formulário diz que ela foi excluída, e o texto fica.
-        focarAoTerminar([seletorDe('cancelar-reserva'), titulo, 'main'], true);
+        focarAoTerminar([seletorDe('cancelar-reserva'), painel, 'main'], true);
         return;
       }
       setModo((m) => (m?.tipo === 'editar' && m.reserva.id === reservaId ? { tipo: 'editar', reserva: nova } : m));
       setGeracaoDoForm((g) => g + 1);
-      focarAoTerminar([seletorDe('campo-titulo'), titulo, 'main'], true);
+      focarAoTerminar([seletorDe('campo-titulo'), painel, 'main'], true);
     });
   }
 
-  /**
-   * Editar de novo a reserva que já está no formulário não troca a reserva de base: o texto digitado iria com a versão
-   * de uma releitura, por cima do que outra pessoa gravou. Outra toma o lugar da que está aberta: com texto não salvo,
-   * pergunta antes.
-   */
+  /** Editar (o endereço já é o da reserva) ou Nova reserva, no lugar do que estiver no painel. */
   function abrirForm(novo: NonNullable<Modo>) {
-    const jaAberta = modo?.tipo === 'editar' && novo.tipo === 'editar' && modo.reserva.id === novo.reserva.id;
-    const abrir = () => {
-      abridor.current = focoAtual();
+    antesDeDescartar(() => {
       erro(null);
       aviso(null);
       setPedido(null);
-      if (jaAberta) return;
       fase.current = 'aberto';
       setModo(novo);
-    };
-    if (jaAberta) abrir();
-    else antesDeDescartar(abrir, PARTE);
+      if (novo.tipo === 'nova') abrirReservaNova();
+    }, PARTE);
   }
 
-  /** Cancelar ou Esc. */
+  /** Cancelar ou Esc: a edição volta ao detalhe, e a reserva nova fecha o painel. */
   function fecharForm() {
     antesDeDescartar(() => {
-      const de = abridor.current;
       setModo(null);
-      pedirFoco(de ? [seletorDe(de), titulo, 'main'] : [titulo, 'main'], true);
+      if (modo?.tipo === 'editar') {
+        const { id } = modo.reserva;
+        if (lista?.some((r) => r.id === id)) {
+          pedirFoco([seletorDe(`editar-reserva-${id}`), painel, 'main'], true);
+          return;
+        }
+        // Excluída por outra pessoa: o formulário já disse.
+        if (listaComAberta.current?.id === id) focoAoFechar.current = vizinhasDe(id, listaComAberta.current.lista);
+        esquecerReserva(id);
+      } else pedirFoco([seletorDe('nova-reserva'), titulo, 'main'], true);
+      fecharReserva();
     }, PARTE);
   }
 
@@ -461,9 +521,9 @@ export function Reservas(props: Props) {
 
   async function gravarForm(dados: DadosCompletos, recusarNoCampo: RecusarNoCampo) {
     const editando = modo?.tipo === 'editar' ? modo.reserva : undefined;
+    let id = editando?.id;
     erro(null);
     aviso(null);
-    let focar: string | null;
     if (editando) {
       const mudou = diferencas(editando, dados);
       if (Object.keys(mudou).length > 0) {
@@ -480,12 +540,10 @@ export function Reservas(props: Props) {
         );
         if (!ok) return;
       }
-      focar = `editar-reserva-${editando.id}`;
     } else {
-      let novoId: string | null = null;
       const ok = await escrever(
         async () => {
-          novoId = (await criarReserva(conta, viagemId, corpoDeCriar(dados))).id;
+          id = (await criarReserva(conta, viagemId, corpoDeCriar(dados))).id;
         },
         null,
         tr.semRespostaCriar,
@@ -493,14 +551,23 @@ export function Reservas(props: Props) {
         tr.aReserva(dados.titulo),
       );
       if (!ok) return;
-      focar = novoId ? `editar-reserva-${novoId}` : null;
     }
     fase.current = 'resolvido';
     ultimosFusos.set(`${conta} ${viagemId}`, (dados.fim ?? dados.inicio).fuso);
     await terminar(editando ? tr.salva : tr.criada);
     if (!vivo.current) return;
+    // Enquanto a lista era relida, a pessoa pode ter fechado o painel ou trocado de seção.
+    const continuaAqui = agora.current.visivel && agora.current.modo !== null;
     setModo(null);
-    focarAoTerminar(focar ? [seletorDe(focar), titulo, 'main'] : [titulo, 'main'], true);
+    if (!continuaAqui) return;
+    if (!editando) {
+      // A navegação leva a mensagem. Se a releitura falhou, a reserva ainda não está na lista: não há o que abrir.
+      const mensagem = { aviso: emCurso.current?.resultado ?? undefined };
+      if (id !== undefined && ultimaLida.current?.some((r) => r.id === id)) abrirReserva(id, mensagem);
+      else fecharReserva(mensagem);
+      await enderecoPronto();
+    }
+    focarAoTerminar([seletorDe(`editar-reserva-${id}`), painel, titulo, 'main'], true);
   }
 
   // ---- Excluir e apagar ----
@@ -515,23 +582,36 @@ export function Reservas(props: Props) {
   function cancelarPedido() {
     const de = abridor.current;
     setPedido(null);
-    pedirFoco(de ? [seletorDe(de), titulo, 'main'] : [titulo, 'main'], true);
+    pedirFoco([...(de ? [seletorDe(de)] : []), painel, titulo, 'main'], true);
   }
 
   function excluir(r: Reserva) {
     void rodar(async () => {
       erro(null);
       aviso(null);
-      const ok = await escrever(
-        () => excluirReserva(conta, viagemId, r.id),
-        (l) => !l.some((x) => x.id === r.id),
-      );
-      if (!ok) return;
-      if (emCurso.current) emCurso.current.excluida = r.id;
-      setPedido(null);
-      setModo((m) => (m?.tipo === 'editar' && m.reserva.id === r.id ? null : m));
-      focarAoTerminar([titulo, 'main']);
-      await terminar(tr.excluida);
+      // Uma releitura no meio pode já não trazer a reserva: quem diz que ela foi excluída é esta ação.
+      excluindo.current = r.id;
+      try {
+        const vizinhas = lista ? vizinhasDe(r.id, lista) : [];
+        const ok = await escrever(
+          () => excluirReserva(conta, viagemId, r.id),
+          (l) => !l.some((x) => x.id === r.id),
+        );
+        if (!ok) return;
+        if (emCurso.current) emCurso.current.excluida = r.id;
+        esquecerReserva(r.id);
+        focarAoTerminar([...vizinhas, titulo, 'main']);
+        if (vivo.current && agora.current.aberta === r.id) {
+          // Já: com a confirmação na tela, o voltar que fecha o painel só fecharia ela.
+          flushSync(() => setPedido(null));
+          focoAoFechar.current = vizinhas;
+          fecharReserva({ aviso: tr.excluida });
+          await enderecoPronto();
+        } else setPedido(null);
+        await terminar(tr.excluida);
+      } finally {
+        excluindo.current = null;
+      }
     });
   }
 
@@ -545,7 +625,7 @@ export function Reservas(props: Props) {
       );
       if (!ok) return;
       setPedido(null);
-      focarAoTerminar([seletorDe(`anexar-${r.id}`), titulo, 'main']);
+      focarAoTerminar([seletorDe(`anexar-${r.id}`), painel, 'main']);
       await terminar(ta.apagado);
     });
   }
@@ -697,158 +777,37 @@ export function Reservas(props: Props) {
 
   // ---- Tela ----
 
+  /** Arrastar arquivos sobre a reserva. `onde`: na lista ou no painel, para só um dos dois se destacar. */
+  function soltarEm(r: Reserva, onde: string) {
+    if (!r.podeEditar) return {};
+    return {
+      onDragOver: (e: DragEvent<HTMLElement>) => {
+        if (!temArquivos(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (alvoDoArraste !== onde) setAlvoDoArraste(onde);
+      },
+      onDragLeave: (e: DragEvent<HTMLElement>) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAlvoDoArraste(null);
+      },
+      onDrop: (e: DragEvent<HTMLElement>) => aoSoltar(r, e),
+    };
+  }
+
   function itemDaReserva(r: Reserva) {
-    const nomeDe = (p: { nome: string; ativo: boolean }) => (p.ativo ? p.nome : tr.exMembro(p.nome));
-    const arrastando = alvoDoArraste === r.id;
-    const soltar = r.podeEditar
-      ? {
-          onDragOver: (e: DragEvent<HTMLElement>) => {
-            if (!temArquivos(e)) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
-            if (alvoDoArraste !== r.id) setAlvoDoArraste(r.id);
-          },
-          onDragLeave: (e: DragEvent<HTMLElement>) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAlvoDoArraste(null);
-          },
-          onDrop: (e: DragEvent<HTMLElement>) => aoSoltar(r, e),
-        }
-      : {};
     return (
-      <li
+      <LinhaDaReserva
         key={r.id}
-        data-testid={`reserva-${r.id}`}
-        {...soltar}
-        className={`cartao reserva ${arrastando ? 'recebendo' : ''}`}
-      >
-        <IconeDoTipo tipo={r.tipo} />
-        <div className="pilha-curta">
-          <div>
-            <p className="mini">{tr.tipos[r.tipo]}</p>
-            <h4>{r.titulo}</h4>
-            <p data-testid={`horario-${r.id}`} className="horario">
-              {horarioDaReserva(r)}
-            </p>
-            {foraDasDatas(viagem, datasDaReserva(r)) && (
-              <p data-testid={`fora-da-viagem-${r.id}`} className="leve">
-                {textos.lugares.foraDaViagem}
-              </p>
-            )}
-            {(r.origem || r.destino) && (
-              <p>{r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino)}</p>
-            )}
-            <DadosDoTransporte reserva={r} />
-            {r.localizador && <p>{tr.localizador(r.localizador)}</p>}
-            {r.detalhes && <p className="whitespace-pre-wrap">{r.detalhes}</p>}
-            <p data-testid={`para-quem-${r.id}`} className="leve">
-              {r.pessoas.length === 0 ? tr.grupoTodo : tr.para(r.pessoas.map(nomeDe).join(', '))}
-            </p>
-            <p className="mini">{tr.cadastradaPor(nomeDe(r.criadoPor))}</p>
-          </div>
-          <ComoChegar reserva={r} />
-
-          {r.anexos.length > 0 && (
-            <ul className="anexos">
-              {r.anexos.map((a) => (
-                <li key={a.id} data-testid={`anexo-${a.id}`}>
-                  <Icone nome="file-text" />
-                  <p>
-                    {a.nome} <span className="mini">{ta.tamanho(a.tamanho)}</span>
-                  </p>
-                  <div className="acoes">
-                    <Botao
-                      tipo="suave"
-                      curto
-                      data-testid={`baixar-${a.id}`}
-                      aria-label={ta.baixarA(a.nome)}
-                      ocupado={ocupado}
-                      onClick={() => baixar(r, a)}
-                    >
-                      {ta.baixar}
-                    </Botao>
-                    {r.podeEditar && (
-                      <Botao
-                        tipo="perigo"
-                        curto
-                        data-testid={`apagar-anexo-${a.id}`}
-                        aria-label={ta.apagarA(a.nome)}
-                        ocupado={ocupado}
-                        onClick={() => abrirPedido({ tipo: 'apagar', reserva: r, anexo: a })}
-                      >
-                        {ta.apagar}
-                      </Botao>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {envio?.reservaId === r.id && (
-            <div role="status">
-              <p className="mini">{ta.enviando(envio.nome, envio.i, envio.n)}</p>
-              <progress
-                data-testid="progresso-envio"
-                aria-label={ta.enviando(envio.nome, envio.i, envio.n)}
-                max={envio.total || 1}
-                value={envio.enviados}
-                className="w-full"
-              />
-            </div>
-          )}
-
-          {r.podeEditar && (
-            <>
-              <div className="acoes">
-                {/* O campo cobre o botão inteiro, transparente: continua um campo de verdade, para o teclado e para
-                    soltar arquivos. */}
-                <label className={`bt bt-suave bt-arquivo ${ocupado ? 'opacity-50' : ''}`}>
-                  <Icone nome="paperclip" />
-                  {ta.escolher}
-                  <input
-                    type="file"
-                    multiple
-                    accept={ACEITOS}
-                    data-testid={`anexar-${r.id}`}
-                    aria-label={ta.anexar(r.titulo)}
-                    // O WebKit não leva o Tab a campos de arquivo por padrão; tabIndex 0 o põe na ordem do teclado (C19).
-                    tabIndex={0}
-                    onChange={(e) => {
-                      const arquivos = Array.from(e.target.files ?? []);
-                      // Limpo: escolher o mesmo arquivo de novo dispara outra vez.
-                      e.target.value = '';
-                      receber(r, arquivos);
-                    }}
-                  />
-                </label>
-                <Botao
-                  tipo="suave"
-                  curto
-                  icone="pencil"
-                  data-testid={`editar-reserva-${r.id}`}
-                  aria-label={tr.editarA(r.titulo)}
-                  ocupado={ocupado}
-                  onClick={() => abrirForm({ tipo: 'editar', reserva: r })}
-                >
-                  {tr.editar}
-                </Botao>
-                <Botao
-                  tipo="perigo"
-                  curto
-                  icone="trash-2"
-                  data-testid={`excluir-reserva-${r.id}`}
-                  aria-label={tr.excluirA(r.titulo)}
-                  ocupado={ocupado}
-                  onClick={() => abrirPedido({ tipo: 'excluir', reserva: r })}
-                >
-                  {tr.excluir}
-                </Botao>
-              </div>
-              <p className="mini">{ta.arrastar}</p>
-            </>
-          )}
-        </div>
-      </li>
+        reserva={r}
+        viagem={viagem}
+        aberta={aberta === r.id}
+        parada={salvando}
+        // Com o detalhe dela aberto, o progresso aparece lá.
+        envio={envio?.reservaId === r.id && detalhe?.id !== r.id ? envio : null}
+        recebendo={alvoDoArraste === r.id}
+        soltar={soltarEm(r, r.id)}
+        aoAbrir={() => abrirDetalhe(r)}
+      />
     );
   }
 
@@ -893,34 +852,6 @@ export function Reservas(props: Props) {
             {carregarDeNovo}
           </div>
         )}
-        {/* Sempre neste lugar: dentro da lista, uma releitura que tirasse a reserva, ou a mudasse de dia, apagaria o
-            que está sendo digitado. */}
-        {modo && (
-          <FormReserva
-            conta={conta}
-            key={modo.tipo === 'editar' ? `${modo.reserva.id} ${geracaoDoForm}` : 'nova'}
-            reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
-            conflito={modo.tipo === 'editar' && !!modo.conflito}
-            aoVerVersaoNova={pedirVersaoNova}
-            viagem={viagem}
-            membros={membros}
-            fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
-            ocupado={ocupado}
-            salvando={salvando}
-            impedimento={impedimento()}
-            texto={{
-              parte: PARTE,
-              onde: modo.tipo === 'editar' ? tr.noFormulario(modo.reserva.titulo) : tr.noFormularioNovo,
-              fase,
-              // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
-              continuaEm: (destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId,
-              descartar: descartarForm,
-            }}
-            aoSalvar={salvar}
-            aoCancelar={fecharForm}
-            aoErrar={erro}
-          />
-        )}
         {lista.length === 0 ? (
           <p className="vazio">{tr.nenhuma}</p>
         ) : (
@@ -942,25 +873,94 @@ export function Reservas(props: Props) {
     );
   }
 
+  /** O detalhe ou o formulário. */
+  function conteudoDoPainel() {
+    if (modo) {
+      return (
+        <FormReserva
+          conta={conta}
+          key={modo.tipo === 'editar' ? `${modo.reserva.id} ${geracaoDoForm}` : 'nova'}
+          idDoTitulo={idDoPainel}
+          reserva={modo.tipo === 'editar' ? modo.reserva : undefined}
+          conflito={modo.tipo === 'editar' && !!modo.conflito}
+          aoVerVersaoNova={pedirVersaoNova}
+          viagem={viagem}
+          membros={membros}
+          fusoInicial={modo.tipo === 'editar' ? modo.reserva.inicio.fuso : fusoInicial()}
+          ocupado={ocupado}
+          salvando={salvando}
+          impedimento={impedimento()}
+          texto={{
+            parte: PARTE,
+            onde: modo.tipo === 'editar' ? tr.noFormulario(modo.reserva.titulo) : tr.noFormularioNovo,
+            fase,
+            // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
+            continuaEm: (destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId,
+            descartar: descartarForm,
+          }}
+          aoSalvar={salvar}
+          aoCancelar={fecharForm}
+          aoErrar={erro}
+        />
+      );
+    }
+    if (!detalhe) return null;
+    return (
+      <DetalheNoPainel
+        // Outra reserva começa do alto.
+        key={detalhe.id}
+        reserva={detalhe}
+        viagem={viagem}
+        ocupado={ocupado}
+        envio={envio?.reservaId === detalhe.id ? envio : null}
+        recebendo={alvoDoArraste === 'painel'}
+        soltar={soltarEm(detalhe, 'painel')}
+        aoEscolher={(arquivos) => receber(detalhe, arquivos)}
+        aoBaixar={(a) => baixar(detalhe, a)}
+        aoApagar={(a) => abrirPedido({ tipo: 'apagar', reserva: detalhe, anexo: a })}
+        aoEditar={() => abrirForm({ tipo: 'editar', reserva: detalhe })}
+        aoExcluir={() => abrirPedido({ tipo: 'excluir', reserva: detalhe })}
+      />
+    );
+  }
+
+  function tituloDoPainel(): string {
+    if (modo) return modo.tipo === 'editar' ? tr.form.tituloEditar : tr.form.tituloNova;
+    return detalhe ? tr.tipos[detalhe.tipo] : '';
+  }
+
   return (
-    <section ref={raiz} data-testid="reservas" aria-labelledby={`reservas-${viagemId}`} className="pilha">
-      <div className="titulo-com-acao">
-        <h2 ref={titulo} id={`reservas-${viagemId}`} tabIndex={-1} className="titulo-secao">
-          {tr.titulo}
-        </h2>
-        {lista && modo?.tipo !== 'nova' && (
-          <Botao
-            curto
-            icone="plus"
-            data-testid="nova-reserva"
-            ocupado={ocupado}
-            onClick={() => abrirForm({ tipo: 'nova' })}
-          >
-            {tr.nova}
-          </Botao>
-        )}
+    <section ref={raiz} data-testid="reservas" aria-labelledby={`reservas-${viagemId}`}>
+      <div className="pilha lista-ao-lado">
+        <div className="titulo-com-acao">
+          <h2 ref={titulo} id={`reservas-${viagemId}`} tabIndex={-1} className="titulo-secao">
+            {tr.titulo}
+          </h2>
+          {lista && modo?.tipo !== 'nova' && (
+            <Botao
+              curto
+              icone="plus"
+              data-testid="nova-reserva"
+              ocupado={ocupado}
+              onClick={() => abrirForm({ tipo: 'nova' })}
+            >
+              {tr.nova}
+            </Botao>
+          )}
+        </div>
+        {conteudo()}
       </div>
-      {conteudo()}
+      {comPainel && (
+        <PainelDaReserva
+          ref={painel}
+          visivel={visivel}
+          titulo={tituloDoPainel()}
+          idDoTitulo={idDoPainel}
+          aoFechar={modo ? undefined : () => fecharReserva()}
+        >
+          {conteudoDoPainel()}
+        </PainelDaReserva>
+      )}
       {pedido?.tipo === 'excluir' && (
         <Confirmacao
           titulo={tr.confirmarExcluir(pedido.reserva.titulo)}

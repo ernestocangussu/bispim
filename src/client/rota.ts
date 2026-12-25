@@ -20,6 +20,8 @@ export interface Local {
   caminho: string;
   /** `?reserva=`: a reserva com o detalhe aberto. */
   reserva: string | null;
+  /** No computador, o painel com a reserva nova: tem entrada no histórico, para voltar o fechar, mas não endereço. */
+  nova: boolean;
   erro: string | null;
   aviso: string | null;
   /** A tela anterior saiu levando o foco consigo: a nova o recebe (no título, ou na página). */
@@ -126,7 +128,7 @@ const enderecoAtual = () => ({
   reserva: new URLSearchParams(window.location.search).get(PARAMETRO_RESERVA),
 });
 
-let local: Local = { ...enderecoAtual(), erro: null, aviso: null, foco: false };
+let local: Local = { ...enderecoAtual(), nova: false, erro: null, aviso: null, foco: false };
 const ouvintes = new Set<() => void>();
 const ouvintesDeSaida = new Set<() => void>();
 
@@ -151,9 +153,13 @@ function mudar(proximo: Local) {
 
 const viagensDeixadas = new Set<string>();
 const convitesFechados = new Set<string>();
+const reservasExcluidas = new Set<string>();
 
 /** A pessoa deixou de ver a viagem: voltar a ela leva à lista, sem pedido nem mensagem, até ela ser aberta de novo. */
 export const deixarViagem = (id: string) => void viagensDeixadas.add(id);
+
+/** A reserva não existe mais: voltar a ela não a procura de novo. */
+export const esquecerReserva = (id: string) => void reservasExcluidas.add(id);
 
 /** O convite foi usado ou fechado: voltar não o mostra de novo. */
 export const fecharConvite = (token: string) => void convitesFechados.add(token);
@@ -162,6 +168,7 @@ export const fecharConvite = (token: string) => void convitesFechados.add(token)
 export function esquecerDeixados() {
   viagensDeixadas.clear();
   convitesFechados.clear();
+  reservasExcluidas.clear();
 }
 
 function corrigirEndereco() {
@@ -171,6 +178,8 @@ function corrigirEndereco() {
     url.pathname = rota.tipo === 'viagem' ? '/' : '/admin';
     url.searchParams.delete(PARAMETRO_RESERVA);
   }
+  const reserva = url.searchParams.get(PARAMETRO_RESERVA);
+  if (reserva !== null && reservasExcluidas.has(reserva)) url.searchParams.delete(PARAMETRO_RESERVA);
   const convite = url.searchParams.get(PARAMETRO_CONVITE);
   if (convite !== null && convitesFechados.has(convite)) url.searchParams.delete(PARAMETRO_CONVITE);
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
@@ -187,9 +196,10 @@ function empurrar(destino?: URL) {
 
 // ---- Desfazer um "voltar" ----
 // `history.go` leva um instante, e até ele terminar o endereço é o da entrada errada: o que precisa do endereço espera
-// (P131).
+// (P131). O mesmo vale para o voltar que fecha um detalhe.
 
 let desfazendo = false;
+let fechando = false;
 const pendentes: (() => void)[] = [];
 let prazo: number | undefined;
 /** Sem resposta do navegador neste tempo, o que espera segue mesmo assim. */
@@ -205,8 +215,9 @@ function contarPrazo() {
   window.clearTimeout(prazo);
   prazo = window.setTimeout(() => {
     const onde = lerEntrada()?.posicao ?? posicao;
+    fechando = false;
     // Várias voltas seguidas podem cancelar o desfazer (no Safari, com o aviso do navegador recusado): começa de novo.
-    if (onde !== posicao && pendentes.length === 0) {
+    if (desfazendo && onde !== posicao && pendentes.length === 0) {
       desfazer(onde);
       return;
     }
@@ -220,22 +231,24 @@ function terminarDeDesfazer() {
   window.clearTimeout(prazo);
   desfazendo = false;
   // Um deles pode começar outro desfazer: os seguintes esperam de novo.
-  while (!desfazendo && pendentes.length > 0) pendentes.shift()!();
+  while (!desfazendo && !fechando && pendentes.length > 0) pendentes.shift()!();
 }
 
-/** Roda `f` já ou, com um "voltar" sendo desfeito, quando o endereço for de novo o da tela. */
+/** Roda `f` já ou, com um "voltar" sendo desfeito ou um detalhe fechando, quando o endereço for de novo o da tela. */
 export function comEnderecoCerto(f: () => void) {
-  if (desfazendo || pendentes.length > 0) pendentes.push(f);
+  if (desfazendo || fechando || pendentes.length > 0) pendentes.push(f);
   else f();
 }
 
 // ---- Detalhe da reserva (`?reserva=`) ----
-// Entradas que o app criou ao abrir um detalhe, desde que a página carregou: só nelas fechar é voltar. Num link direto,
+// Entradas que o app criou ao abrir um detalhe (ou, no computador, a reserva nova), desde que a página carregou: só nelas fechar é voltar. Num link direto,
 // ou depois de recarregar, a entrada anterior pode ser de outro lugar, e fechar só limpa o endereço.
 
 const detalhesCriados = new Set<number>();
-let fechando = false;
-let erroAoFechar: string | null = null;
+
+/** A mensagem que o detalhe deixa, ao fechar ou abrir. */
+export type MensagemDoDetalhe = Pick<OpcoesNavegacao, 'erro' | 'aviso'>;
+let mensagemAoFechar: MensagemDoDetalhe = {};
 
 function esquecerDetalhesDesde(p: number) {
   for (const x of detalhesCriados) if (x >= p) detalhesCriados.delete(x);
@@ -249,19 +262,59 @@ function enderecoCom(reserva: string | null): string {
 }
 
 /** Abre o detalhe na tela atual: cria uma entrada ou, com outro detalhe aberto, troca a dele. */
-export const abrirReserva = (id: string) => comEnderecoCerto(() => navegar(enderecoCom(id)));
+export const abrirReserva = (id: string, mensagem?: MensagemDoDetalhe) =>
+  comEnderecoCerto(() => navegarJa(enderecoCom(id), { ...mensagem }));
 
-/** Fecha o detalhe e, com `erro`, deixa a mensagem na tela que fica. */
-export const fecharReserva = (erro?: string) => comEnderecoCerto(() => fecharJa(erro));
+/** Abre a reserva nova no painel do computador, no lugar do detalhe que houver. O endereço fica sem `?reserva=`. */
+export const abrirReservaNova = () =>
+  comEnderecoCerto(() => {
+    if (local.nova) return;
+    const limpo = enderecoCom(null);
+    // Num link direto, voltar não pode levar de novo ao detalhe.
+    if (!detalhesCriados.has(posicao)) {
+      if (local.reserva !== null) trocarEndereco(limpo);
+      empurrar(new URL(limpo, window.location.href));
+      detalhesCriados.add(posicao);
+    } else trocarEndereco(limpo);
+    mudar({ ...enderecoAtual(), nova: true, erro: null, aviso: null, foco: false });
+  });
 
-function fecharJa(erro?: string) {
-  // O voltar leva um instante: um segundo toque no X voltaria duas vezes.
-  if (fechando || local.reserva === null) return;
+/** Fecha o detalhe (ou a reserva nova) e deixa a mensagem na tela que fica. */
+export const fecharReserva = (mensagem?: MensagemDoDetalhe) => comEnderecoCerto(() => fecharJa(mensagem));
+
+/** Termina quando o endereço for o da tela: depois de `fecharReserva`, com o detalhe já fechado. */
+export const enderecoPronto = () => new Promise<void>((pronto) => comEnderecoCerto(pronto));
+
+const detalheAberto = () => local.reserva !== null || local.nova;
+
+function trocarEndereco(endereco: string | URL) {
+  window.history.replaceState(estadoAtual(), '', endereco);
+  anotarEndereco();
+}
+
+function fecharJa(mensagem: MensagemDoDetalhe = {}) {
+  if (!detalheAberto()) return;
   if (detalhesCriados.has(posicao)) {
+    // O voltar leva um instante: até lá, o que precisa do endereço espera.
     fechando = true;
-    erroAoFechar = erro ?? null;
+    mensagemAoFechar = mensagem;
     window.history.back();
-  } else navegar(enderecoCom(null), { substituir: true, erro });
+    contarPrazo();
+  } else navegarJa(enderecoCom(null), { ...mensagem, substituir: true });
+}
+
+/**
+ * No computador, sair de Reservas para outra seção fecha o painel: voltar a Reservas não o abre de novo. true: a entrada
+ * dele é do app, e a seção nova toma o lugar dela.
+ */
+function deixarPainel(destino: Rota): boolean {
+  const daqui = interpretar(local.caminho);
+  if (daqui.tipo !== 'admin-viagem' || !detalheAberto()) return false;
+  const mesmaViagem = destino.tipo === 'admin-viagem' && destino.id === daqui.id;
+  if (!mesmaViagem && !local.nova) return false;
+  if (detalhesCriados.delete(posicao)) return true;
+  trocarEndereco(enderecoCom(null));
+  return false;
 }
 
 // ---- Segurar o "voltar" ----
@@ -336,7 +389,7 @@ function irAteEntrada(alvo: number) {
 }
 
 /** Mostra a tela da entrada em que o navegador está. */
-function chegar(erro: string | null = null) {
+function chegar({ erro, aviso }: MensagemDoDetalhe = {}) {
   const entrada = lerEntrada();
   // Entrada que o app não criou (ex.: link com `#` aberto com o app na tela): é a seguinte à atual.
   posicao = entrada?.posicao ?? posicao + 1;
@@ -349,14 +402,14 @@ function chegar(erro: string | null = null) {
   corrigirEndereco();
   anotarEndereco();
   ouvintesDeVolta.forEach((f) => f());
-  mudar({ ...enderecoAtual(), erro, aviso: null, foco: false });
+  mudar({ ...enderecoAtual(), nova: false, erro: erro ?? null, aviso: aviso ?? null, foco: false });
   if (vigia?.temTexto()) criarPiso();
 }
 
 window.addEventListener('popstate', () => {
   const nova = lerEntrada()?.posicao ?? null;
-  const erro = erroAoFechar;
-  erroAoFechar = null;
+  const mensagem = mensagemAoFechar;
+  mensagemAoFechar = {};
   fechando = false;
   if (desfazendo && nova !== null) {
     // Dois toques seguidos em voltar: o segundo chega no meio do desfazer do primeiro.
@@ -378,7 +431,9 @@ window.addEventListener('popstate', () => {
       return;
     }
     // Voltar à primeira entrada a partir da cópia dela é querer sair do app: descartado o texto, a volta passa das duas.
-    const alvo = nova === 0 && enderecos.get(posicao) === window.location.href ? -1 : nova;
+    // A partir da reserva nova, que tem o mesmo endereço, é só fechá-la.
+    const daCopia = nova === 0 && enderecos.get(posicao) === window.location.href && !detalhesCriados.has(posicao);
+    const alvo = daCopia ? -1 : nova;
     const mesmoCaminho = window.location.pathname === local.caminho;
     if (vigia?.segurar(interpretar(window.location.pathname), mesmoCaminho, () => irAteEntrada(alvo))) {
       desfazer(nova);
@@ -386,7 +441,7 @@ window.addEventListener('popstate', () => {
     }
   }
   desfazendo = false;
-  chegar(erro);
+  chegar(mensagem);
   // `chegar` pode ter criado a cópia da primeira entrada, que começa outro desfazer.
   if (!desfazendo) terminarDeDesfazer();
 });
@@ -410,13 +465,20 @@ function navegarJa(endereco: string, opcoes: OpcoesNavegacao) {
   const destino = new URL(endereco, window.location.href);
   const mesmaTela = destino.pathname === window.location.pathname;
   const reserva = destino.searchParams.get(PARAMETRO_RESERVA);
+  // Ir à própria seção com o painel aberto é fechá-lo.
+  if (mesmaTela && reserva === null && !opcoes.substituir && detalheAberto() && detalhesCriados.has(posicao)) {
+    fecharJa(opcoes);
+    return;
+  }
   // O mesmo caminho não cria entrada, a não ser para abrir um detalhe onde não havia nenhum.
-  const abreDetalhe = mesmaTela && reserva !== null && local.reserva === null;
+  const abreDetalhe = mesmaTela && reserva !== null && !detalheAberto();
   // Aberta de novo (ex.: a pessoa voltou a ser convidada): as entradas dela voltam a valer.
   const rota = interpretar(destino.pathname);
   if (rota.tipo === 'viagem' || rota.tipo === 'admin-viagem') viagensDeixadas.delete(rota.id);
+  if (reserva !== null) reservasExcluidas.delete(reserva);
   if (opcoes.outroUso) uso = guardarUso(Date.now());
-  if (opcoes.substituir || (mesmaTela && !abreDetalhe)) window.history.replaceState(estadoAtual(), '', destino);
+  const substituir = opcoes.substituir || (mesmaTela ? !abreDetalhe : deixarPainel(rota));
+  if (substituir) window.history.replaceState(estadoAtual(), '', destino);
   else {
     empurrar(destino);
     if (abreDetalhe) detalhesCriados.add(posicao);
@@ -425,6 +487,7 @@ function navegarJa(endereco: string, opcoes: OpcoesNavegacao) {
   mudar({
     caminho: destino.pathname,
     reserva,
+    nova: false,
     erro: opcoes.erro ?? null,
     aviso: opcoes.aviso ?? null,
     foco: opcoes.foco ?? false,

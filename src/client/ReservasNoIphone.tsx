@@ -100,7 +100,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   // Não existe, ou deixou de existir com o detalhe aberto (B5).
   const sumiu = aberta !== null && lista !== null && !reserva;
   useEffect(() => {
-    if (sumiu) fecharReserva(textos.errosApi.nao_encontrado);
+    if (sumiu) fecharReserva({ erro: textos.errosApi.nao_encontrado });
   }, [sumiu]);
 
   // O detalhe fechou: o navegador devolve o foco ao cartão que o abriu. Sem ele (link direto, reserva que sumiu), o foco

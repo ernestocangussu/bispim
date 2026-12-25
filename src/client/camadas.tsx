@@ -84,6 +84,17 @@ export function Mensagens({ camada = null }: { camada?: string | null }) {
   );
 }
 
+/**
+ * O painel da reserva não é uma camada (a lista ao lado continua valendo), mas as mensagens aparecem nele. Devolve o que
+ * passar a `Mensagens`.
+ */
+export function useLugarDasMensagens(aVista: boolean): string {
+  const id = useId();
+  const { empilhar } = useContext(NaTelaContext);
+  useLayoutEffect(() => (aVista ? empilhar(id) : undefined), [aVista, empilhar, id]);
+  return id;
+}
+
 // ---- Camadas ----
 
 interface CamadaProps {

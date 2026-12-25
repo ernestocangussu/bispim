@@ -240,9 +240,14 @@ interface Props {
   conflito?: boolean;
   /** "Ver a versão nova". `mudou`: o formulário tem texto diferente do da reserva com que abriu. */
   aoVerVersaoNova?: (mudou: boolean) => void;
+  /** O id do título, que fica no alto do painel. */
+  idDoTitulo: string;
 }
 
-/** Criar e editar reserva (só no computador). Enter envia, Esc cancela; tudo se alcança com Tab. */
+/**
+ * Criar e editar reserva, no painel do computador: os campos rolam, e os botões ficam no pé, sempre à vista. Enter envia,
+ * Esc cancela; tudo se alcança com Tab.
+ */
 export function FormReserva({
   conta,
   reserva,
@@ -258,6 +263,7 @@ export function FormReserva({
   aoErrar,
   conflito = false,
   aoVerVersaoNova,
+  idDoTitulo,
 }: Props) {
   const id = useId();
   const [tipo, setTipo] = useState<TipoReserva>(reserva?.tipo ?? TIPOS_RESERVA[0]);
@@ -599,272 +605,272 @@ export function FormReserva({
           aoCancelar();
         }
       }}
-      aria-labelledby={`${id}-titulo`}
+      aria-labelledby={idDoTitulo}
       data-testid="form-reserva"
-      className="cartao formulario pilha"
+      className="formulario painel-conteudo"
     >
-      <h3 id={`${id}-titulo`} className="font-semibold">
-        {reserva ? t.tituloEditar : t.tituloNova}
-      </h3>
-      <div className="dois-campos">
-        <Rotulado rotulo={t.tipo}>
-          <select
-            data-testid="campo-tipo"
-            value={tipo}
-            aria-disabled={salvando || undefined}
-            onChange={(e) => !salvando && mudarTipo(e.target.value as TipoReserva)}
-          >
-            {TIPOS_RESERVA.map((x) => (
-              <option key={x} value={x}>
-                {textos.reservas.tipos[x]}
-              </option>
-            ))}
-          </select>
-        </Rotulado>
-        <Rotulado rotulo={t.titulo}>
-          <input
-            data-testid="campo-titulo"
-            value={titulo}
-            readOnly={salvando}
-            autoFocus
-            autoComplete="off"
-            onChange={(e) => setTitulo(e.target.value)}
-          />
-        </Rotulado>
-      </div>
-
-      {campos.length > 0 && (
+      <div className="painel-corpo pilha">
         <div className="dois-campos">
-          {campos.includes('empresa') && (
-            <Rotulado rotulo={rotulos.empresa ?? ''}>
-              <input
-                data-testid="campo-empresa"
-                value={transporte.empresa}
-                readOnly={salvando}
-                autoComplete="off"
-                onChange={(e) => mudarTransporte('empresa', e.target.value)}
-              />
-            </Rotulado>
-          )}
-          {campos.includes('numero') && (
-            <Rotulado rotulo={rotulos.numero ?? ''}>
-              <input
-                data-testid="campo-numero"
-                value={transporte.numero}
-                readOnly={salvando}
-                autoComplete="off"
-                onChange={(e) => mudarTransporte('numero', e.target.value)}
-              />
-            </Rotulado>
-          )}
-          {campos.includes('telefone') && (
-            <div>
-              <Rotulado rotulo={t.telefone}>
-                <input
-                  ref={campoTelefone}
-                  type="tel"
-                  inputMode="tel"
-                  data-testid="campo-telefone"
-                  value={transporte.telefone}
-                  readOnly={salvando}
-                  autoComplete="off"
-                  aria-invalid={erroDoTelefone !== null}
-                  aria-describedby={erroDoTelefone ? `${id}-erro-telefone` : undefined}
-                  onChange={(e) => mudarTransporte('telefone', e.target.value)}
-                />
-              </Rotulado>
-              {erroDoTelefone && (
-                <div className="notas-do-campo">
-                  <p id={`${id}-erro-telefone`} role="alert" data-testid="erro-telefone" className="erro-do-campo">
-                    {erroDoTelefone}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {tipo === 'voo' && (
-        <BuscaDeVoo
-          conta={conta}
-          numero={transporte.numero}
-          data={inicioData}
-          travada={salvando}
-          foraDaViagem={inicioData && inicioFora(viagem, inicioData) ? mensagemDoInicio : null}
-          aoUsar={usarVoo}
-        />
-      )}
-
-      <fieldset className="pilha-curta">
-        <legend className="font-semibold">{t.inicio}</legend>
-        <div>
-          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
-            <Rotulado rotulo={t.data}>
-              <input
-                ref={campoInicioData}
-                type="date"
-                data-testid="campo-inicio-data"
-                value={inicioData}
-                readOnly={salvando}
-                {...ligarAoErro('inicioData', `${id}-erro-inicio`, inicioIncompleto, erroDoInicio !== null)}
-                onBlur={aoSairDaData}
-                onChange={(e) => setInicioData(e.target.value)}
-              />
-            </Rotulado>
-            <Rotulado rotulo={t.hora}>
-              <input
-                ref={campoInicioHora}
-                type="time"
-                data-testid="campo-inicio-hora"
-                value={inicioHora}
-                readOnly={salvando}
-                {...ligarAoErro('inicioHora', `${id}-erro-inicio`, inicioIncompleto)}
-                onChange={(e) => setInicioHora(e.target.value)}
-              />
-            </Rotulado>
-          </div>
-          <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={mensagemDoParInicio} />
-        </div>
-        <CampoFuso
-          momento={t.inicio.toLowerCase()}
-          testid="campo-inicio-fuso"
-          valor={inicioFuso}
-          travado={salvando}
-          aoMudar={escolherInicioFuso}
-        />
-      </fieldset>
-
-      <fieldset className="pilha-curta">
-        <legend className="font-semibold">{t.fim}</legend>
-        <div>
-          <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
-            <Rotulado rotulo={t.data}>
-              <input
-                ref={campoFimData}
-                type="date"
-                data-testid="campo-fim-data"
-                value={fimData}
-                readOnly={salvando}
-                {...ligarAoErro('fimData', `${id}-erro-fim`, fimIncompleto, erroDoFim !== null)}
-                onBlur={aoSairDaData}
-                onChange={(e) => setFimData(e.target.value)}
-              />
-            </Rotulado>
-            <Rotulado rotulo={t.hora}>
-              <input
-                ref={campoFimHora}
-                type="time"
-                data-testid="campo-fim-hora"
-                value={fimHora}
-                readOnly={salvando}
-                {...ligarAoErro('fimHora', `${id}-erro-fim`, fimIncompleto)}
-                onChange={(e) => setFimHora(e.target.value)}
-              />
-            </Rotulado>
-          </div>
-          <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={mensagemDoParFim} />
-        </div>
-        <CampoFuso
-          momento="fim"
-          testid="campo-fim-fuso"
-          valor={fimFuso}
-          travado={salvando}
-          aoMudar={(fuso) => {
-            setFimFuso(fuso);
-            setFimFusoEscolhido(true);
-          }}
-        />
-      </fieldset>
-
-      {regra !== 'nao_usa' && <CampoLinkMaps estado={linkMaps} testids={TESTIDS_DO_LINK} travado={salvando} />}
-
-      <div className="dois-campos">
-        <Rotulado rotulo={rotulos.origem}>
-          <input
-            data-testid="campo-origem"
-            value={origem}
-            readOnly={salvando}
-            autoComplete="off"
-            onChange={(e) => setOrigem(e.target.value)}
-          />
-        </Rotulado>
-        {rotulos.destino !== null && (
-          <Rotulado rotulo={rotulos.destino}>
+          <Rotulado rotulo={t.tipo}>
+            <select
+              data-testid="campo-tipo"
+              value={tipo}
+              aria-disabled={salvando || undefined}
+              onChange={(e) => !salvando && mudarTipo(e.target.value as TipoReserva)}
+            >
+              {TIPOS_RESERVA.map((x) => (
+                <option key={x} value={x}>
+                  {textos.reservas.tipos[x]}
+                </option>
+              ))}
+            </select>
+          </Rotulado>
+          <Rotulado rotulo={t.titulo}>
             <input
-              data-testid="campo-destino"
-              value={destino}
+              data-testid="campo-titulo"
+              value={titulo}
               readOnly={salvando}
+              autoFocus
               autoComplete="off"
-              onChange={(e) => setDestino(e.target.value)}
+              onChange={(e) => setTitulo(e.target.value)}
             />
           </Rotulado>
+        </div>
+
+        {campos.length > 0 && (
+          <div className="dois-campos">
+            {campos.includes('empresa') && (
+              <Rotulado rotulo={rotulos.empresa ?? ''}>
+                <input
+                  data-testid="campo-empresa"
+                  value={transporte.empresa}
+                  readOnly={salvando}
+                  autoComplete="off"
+                  onChange={(e) => mudarTransporte('empresa', e.target.value)}
+                />
+              </Rotulado>
+            )}
+            {campos.includes('numero') && (
+              <Rotulado rotulo={rotulos.numero ?? ''}>
+                <input
+                  data-testid="campo-numero"
+                  value={transporte.numero}
+                  readOnly={salvando}
+                  autoComplete="off"
+                  onChange={(e) => mudarTransporte('numero', e.target.value)}
+                />
+              </Rotulado>
+            )}
+            {campos.includes('telefone') && (
+              <div>
+                <Rotulado rotulo={t.telefone}>
+                  <input
+                    ref={campoTelefone}
+                    type="tel"
+                    inputMode="tel"
+                    data-testid="campo-telefone"
+                    value={transporte.telefone}
+                    readOnly={salvando}
+                    autoComplete="off"
+                    aria-invalid={erroDoTelefone !== null}
+                    aria-describedby={erroDoTelefone ? `${id}-erro-telefone` : undefined}
+                    onChange={(e) => mudarTransporte('telefone', e.target.value)}
+                  />
+                </Rotulado>
+                {erroDoTelefone && (
+                  <div className="notas-do-campo">
+                    <p id={`${id}-erro-telefone`} role="alert" data-testid="erro-telefone" className="erro-do-campo">
+                      {erroDoTelefone}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
-        <Rotulado rotulo={t.localizador}>
-          <input
-            data-testid="campo-localizador"
-            value={localizador}
+        {tipo === 'voo' && (
+          <BuscaDeVoo
+            conta={conta}
+            numero={transporte.numero}
+            data={inicioData}
+            travada={salvando}
+            foraDaViagem={inicioData && inicioFora(viagem, inicioData) ? mensagemDoInicio : null}
+            aoUsar={usarVoo}
+          />
+        )}
+
+        <fieldset className="pilha-curta">
+          <legend className="font-semibold">{t.inicio}</legend>
+          <div>
+            <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
+              <Rotulado rotulo={t.data}>
+                <input
+                  ref={campoInicioData}
+                  type="date"
+                  data-testid="campo-inicio-data"
+                  value={inicioData}
+                  readOnly={salvando}
+                  {...ligarAoErro('inicioData', `${id}-erro-inicio`, inicioIncompleto, erroDoInicio !== null)}
+                  onBlur={aoSairDaData}
+                  onChange={(e) => setInicioData(e.target.value)}
+                />
+              </Rotulado>
+              <Rotulado rotulo={t.hora}>
+                <input
+                  ref={campoInicioHora}
+                  type="time"
+                  data-testid="campo-inicio-hora"
+                  value={inicioHora}
+                  readOnly={salvando}
+                  {...ligarAoErro('inicioHora', `${id}-erro-inicio`, inicioIncompleto)}
+                  onChange={(e) => setInicioHora(e.target.value)}
+                />
+              </Rotulado>
+            </div>
+            <ErroDoCampo id={`${id}-erro-inicio`} testid="erro-inicio-data" mensagem={mensagemDoParInicio} />
+          </div>
+          <CampoFuso
+            momento={t.inicio.toLowerCase()}
+            testid="campo-inicio-fuso"
+            valor={inicioFuso}
+            travado={salvando}
+            aoMudar={escolherInicioFuso}
+          />
+        </fieldset>
+
+        <fieldset className="pilha-curta">
+          <legend className="font-semibold">{t.fim}</legend>
+          <div>
+            <div className="dois-campos" onKeyUp={aoMexerNasDatas} onBlur={aoSairDoPar}>
+              <Rotulado rotulo={t.data}>
+                <input
+                  ref={campoFimData}
+                  type="date"
+                  data-testid="campo-fim-data"
+                  value={fimData}
+                  readOnly={salvando}
+                  {...ligarAoErro('fimData', `${id}-erro-fim`, fimIncompleto, erroDoFim !== null)}
+                  onBlur={aoSairDaData}
+                  onChange={(e) => setFimData(e.target.value)}
+                />
+              </Rotulado>
+              <Rotulado rotulo={t.hora}>
+                <input
+                  ref={campoFimHora}
+                  type="time"
+                  data-testid="campo-fim-hora"
+                  value={fimHora}
+                  readOnly={salvando}
+                  {...ligarAoErro('fimHora', `${id}-erro-fim`, fimIncompleto)}
+                  onChange={(e) => setFimHora(e.target.value)}
+                />
+              </Rotulado>
+            </div>
+            <ErroDoCampo id={`${id}-erro-fim`} testid="erro-fim-data" mensagem={mensagemDoParFim} />
+          </div>
+          <CampoFuso
+            momento="fim"
+            testid="campo-fim-fuso"
+            valor={fimFuso}
+            travado={salvando}
+            aoMudar={(fuso) => {
+              setFimFuso(fuso);
+              setFimFusoEscolhido(true);
+            }}
+          />
+        </fieldset>
+
+        {regra !== 'nao_usa' && <CampoLinkMaps estado={linkMaps} testids={TESTIDS_DO_LINK} travado={salvando} />}
+
+        <div className="dois-campos">
+          <Rotulado rotulo={rotulos.origem}>
+            <input
+              data-testid="campo-origem"
+              value={origem}
+              readOnly={salvando}
+              autoComplete="off"
+              onChange={(e) => setOrigem(e.target.value)}
+            />
+          </Rotulado>
+          {rotulos.destino !== null && (
+            <Rotulado rotulo={rotulos.destino}>
+              <input
+                data-testid="campo-destino"
+                value={destino}
+                readOnly={salvando}
+                autoComplete="off"
+                onChange={(e) => setDestino(e.target.value)}
+              />
+            </Rotulado>
+          )}
+          <Rotulado rotulo={t.localizador}>
+            <input
+              data-testid="campo-localizador"
+              value={localizador}
+              readOnly={salvando}
+              autoComplete="off"
+              onChange={(e) => setLocalizador(e.target.value)}
+            />
+          </Rotulado>
+        </div>
+        <Rotulado rotulo={t.detalhes}>
+          <textarea
+            data-testid="campo-detalhes"
+            value={detalhes}
             readOnly={salvando}
-            autoComplete="off"
-            onChange={(e) => setLocalizador(e.target.value)}
+            rows={3}
+            onChange={(e) => setDetalhes(e.target.value)}
           />
         </Rotulado>
-      </div>
-      <Rotulado rotulo={t.detalhes}>
-        <textarea
-          data-testid="campo-detalhes"
-          value={detalhes}
-          readOnly={salvando}
-          rows={3}
-          onChange={(e) => setDetalhes(e.target.value)}
-        />
-      </Rotulado>
 
-      <fieldset className="pilha-curta">
-        <legend className="font-semibold">{t.paraQuem}</legend>
-        <p className="mini">{t.paraQuemAjuda}</p>
-        {opcoes.map((p) => (
-          <label key={p.id} className="opcao">
-            <input
-              type="checkbox"
-              data-testid={`pessoa-reserva-${p.id}`}
-              checked={pessoas.includes(p.id)}
-              aria-disabled={salvando || undefined}
-              onChange={(e) =>
-                !salvando &&
-                setPessoas((atual) => (e.target.checked ? [...atual, p.id] : atual.filter((x) => x !== p.id)))
-              }
-            />
-            <span>{p.ativo ? p.nome : textos.reservas.exMembro(p.nome)}</span>
-          </label>
-        ))}
-      </fieldset>
-
-      {impedimento !== null && (
-        <p role="alert" className="erro-do-campo">
-          {impedimento}
-        </p>
-      )}
-      <div className="acoes">
-        {impedimento === null && (
-          <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || linkMaps.faltaLer}>
-            {t.salvar}
-          </Botao>
-        )}
-        {conflito && impedimento === null && aoVerVersaoNova && (
-          <Botao
-            tipo="suave"
-            curto
-            data-testid="ver-versao-nova"
-            ocupado={ocupado}
-            onClick={() => aoVerVersaoNova(mudou())}
-          >
-            {textos.reservas.verVersaoNova}
-          </Botao>
-        )}
-        <Botao tipo="suave" curto data-testid="cancelar-reserva" ocupado={ocupado} onClick={aoCancelar}>
-          {t.cancelar}
-        </Botao>
+        <fieldset className="pilha-curta">
+          <legend className="font-semibold">{t.paraQuem}</legend>
+          <p className="mini">{t.paraQuemAjuda}</p>
+          {opcoes.map((p) => (
+            <label key={p.id} className="opcao">
+              <input
+                type="checkbox"
+                data-testid={`pessoa-reserva-${p.id}`}
+                checked={pessoas.includes(p.id)}
+                aria-disabled={salvando || undefined}
+                onChange={(e) =>
+                  !salvando &&
+                  setPessoas((atual) => (e.target.checked ? [...atual, p.id] : atual.filter((x) => x !== p.id)))
+                }
+              />
+              <span>{p.ativo ? p.nome : textos.reservas.exMembro(p.nome)}</span>
+            </label>
+          ))}
+        </fieldset>
       </div>
+      <footer className="painel-pe">
+        {impedimento !== null && (
+          <p role="alert" className="erro-do-campo">
+            {impedimento}
+          </p>
+        )}
+        <div className="acoes">
+          {impedimento === null && (
+            <Botao envia curto data-testid="salvar-reserva" ocupado={ocupado || linkMaps.faltaLer}>
+              {t.salvar}
+            </Botao>
+          )}
+          {conflito && impedimento === null && aoVerVersaoNova && (
+            <Botao
+              tipo="suave"
+              curto
+              data-testid="ver-versao-nova"
+              ocupado={ocupado}
+              onClick={() => aoVerVersaoNova(mudou())}
+            >
+              {textos.reservas.verVersaoNova}
+            </Botao>
+          )}
+          <Botao tipo="suave" curto data-testid="cancelar-reserva" ocupado={ocupado} onClick={aoCancelar}>
+            {t.cancelar}
+          </Botao>
+        </div>
+      </footer>
     </form>
   );
 }
