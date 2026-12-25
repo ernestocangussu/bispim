@@ -111,13 +111,18 @@ function lerRegras(texto: string): Regra[] | null {
   const regras: Regra[] = [];
   for (const parte of texto.replace(/\s+/g, ' ').split(';')) {
     if (!parte.trim()) continue;
+    // Depois da vírgula, a regra sem data vale na mesma época da anterior; depois do `;`, no ano todo.
+    let epocas: Epoca[] | null = null;
     for (const [i, regra] of parte.replace(VIRGULA_ENTRE_REGRAS, '$1\n').split('\n').entries()) {
       const partes = REGRA.exec(regra.trim());
       if (!partes) return null;
       const [, datas, semana, horas] = partes;
-      const epocas = datas === undefined ? null : lerLista(itens(datas), lerEpoca);
+      if (datas !== undefined) {
+        epocas = lerLista(itens(datas), lerEpoca);
+        if (!epocas) return null;
+      }
       const faixas = lerHoras(horas!);
-      if (!faixas || (datas !== undefined && !epocas)) return null;
+      if (!faixas) return null;
       const dias = semana === undefined ? null : lerDias(semana);
       if (dias?.size !== 0) regras.push({ soma: i > 0, epocas, dias, faixas });
     }
@@ -138,17 +143,21 @@ function juntar(faixas: Faixa[]): Faixa[] {
 
 /**
  * Quando o lugar abre no `dia` (AAAA-MM-DD): [] é fechado; null, não sei, porque o texto não foi reconhecido ou nenhuma
- * regra fala desta época do ano (pode estar fechado, ou só faltar no mapa).
+ * regra diz se ele abre nesta época do ano (pode estar fechado, ou só faltar no mapa).
  */
 export function horarioNoDia(texto: string, dia: string): Faixa[] | null {
   const data = new Date(`${dia}T00:00:00Z`);
   const semana = (data.getUTCDay() + 6) % 7;
   const noAno = data.getUTCMonth() * 100 + data.getUTCDate();
-  const daEpoca = lerRegras(texto)?.filter(
+  const regras = lerRegras(texto);
+  const daEpoca = regras?.filter(
     ({ epocas }) =>
       !epocas || epocas.some(([de, ate]) => (de <= ate ? de <= noAno && noAno <= ate : de <= noAno || noAno <= ate)),
   );
-  if (!daEpoca?.length) return null;
+  if (!regras || !daEpoca?.length) return null;
+  // Em "Apr-Oct 09:00-18:00; Mo off", fevereiro só tem a folga da semana: ela não diz que os outros dias fecham.
+  const soFolga = daEpoca.every((regra) => regra.faixas.length === 0 && regra.dias && !regra.epocas);
+  if (soFolga && regras.some((regra) => regra.epocas)) return null;
   let faixas: Faixa[] = [];
   for (const regra of daEpoca) {
     if (regra.dias && !regra.dias.has(semana)) continue;
