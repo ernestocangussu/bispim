@@ -1,6 +1,7 @@
 import { useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
 import { textos } from '../shared/textos';
+import { CreditoOsm } from './CreditoOsm';
 import { diaPorExtenso, diaPorExtensoComAno, formatarData } from './datas';
 import { diasDaViagem, foraDaViagem, type Periodo } from './lugares';
 import { Botao, Campo, seletorDe, useFoco } from './ui';
@@ -36,6 +37,8 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
   const [data, setData] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const daViagem = diasDaViagem(viagem);
+  /** Uma caixa por dia; null na viagem longa, que não as tem. */
+  const caixas = daViagem && [...new Set([...daViagem, ...doLugar, ...escolhidos])].sort();
   const cheio = escolhidos.length >= DIAS_POR_LUGAR_MAX;
   const por = (dia: string) => aoMudar([...new Set([...escolhidos, dia])].sort());
   const tirar = (dia: string) => aoMudar(escolhidos.filter((d) => d !== dia));
@@ -77,9 +80,9 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
           {t.limite}
         </p>
       )}
-      {daViagem ? (
+      {caixas ? (
         <div className="dias-da-viagem">
-          {[...new Set([...daViagem, ...doLugar, ...escolhidos])].sort().map((dia) => {
+          {caixas.map((dia) => {
             const marcado = escolhidos.includes(dia);
             return (
               <label key={dia} className="opcao">
@@ -97,6 +100,9 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
               </label>
             );
           })}
+          {/* "fechado" vem do horário: o aviso de que ele pode mudar vai junto (F10, C57). Dentro da lista, que já rola:
+              fora dela, com letra grande, o diálogo inteiro rolaria mais. */}
+          {fechaEm && caixas.some(fechaEm) && <CreditoOsm lugares={[]} comHorario />}
         </div>
       ) : (
         <>

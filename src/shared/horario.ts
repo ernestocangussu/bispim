@@ -113,6 +113,8 @@ function lerRegras(texto: string): Regra[] | null {
     if (!parte.trim()) continue;
     // Depois da vírgula, a regra sem data vale na mesma época da anterior; depois do `;`, no ano todo.
     let epocas: Epoca[] | null = null;
+    // Em "Dec 25 off, Su 10:00-14:00", não dá para saber se o domingo é só o do feriado ou o do ano todo.
+    let dataAvulsa = false;
     for (const [i, regra] of parte.replace(VIRGULA_ENTRE_REGRAS, '$1\n').split('\n').entries()) {
       const partes = REGRA.exec(regra.trim());
       if (!partes) return null;
@@ -124,6 +126,8 @@ function lerRegras(texto: string): Regra[] | null {
       const faixas = lerHoras(horas!);
       if (!faixas) return null;
       const dias = semana === undefined ? null : lerDias(semana);
+      if (datas !== undefined) dataAvulsa = !faixas.length || epocas!.every(([de, ate]) => de === ate);
+      else if (dataAvulsa && dias?.size) return null;
       if (dias?.size !== 0) regras.push({ soma: i > 0, epocas, dias, faixas });
     }
   }
