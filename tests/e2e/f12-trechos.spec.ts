@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { GRAVAR_ORDEM, LER } from './f10-apoio';
-import { doDia, naOrdem, noRoteiro, subir } from './f12-apoio';
+import { doDia, esperarNavegar, naOrdem, noRoteiro, subir } from './f12-apoio';
 import {
   abrirTrechos,
   CAFE,
@@ -167,6 +167,7 @@ test('Interface: no iPhone, com os lugares ainda por ler, nenhum trecho aparece,
     c.ordem(0, 'r1 a r2');
     liberar = c.m.segurar(LER);
   });
+  await esperarNavegar(page, abrindo);
   await naOrdem(page, dia, 'r1 r2');
   await page.waitForTimeout(300);
   expect(await linhas(page, dia)).toEqual([]);

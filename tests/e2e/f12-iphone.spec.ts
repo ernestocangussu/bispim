@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { LISTA } from './f03-tela-apoio';
 import { abrirIphone, cartao, IPHONE, J, LER, LER_ORDEM } from './f10-apoio';
-import { abrirRoteiroNoIphone, doDia, naOrdem } from './f12-apoio';
+import { abrirRoteiroNoIphone, doDia, esperarNavegar, naOrdem } from './f12-apoio';
 import { SEM_REDE } from './f14-tela-apoio';
 import { alcancavel, irEVoltar, rolagem } from './f16-apoio';
 import { esperarLeitura, voltarALista } from './f16-navegar';
@@ -158,6 +158,7 @@ test('P335: ao abrir, com a leitura da ordem presa: as reservas já aparecem; os
       liberar = m.segurar(LER_ORDEM);
     },
   });
+  await esperarNavegar(page, abrindo);
   await naOrdem(page, DIA, 'museu teatro');
   await expect(page.locator('[data-testid^="trecho-"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="erro"], [data-testid^="carregar-"]')).toHaveCount(0);
