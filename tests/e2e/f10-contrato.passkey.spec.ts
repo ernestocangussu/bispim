@@ -110,8 +110,10 @@ interface Passo {
   metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
   /** F12: em vez de /lugares, /ordem, ou /ordem/{dia} se não for vazio. */
   ordem?: string;
-  /** O lugar do endereço (PATCH e DELETE). */
+  /** O lugar do endereço (PATCH, DELETE e, com `nota`, PUT). */
   alvo?: Lugar;
+  /** PR 6: a rota da nota do lugar. */
+  nota?: true;
   outra?: boolean;
   viagemInexistente?: boolean;
   corpo?: unknown;
@@ -120,6 +122,8 @@ interface Passo {
   guarda?: Lugar;
   /** O que a spec manda: código e, nos erros, o motivo. */
   espera: [number, string?];
+  /** O que mais vem com o motivo, no corpo do erro (nota_mudou traz a nota atual). */
+  junto?: Record<string, unknown>;
 }
 
 const FAROL = barra('0xab12:0xcd34', 'Farol');
@@ -330,7 +334,75 @@ const PASSOS_ORDEM: Passo[] = [
   lerOrdem('nada mudou com as recusas', 'ana'),
 ];
 
-test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', async ({ browser }) => {
+// PR 6, C71: a rota da nota, `nota` no GET e o corpo do DELETE. Continua de onde PASSOS parou: ficaram `a` e `d`.
+const gravarNota = (
+  nome: string,
+  quem: Quem,
+  corpo: unknown,
+  espera: Passo['espera'],
+  resto: Partial<Passo> = {},
+): Passo => ({ nome: `nota: ${nome}`, quem, metodo: 'PUT', nota: true, alvo: 'a', corpo, espera, ...resto });
+const N1 = 'comprar o ingresso antes';
+const FAMILIA = '👨‍👩‍👧‍👦';
+const PASSOS_NOTA: Passo[] = [
+  // Sucesso.
+  gravarNota('membro escreve', 'bia', { nota: `  ${N1}\r\n🍷 \n`, antes: null }, [200]),
+  gravarNota('o mesmo de novo', 'bia', { nota: `  ${N1}\r\n🍷 \n`, antes: null }, [200]),
+  get('lista com nota, criador', 'ana'),
+  get('lista com nota, membro', 'bia'),
+  gravarNota('muda', 'ana', { nota: N1, antes: `${N1}\n🍷` }, [200]),
+  gravarNota('1.000 com emoji composto', 'ana', { nota: FAMILIA + 'ã'.repeat(999), antes: null }, [200], { alvo: 'd' }),
+  gravarNota('só espaços apaga', 'bia', { nota: ' \n ', antes: FAMILIA + 'ã'.repeat(999) }, [200], { alvo: 'd' }),
+  // Recusas: 400, 404, 409.
+  gravarNota('sem corpo', 'ana', undefined, [400, 'corpo_invalido']),
+  gravarNota('lista no corpo', 'ana', [], [400, 'corpo_invalido']),
+  gravarNota('sem antes', 'ana', { nota: 'x' }, [400, 'corpo_invalido']),
+  gravarNota('sem nota', 'ana', { antes: N1 }, [400, 'corpo_invalido']),
+  gravarNota('campo a mais', 'ana', { nota: 'x', antes: N1, nome: 'Y' }, [400, 'corpo_invalido']),
+  gravarNota('nota null', 'ana', { nota: null, antes: N1 }, [400, 'corpo_invalido']),
+  gravarNota('antes número', 'ana', { nota: 'x', antes: 1 }, [400, 'corpo_invalido']),
+  gravarNota('corpo enorme', 'ana', { nota: 'x'.repeat(80_000), antes: N1 }, [400, 'corpo_invalido']),
+  gravarNota('1.001', 'ana', { nota: 'x'.repeat(1001), antes: N1 }, [400, 'nota_longa']),
+  gravarNota('1.000 famílias', 'ana', { nota: FAMILIA.repeat(1000), antes: N1 }, [400, 'nota_longa']),
+  gravarNota('NUL', 'ana', { nota: 'a\0b', antes: N1 }, [400, 'nota_invalida']),
+  gravarNota('estranho, corpo inválido', 'estranho', { nota: 'x' }, [400, 'corpo_invalido']),
+  ...(['ex', 'estranho'] as const).map((q) =>
+    gravarNota(`${q} escreve`, q, { nota: 'x', antes: N1 }, [404, 'nao_encontrado']),
+  ),
+  gravarNota('lugar de outra viagem', 'ana', { nota: 'x', antes: null }, [404, 'nao_encontrado'], { alvo: 'alheio' }),
+  gravarNota('lugar inexistente', 'ana', { nota: 'x', antes: null }, [404, 'nao_encontrado'], { alvo: 'inexistente' }),
+  gravarNota('viagem inexistente', 'ana', { nota: 'x', antes: N1 }, [404, 'nao_encontrado'], {
+    viagemInexistente: true,
+  }),
+  gravarNota('a nota mudou', 'bia', { nota: 'x', antes: null }, [409, 'nota_mudou'], { junto: { nota: N1 } }),
+  gravarNota('apagar, e a nota mudou', 'bia', { nota: '', antes: 'outra' }, [409, 'nota_mudou'], {
+    junto: { nota: N1 },
+  }),
+  gravarNota('a nota foi apagada', 'bia', { nota: 'x', antes: 'antiga' }, [409, 'nota_mudou'], {
+    alvo: 'd',
+    junto: { nota: null },
+  }),
+  gravarNota('sem sessão', 'ninguem', { nota: 'x', antes: N1 }, [401, 'sem_sessao']),
+  gravarNota('sem X-Conta', 'ana', { nota: 'x', antes: N1 }, [409, 'conta_mudou'], { conta: null }),
+  post('nota no corpo', 'ana', { ...X, nota: 'x' }, [400, 'corpo_invalido']),
+  patch('PATCH com nota', 'ana', 'a', { nome: 'X', nota: 'x' }, [400, 'corpo_invalido']),
+  // O corpo do DELETE.
+  { ...del('corpo vazio', 'ana', 'a', [400, 'corpo_invalido']), corpo: {} },
+  { ...del('campo a mais', 'ana', 'a', [400, 'corpo_invalido']), corpo: { nota: N1, antes: null } },
+  { ...del('nota número', 'ana', 'a', [400, 'corpo_invalido']), corpo: { nota: 1 } },
+  { ...del('estranho, com a nota errada', 'estranho', 'a', [404, 'nao_encontrado']), corpo: { nota: null } },
+  { ...del('membro, com a nota errada', 'bia', 'a', [403, 'sem_permissao']), corpo: { nota: null } },
+  { ...del('a nota mudou', 'ana', 'a', [409, 'nota_mudou']), corpo: { nota: null }, junto: { nota: N1 } },
+  { ...del('a nota foi apagada', 'ana', 'd', [409, 'nota_mudou']), corpo: { nota: 'x' }, junto: { nota: null } },
+  get('nada mudou com as recusas da nota', 'bia'),
+  { ...del('com a nota certa', 'ana', 'a', [204]), corpo: { nota: N1 } },
+  { ...del('sem nota', 'ana', 'd', [204]), corpo: { nota: null } },
+  get('lista vazia no fim', 'ana'),
+];
+
+test('C14/C71: sucesso e cada erro, com a nota do lugar: o simulado responde igual à API de verdade', async ({
+  browser,
+}) => {
   const lados = { real: await deVerdade(browser), simulado: await simulado(browser) };
   const guardados = { real: {}, simulado: {} } as Record<keyof typeof lados, Partial<Record<Lugar, string>>>;
   const rodar = async (qual: keyof typeof lados, p: Passo) => {
@@ -343,7 +415,7 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
       p.quem,
       p.metodo,
       p.ordem === undefined
-        ? `/api/viagens/${viagem}/lugares${alvo ? `/${alvo}` : ''}`
+        ? `/api/viagens/${viagem}/lugares${alvo ? `/${alvo}` : ''}${p.nota ? '/nota' : ''}`
         : `/api/viagens/${viagem}/ordem${p.ordem ? `/${p.ordem}` : ''}`,
       p.corpo,
       conta,
@@ -356,17 +428,18 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
     texto = texto.replace(/"(Ana|Bia|Ex|Estranho) [0-9a-f]{6}"/g, '"$1"');
     return { status: r.status, tipo: r.tipo, corpo: texto ? (JSON.parse(texto) as unknown) : null };
   };
-  for (const [i, p] of [...PASSOS, ...PASSOS_ORDEM].entries()) {
+  for (const [i, p] of [...PASSOS, ...PASSOS_ORDEM, ...PASSOS_NOTA].entries()) {
     const [real, sim] = [await rodar('real', p), await rodar('simulado', p)];
     const rotulo = `passo ${i + 1}: ${p.metodo} ${p.nome}`;
     const [status, erro] = p.espera;
     expect.soft(real.status, `${rotulo}: API de verdade ${JSON.stringify(real.corpo)}`).toBe(status);
-    if (erro) expect.soft(real.corpo, `${rotulo}: API de verdade`).toEqual({ erro });
+    if (erro) expect.soft(real.corpo, `${rotulo}: API de verdade`).toEqual({ erro, ...p.junto });
     expect.soft(sim, `${rotulo}: simulado diferente da API de verdade`).toEqual(real);
   }
 
   // O limite: enche as duas e compara o 301º e o repetido no limite.
   const limite: unknown[] = [];
+  const notas: unknown[] = [];
   for (const l of Object.values(lados)) {
     const caminho = `/api/viagens/${l.outra}/lugares`;
     for (let i = 1; i < 300; i += 23)
@@ -379,7 +452,23 @@ test('C14: sucesso e cada erro: o simulado responde igual à API de verdade', as
     const cheio = await l.pedir('ana', 'POST', caminho, X);
     const repetido = await l.pedir('ana', 'POST', caminho, { mapsLink: FAROL, nome: 'X' });
     limite.push([total, cheio, repetido]);
+    // PR 6, C71: 60 notas de 1.000 enchem a viagem; a 61ª não cabe, e diminuir uma continua possível.
+    const todos = JSON.parse((await l.pedir('ana', 'GET', caminho)).texto) as { id: string }[];
+    const nota = (i: number, nota: string, antes: string | null = null) =>
+      l.pedir('ana', 'PUT', `${caminho}/${todos[i]!.id}/nota`, { nota, antes });
+    const mil = 'n'.repeat(1000);
+    for (let i = 0; i < 60; i += 20)
+      await Promise.all(Array.from({ length: 20 }, (_, k) => nota(i + k, mil))).then((rs) =>
+        expect(rs.map((r) => r.status)).toEqual(rs.map(() => 200)),
+      );
+    notas.push([await nota(60, 'n'), await nota(0, 'n'.repeat(999), mil), await nota(60, 'n')]);
   }
+  expect(notas[0]).toMatchObject([
+    { status: 409, texto: '{"erro":"limite_de_notas"}' },
+    { status: 200 },
+    { status: 200, texto: '{"nota":"n"}' },
+  ]);
+  expect(notas[1]).toEqual(notas[0]);
   expect(limite[0]).toMatchObject([
     300,
     { status: 409, texto: '{"erro":"limite_de_lugares"}' },

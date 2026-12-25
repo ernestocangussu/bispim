@@ -1600,9 +1600,9 @@ describe('C17 (F12): migração 0012', () => {
     };
     const semOsm = (l: Record<string, unknown>[]) =>
       l.map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => !k.startsWith('osm_'))));
-    // As colunas da 0014 (F10, PR 4), que saem e voltam vazias abaixo; os lugares dos outros testes podem tê-las cheias.
+    // As colunas da 0014 (F10, PR 4) e a da 0015 (PR 6), que saem e voltam vazias abaixo; os lugares dos outros testes podem tê-las cheias.
     await env.DB.prepare(
-      'UPDATE lugar SET horario = NULL, ficha_em = NULL, ficha_tentou_em = NULL, ficha_tentativas = 0',
+      'UPDATE lugar SET horario = NULL, ficha_em = NULL, ficha_tentou_em = NULL, ficha_tentativas = 0, nota = NULL',
     ).run();
     const antes = await linhas();
     const pedidos = geoapify(
@@ -1621,8 +1621,8 @@ describe('C17 (F12): migração 0012', () => {
 
     // A 0013 (PR 3b) vem junto e cria tabelas: saem antes, para ela poder rodar de novo.
     for (const t of ['trecho', 'uso_transitous']) await env.DB.prepare(`DROP TABLE ${t}`).run();
-    // A 0014 também, e cria colunas.
-    for (const col of ['horario', 'ficha_em', 'ficha_tentou_em', 'ficha_tentativas'])
+    // A 0014 e a 0015 também, e criam colunas.
+    for (const col of ['horario', 'ficha_em', 'ficha_tentou_em', 'ficha_tentativas', 'nota'])
       await env.DB.prepare(`ALTER TABLE lugar DROP COLUMN ${col}`).run();
     await env.DB.prepare("DELETE FROM d1_migrations WHERE name >= '0012'").run();
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);

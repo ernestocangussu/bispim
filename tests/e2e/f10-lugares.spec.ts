@@ -16,6 +16,7 @@ import {
   dialogoDias,
   ENDERECO,
   ESCRITA,
+  itensDoMenu,
   LER,
   MUDAR,
   PINO_SOLTO,
@@ -470,12 +471,26 @@ test.describe('Viagem com mais de 60 dias', () => {
 });
 
 test.describe('Quem pode o quê', () => {
-  test('C8/C9: outro membro: sem dias no formulário, com a explicação; sem escolher dias nem renomear; menu só no que pode excluir', async ({
+  test('C8/C9: outro membro: sem dias no formulário, com a explicação; sem escolher dias nem renomear; o menu só exclui o que ela pode', async ({
     page,
   }) => {
     const { m } = await abrirLugares(page, { eu: 'bia' });
     await expect(page.locator('[data-testid^="escolher-dias-"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid^="opcoes-lugar-"]')).toHaveCount(1);
+    // PR 6: o menu aparece em todos, por causa da nota; só o lugar que ela pode excluir tem a exclusão.
+    await expect(page.locator('[data-testid^="opcoes-lugar-"]')).toHaveCount(4);
+    for (const [id, b] of [
+      ['farol', VISITAR],
+      ['cafe', D(8)],
+      ['cafe', D(9)],
+      ['bar', VISITAR],
+    ] as const) {
+      await abrirMenu(page, id, b);
+      expect(await itensDoMenu(page), `${id} em ${b}`).toEqual(
+        id === 'bar' ? ['editar-nota', 'excluir-lugar'] : ['editar-nota'],
+      );
+      await page.keyboard.press('Escape');
+      await semCamada(page);
+    }
     await novo(page);
     await expect(page.getByTestId('lugar-dias')).toHaveCount(0);
     await expect(form(page)).toContainText('O lugar entra em Para visitar. Quem criou a viagem escolhe o dia.');
@@ -501,7 +516,10 @@ test.describe('Quem pode o quê', () => {
       page.getByText('Este lugar já está num dia da viagem. Só quem criou a viagem pode excluí-lo.'),
     ).toBeVisible();
     await expect(cartao(page, 'bar', D(8))).toBeAttached();
-    await expect(page.getByTestId(`opcoes-lugar-bar-${D(8)}`)).toHaveCount(0);
+    // PR 6: o menu continua, só com a nota.
+    await semCamada(page);
+    await abrirMenu(page, 'bar', D(8));
+    expect(await itensDoMenu(page)).toEqual(['editar-nota']);
   });
 
   test('C8: a viagem é transferida com o formulário aberto: relê, descarta os dias, diz que só o criador muda e guarda o texto', async ({
