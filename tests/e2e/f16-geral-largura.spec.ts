@@ -31,8 +31,30 @@ const vinte = (m: MundoF10, v: ViagemSim) => {
   for (const l of 'CDEFGHIJKLMNOPQRST') v.ativos.push(m.pessoa(l + 'm'.repeat(59)).id);
 };
 
+/**
+ * A página não rolou para o lado, nem pode rolar. Quem rola no computador é a área central (`main.meio`), e não o
+ * documento (P451): lê a posição dela e de tudo em volta e depois tenta empurrar cada uma para o lado.
+ */
+async function naoRolouDeLado(page: Page): Promise<void> {
+  const medidas = await page.locator('main.meio').evaluate((meio) => {
+    const lidas = [{ quem: 'janela', posicao: scrollX, empurrada: 0 }];
+    for (let e: Element | null = meio; e; e = e.parentElement) {
+      const posicao = e.scrollLeft;
+      e.scrollLeft = posicao + 500;
+      lidas.push({ quem: e === meio ? 'meio' : e.tagName, posicao, empurrada: e.scrollLeft - posicao });
+      e.scrollLeft = posicao;
+    }
+    return lidas;
+  });
+  expect(medidas.map((x) => x.quem)).toEqual(expect.arrayContaining(['meio', 'BODY', 'HTML']));
+  expect(
+    medidas.filter((x) => x.posicao !== 0 || x.empurrada !== 0),
+    'só a faixa rola para o lado, nunca a página',
+  ).toEqual([]);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
-for (const largura of [899, 1280])
+for (const largura of [899, 900, 1280])
   test(`E3 e E11: ${largura} px, viagem de 30 dias: só a faixa rola para o lado, até o último dia, também pelo teclado; controles com 44 px`, async ({
     page,
   }) => {
@@ -48,9 +70,7 @@ for (const largura of [899, 1280])
     await diaGeral(page, J(13)).hover();
     await page.mouse.wheel(5000, 0);
     await expect(ultimo).toBeInViewport({ ratio: 1 });
-    const daPagina = () =>
-      page.evaluate(() => [scrollX, document.documentElement.scrollLeft, document.body.scrollLeft]);
-    expect(await daPagina(), 'a página não rolou').toEqual([0, 0, 0]);
+    await naoRolouDeLado(page);
     // Pelo teclado, o dia com o foco vem para a tela.
     await page.mouse.wheel(-5000, 0);
     await expect(ultimo).not.toBeInViewport();
@@ -58,7 +78,7 @@ for (const largura of [899, 1280])
     for (let i = 0; i < 29; i++) await page.keyboard.press('Tab');
     await expect(ultimo).toBeFocused();
     await expect(ultimo).toBeInViewport({ ratio: 1 });
-    expect(await daPagina()).toEqual([0, 0, 0]);
+    await naoRolouDeLado(page);
   });
 
 // ---------------------------------------------------------------------------------------------------------------------
