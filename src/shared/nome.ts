@@ -7,7 +7,7 @@ export const NOME_MAX = 40;
 const UNIDADES_POR_CARACTERE = 5;
 
 // U+2800 (braille vazio) é um símbolo para o Unicode, mas aparece em branco.
-const CARACTERE_VISIVEL = /[^\p{Default_Ignorable_Code_Point}\p{White_Space}\p{M}\u2800]/u;
+export const CARACTERE_VISIVEL = /[^\p{Default_Ignorable_Code_Point}\p{White_Space}\p{M}\u2800]/u;
 // Controles, quebras de linha do Unicode e caracteres que invertem a direção do texto.
 const NAO_ACEITO = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
 

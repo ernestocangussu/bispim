@@ -245,6 +245,7 @@ export const lugar = sqliteTable(
     lng: real('lng'),
     mapsLugar: text('maps_lugar'),
     chaveMaps: text('chave_maps').notNull(),
+    nota: text('nota'), // do grupo (F10, PR 6); sem nota é null, nunca texto vazio
     ...colunasOsm,
     osmTipo: text('osm_tipo'), // um TipoLugar (shared/ponto-osm.ts)
     // Ficha do lugar no OpenStreetMap, pela `osm_ref` (F10, PR 4; worker/pontos.ts). `horario` é o `opening_hours` como
