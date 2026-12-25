@@ -24,6 +24,8 @@ export interface LugarSim {
   /** PR 3: o que a busca achou; nulos até ela achar. */
   pontoAproximado: { lat: number; lng: number } | null;
   tipoLugar: TipoSim | null;
+  /** PR 4: o horário cru, como veio da ficha. */
+  horario: string | null;
 }
 export type TipoSim = 'museu' | 'restaurante' | 'cafe' | 'loja' | 'hotel' | 'parque' | 'atracao';
 export const TIPOS_LUGAR: TipoSim[] = ['museu', 'restaurante', 'cafe', 'loja', 'hotel', 'parque', 'atracao'];
@@ -68,6 +70,7 @@ export class MundoF10 extends MundoF03 {
       dias?: string[];
       tipoLugar?: TipoSim;
       pontoAproximado?: { lat: number; lng: number };
+      horario?: string;
     } = {},
   ) {
     const mapsLink = o.mapsLink ?? barra(`0x${(this.lugares.length + 0x100).toString(16)}:0x9`);
@@ -83,6 +86,7 @@ export class MundoF10 extends MundoF03 {
       dias: [...(o.dias ?? [])].sort(),
       pontoAproximado: o.pontoAproximado ?? null,
       tipoLugar: o.tipoLugar ?? null,
+      horario: o.horario ?? null,
     };
     this.lugares.push(l);
     return l;
@@ -177,6 +181,7 @@ export class MundoF10 extends MundoF03 {
             lugarMaps: l.lugarMaps,
             pontoAproximado: l.pontoAproximado,
             tipoLugar: l.tipoLugar,
+            horario: l.horario,
             dias: l.dias,
             criadoPor: {
               id: l.criadoPor,
