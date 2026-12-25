@@ -166,6 +166,8 @@ export const NOVOS: Estado[] = [
       await expect(page.getByTestId('a-seguir')).toBeVisible();
       await page.getByTestId('dias-anteriores').click();
       await expect(page.getByTestId('reserva-r1')).toBeAttached();
+      // A faixa passa a marcar o primeiro dia um instante depois de os dias entrarem na tela (P373).
+      await expect(page.getByTestId('faixa-2027-01-10')).toHaveAttribute('aria-current', 'true');
     },
   },
   {
