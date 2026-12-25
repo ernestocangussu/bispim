@@ -1,4 +1,4 @@
-import { expect, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test';
 
 // F16, PRs 1 e 2a: onde cada controle foi parar no layout novo. Os testes das outras features chegam aos controles por aqui, e
 // não por passos repetidos em cada arquivo. Nenhum ajudante confere regra: só abre a camada ou a seção certa.
@@ -151,6 +151,47 @@ export async function abrirEdicao(page: Page): Promise<void> {
   await abrirOpcoes(page);
   await page.getByTestId('editar-viagem').click();
   await expect(page.getByTestId('campo-nome-viagem')).toBeVisible();
+}
+
+/**
+ * Em /admin, abre o detalhe da reserva no painel (F16, PR 3d): é nele que estão Editar, Excluir, os anexos, Como chegar e
+ * Ligar. Devolve o painel. Não faz nada se o detalhe dela já está aberto. Se o painel cobre a lista com outra reserva, fecha-o antes.
+ */
+export async function abrirReserva(page: Page, id: string): Promise<Locator> {
+  const fechar = page.getByTestId('fechar-detalhe');
+  const aberta = () => new URL(page.url()).searchParams.get('reserva') === id;
+  const painel = page.getByTestId('painel-reserva');
+  if (aberta() && (await fechar.isVisible())) return painel;
+  const linha = page.getByTestId(`abrir-reserva-${id}`);
+  // Com o painel no lugar da lista, a linha existe, mas está escondida.
+  await expect(linha.or(fechar).filter({ visible: true }).first()).toBeVisible();
+  if (await fechar.isVisible()) {
+    const [p, l] = [await painel.boundingBox(), await linha.boundingBox()];
+    if (!p || !l || p.x < l.x + l.width) await fechar.click();
+  }
+  await linha.click();
+  await expect(painel).toBeVisible();
+  await expect(fechar).toBeVisible();
+  await expect.poll(aberta, `endereço com a reserva ${id}`).toBe(true);
+  return painel;
+}
+
+/**
+ * Em /admin, deixa a lista de Reservas à vista: sem largura para os dois, o detalhe ocupa o lugar dela (F16, PR 3d, D21), e
+ * é preciso fechá-lo. Com o painel ao lado, não faz nada. Não serve com o formulário aberto.
+ */
+export async function verLista(page: Page): Promise<void> {
+  const [nova, fechar] = [page.getByTestId('nova-reserva'), page.getByTestId('fechar-detalhe')];
+  await expect(nova.or(fechar).filter({ visible: true }).first()).toBeVisible();
+  if (!(await nova.isVisible())) await fechar.click();
+  await expect(nova).toBeVisible();
+}
+
+/** Em /admin, abre o formulário de edição da reserva: detalhe no painel e, nele, Editar. */
+export async function editarReserva(page: Page, id: string): Promise<void> {
+  await abrirReserva(page, id);
+  await page.getByTestId(`editar-reserva-${id}`).click();
+  await expect(page.getByTestId('form-reserva')).toBeVisible();
 }
 
 /** Deixa `sair-viagem` à vista: no computador está no menu "…"; no iPhone, na aba Grupo. */

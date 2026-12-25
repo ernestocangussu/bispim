@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { CRIAR, EDITAR, linkDoLugar, simularF03, TIPOS_RESERVA, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
-import { esperarParada } from './f16-navegar';
+import { abrirReserva, editarReserva, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F17, PR 1, telas: o que só existe na tela (campos e rótulos por tipo no formulário, detalhe no iPhone e no
@@ -90,9 +90,9 @@ async function nova(page: Page, tipo: string) {
 }
 const salvar = (page: Page) => page.getByTestId('salvar-reserva').click();
 const campo = (page: Page, nome: string) => page.getByTestId(`campo-${nome}`);
-/** Onde fica o detalhe de uma reserva: no iPhone, o `detalhe-reserva`; no computador, o cartão (esclarecimento 5). */
+/** Onde fica o detalhe de uma reserva: no iPhone, o `detalhe-reserva`; no computador, o painel (F16, PR 3d). */
 async function detalheDe(page: Page, caminho: string, id: string): Promise<Locator> {
-  if (caminho === ADMIN) return page.getByTestId(`reserva-${id}`);
+  if (caminho === ADMIN) return abrirReserva(page, id);
   await page.goto(`${IPHONE}?reserva=${id}`);
   const d = page.getByTestId('detalhe-reserva');
   await expect(d).toBeVisible();
@@ -339,11 +339,11 @@ test.describe('C4: telefone inválido na tela', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C5, C6: troca de tipo e reserva antiga', () => {
-  test('C5: trocar um traslado para hospedagem e salvar apaga empresa e telefone; os campos somem do cartão', async ({
+  test('C5: trocar um traslado para hospedagem e salvar apaga empresa e telefone; os campos somem do detalhe', async ({
     page,
   }) => {
     const m = await abrir(page, ADMIN);
-    await page.getByTestId('editar-reserva-traslado').click();
+    await editarReserva(page, 'traslado');
     await expect(campo(page, 'empresa')).toHaveValue('Motorista Joe');
     await expect(campo(page, 'telefone')).toHaveValue(TELEFONE);
     await page.getByTestId('campo-tipo').selectOption('hospedagem');
@@ -357,14 +357,14 @@ test.describe('C5, C6: troca de tipo e reserva antiga', () => {
     expect(corpo.empresa ?? null).toBeNull();
     expect(corpo.telefone ?? null).toBeNull();
     expect(m.porId('traslado')).toMatchObject({ tipo: 'hospedagem', empresa: null, telefone: null });
-    const cartao = page.getByTestId('reserva-traslado');
+    const cartao = await abrirReserva(page, 'traslado');
     await expect(cartao.getByTestId('detalhe-empresa')).toHaveCount(0);
     await expect(cartao.getByTestId('ligar')).toHaveCount(0);
   });
 
   test('C6: reserva antiga (sem os campos) abre, edita e salva sem pedir nenhum deles', async ({ page }) => {
     const m = await abrir(page, ADMIN);
-    await page.getByTestId('editar-reserva-antigo').click();
+    await editarReserva(page, 'antigo');
     await expect(campo(page, 'empresa')).toHaveValue('');
     await expect(campo(page, 'numero')).toHaveValue('');
     await page.getByTestId('campo-titulo').fill('Voo antigo editado');

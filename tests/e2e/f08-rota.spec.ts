@@ -9,7 +9,7 @@ import {
   type MundoF03,
 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
-import { esperarParada } from './f16-navegar';
+import { abrirReserva, editarReserva, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F08, PR 1, telas: o campo do link no computador e "Como chegar" no iPhone e no computador, com a API simulada.
@@ -152,11 +152,7 @@ test.describe('Computador: o campo do link', () => {
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     expect(m.corpos(CRIAR)[0]).toMatchObject({ mapsLink: LINK, origem: 'Museu do Farol' });
     const id = m.reservas.find((r) => r.titulo === 'Nova')!.id;
-    await conferirRota(
-      page.getByTestId(`reserva-${id}`).getByTestId('como-chegar'),
-      '12.3456,-45.6789',
-      'Museu do Farol',
-    );
+    await conferirRota((await abrirReserva(page, id)).getByTestId('como-chegar'), '12.3456,-45.6789', 'Museu do Farol');
   });
 
   test('C4: link curto, de rota, de lista e de outro site → mensagem no campo que diz o que fazer; nada é enviado', async ({
@@ -184,7 +180,7 @@ test.describe('Computador: o campo do link', () => {
     page,
   }) => {
     const { m } = await abrir(page, ADMIN);
-    await page.getByTestId('editar-reserva-antiga').click();
+    await editarReserva(page, 'antiga');
     await page.getByTestId('campo-titulo').fill('Jantar');
     await salvar(page);
     await erroNoCampo(page);
@@ -199,7 +195,7 @@ test.describe('Computador: o campo do link', () => {
     page,
   }) => {
     const { m } = await abrir(page, ADMIN);
-    await page.getByTestId('editar-reserva-hotel').click();
+    await editarReserva(page, 'hotel');
     await expect(campo(page)).toHaveValue(LINK);
     await page.getByTestId('campo-tipo').selectOption('voo');
     await salvar(page);
@@ -207,7 +203,7 @@ test.describe('Computador: o campo do link', () => {
     expect(await m.contarEnviadosDepois(EDITAR)).toBe(1);
     expect(m.porId('hotel')).toMatchObject({ tipo: 'voo', mapsLink: null, ponto: null });
     await conferirRota(
-      page.getByTestId('reserva-hotel').getByTestId('como-chegar'),
+      (await abrirReserva(page, 'hotel')).getByTestId('como-chegar'),
       'Pousada do Farol',
       'Pousada do Farol',
     );
@@ -239,7 +235,7 @@ test.describe('Computador: o campo do link', () => {
     page,
   }) => {
     const { m } = await abrir(page, ADMIN);
-    await page.getByTestId('editar-reserva-hotel').click();
+    await editarReserva(page, 'hotel');
     await expect(campo(page)).toHaveValue(LINK);
     Object.assign(m.porId('hotel')!, { tipo: 'outro', mapsLink: null, ponto: null });
     await page.getByTestId('campo-tipo').selectOption('evento');
@@ -274,9 +270,9 @@ for (const [onde, caminho] of [
   ['computador', ADMIN],
 ] as const)
   test.describe(`Como chegar, ${onde}`, () => {
-    /** O lugar do "Como chegar" de uma reserva: no iPhone, o detalhe; no computador, o cartão. */
+    /** O lugar do "Como chegar" de uma reserva: no iPhone, o detalhe; no computador, o painel. */
     const em = async (page: Page, id: string) => {
-      if (caminho === ADMIN) return page.getByTestId(`reserva-${id}`);
+      if (caminho === ADMIN) return abrirReserva(page, id);
       await page.goto(`${IPHONE}?reserva=${id}`);
       const d = page.getByTestId('detalhe-reserva');
       await expect(d).toContainText(`Título ${id}`);
@@ -303,11 +299,8 @@ for (const [onde, caminho] of [
       page,
     }) => {
       const { fora } = await abrir(page, caminho);
-      let lugar = page.getByTestId('reserva-hotel');
-      if (caminho === IPHONE) {
-        await page.getByTestId('abrir-reserva-hotel').click();
-        lugar = page.getByTestId('detalhe-reserva');
-      }
+      await page.getByTestId('abrir-reserva-hotel').click();
+      const lugar = page.getByTestId(caminho === IPHONE ? 'detalhe-reserva' : 'painel-reserva');
       const link = lugar.getByTestId('como-chegar');
       await expect(link).toBeVisible();
       await esperarParada(page);

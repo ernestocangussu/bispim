@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
+import { abrirReserva, editarReserva, verLista } from './f16-navegar';
 import { digitarData, expect, test } from './helpers';
 import { painel, SEM_CONEXAO, SEM_REDE, type Pessoa, type ViagemSim } from './f14-tela-apoio';
 import {
@@ -182,7 +183,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
   }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
-    await page.getByTestId('editar-reserva-r1').click();
+    await editarReserva(page, 'r1');
     await expect(page.getByTestId('form-reserva')).toBeVisible();
     await expect(page.getByTestId('campo-tipo')).toHaveValue('voo');
     await expect(page.getByTestId('campo-titulo')).toHaveValue('Voo GRU-LIS');
@@ -210,7 +211,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
   test('C17: o criador edita a reserva de outro membro', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).ana));
     await abrir(page, m.viagemPorId('v1')!);
-    await page.getByTestId('editar-reserva-r1').click();
+    await editarReserva(page, 'r1');
     await page.getByTestId('campo-localizador').fill('XYZ999');
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
@@ -220,7 +221,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
   test('C17: cancelar a edição não grava nada', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
-    await page.getByTestId('editar-reserva-r1').click();
+    await editarReserva(page, 'r1');
     await page.getByTestId('campo-titulo').fill('Outro título');
     await page.getByTestId('cancelar-reserva').click();
     // F16, D4: com texto alterado, Cancelar pergunta antes de descartar.
@@ -233,12 +234,15 @@ test.describe('C17: criar, editar e excluir reserva', () => {
   test('C17: excluir pede confirmação; cancelar mantém; confirmar apaga e a reserva some', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     await page.getByTestId('excluir-reserva-r1').click();
     await expect(page.getByTestId('confirmar')).toBeVisible();
     await expect(painel(page)).toContainText('Voo GRU-LIS');
     await page.getByTestId('cancelar').click();
     expect(await m.contarEnviadosDepois(EXCLUIR)).toBe(0);
+    await verLista(page);
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
+    await abrirReserva(page, 'r1');
     await page.getByTestId('excluir-reserva-r1').click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
@@ -249,6 +253,7 @@ test.describe('C17: criar, editar e excluir reserva', () => {
   test('C17: excluir com a resposta perdida → a tela relê a lista e a reserva some', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const leituras = m.contar(LISTA);
     m.perder(EXCLUIR);
     await page.getByTestId('excluir-reserva-r1').click();
@@ -266,6 +271,7 @@ test.describe('C17: anexos pela tela', () => {
   }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const conteudo = Buffer.alloc(300_000, 7);
     const liberar = m.segurar(ENVIAR);
     await page.getByTestId('anexar-r1').setInputFiles(arquivo('cartao.pdf', conteudo));
@@ -282,6 +288,7 @@ test.describe('C17: anexos pela tela', () => {
   test('C17: anexar vários arquivos de uma vez (png e pkpass)', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     await page
       .getByTestId('anexar-r1')
       .setInputFiles([
@@ -307,12 +314,14 @@ test.describe('C17: anexos pela tela', () => {
     const novo = () => m.porId('r1')!.anexos.find((a) => a.nome === 'reserva hotel.pdf');
     await expect.poll(() => !!novo()).toBe(true);
     await conferirEnvio(page, novo()!.nome, conteudo);
+    await abrirReserva(page, 'r1');
     await expect(page.getByTestId(`anexo-${novo()!.id}`)).toBeVisible();
   });
 
   test('C17: baixar → arquivo salvo com o nome original e os mesmos bytes, pedido com X-Conta', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).cris));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const a = m.porId('r1')!.anexos[0]!;
     const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`baixar-${a.id}`).click()]);
     expect(d.suggestedFilename()).toBe('bilhete.pdf');
@@ -324,6 +333,7 @@ test.describe('C17: anexos pela tela', () => {
   test('C17: apagar anexo pede confirmação; cancelar mantém; confirmar apaga', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const a = m.porId('r1')!.anexos[0]!;
     await page.getByTestId(`apagar-anexo-${a.id}`).click();
     await expect(page.getByTestId('confirmar')).toBeVisible();
@@ -340,6 +350,7 @@ test.describe('C17: anexos pela tela', () => {
   test('C17: envio com a resposta perdida → a tela relê a lista e mostra o anexo (sem duplicar)', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     m.perder(ENVIAR);
     await page.getByTestId('anexar-r1').setInputFiles(arquivo('perdido.pdf', 'p'));
     const novo = () => m.porId('r1')!.anexos.find((a) => a.nome === 'perdido.pdf');
@@ -366,10 +377,12 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
   }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).cris));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const a = m.porId('r1')!.anexos[0]!;
-    await expect(page.getByTestId('reserva-r1')).toBeVisible();
     for (const id of EDICAO(a.id)) await expect(page.getByTestId(id), id).toHaveCount(0);
     await expect(page.getByTestId(`baixar-${a.id}`)).toBeVisible();
+    await verLista(page);
+    await expect(page.getByTestId('reserva-r1')).toBeVisible();
     await expect(page.getByTestId('nova-reserva')).toBeVisible();
     // Arrastar um arquivo para a reserva de outro não envia nada.
     await arrastar(page, page.getByTestId('reserva-r1'), [arquivo('intruso.pdf', 'x')]);
@@ -383,6 +396,7 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
     }) => {
       const m = await simularF03(page, (m) => m.entrarComo(cena(m)[quem]));
       await abrir(page, m.viagemPorId('v1')!);
+      await abrirReserva(page, 'r1');
       const a = m.porId('r1')!.anexos[0]!;
       for (const id of EDICAO(a.id)) await expect(page.getByTestId(id), id).toHaveCount(1);
     });
@@ -396,6 +410,7 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
       m.entrarComo(c.ana);
     });
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     await expect(page.getByTestId('editar-reserva-r1')).toBeVisible();
     await expect(page.getByTestId('anexar-r1')).toHaveCount(1);
   });
@@ -415,6 +430,8 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
     const id = m.reservas.find((r) => r.titulo === 'Jantar')!.id;
     await expect(page.getByTestId(`editar-reserva-${id}`)).toBeVisible();
     await expect(page.getByTestId(`anexar-${id}`)).toHaveCount(1);
+    // Com o detalhe dela aberto: sem ele, a ausência do botão não provaria nada.
+    await abrirReserva(page, 'r1');
     await expect(page.getByTestId('editar-reserva-r1')).toHaveCount(0);
   });
 });
@@ -476,6 +493,8 @@ test.describe('C17: formulário (fusos e validação)', () => {
       await page.getByTestId('campo-inicio-fuso').selectOption('Europe/Paris');
       await page.getByTestId('salvar-reserva').click();
       await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+      // Salvar mostra o detalhe (F16, PR 3d, D24).
+      await verLista(page);
       await page.getByTestId('nova-reserva').click();
       await expect(page.getByTestId('campo-inicio-fuso')).toHaveValue('Europe/Paris');
     });
@@ -735,6 +754,9 @@ test.describe('C19: só com o teclado', () => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
     await page.getByTestId('reservas').locator('h2').focus();
+    await tabAte(page, 'abrir-reserva-r1');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('painel-reserva')).toBeVisible();
     await tabAte(page, 'anexar-r1');
     const [escolha] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Space')]);
     await escolha.setFiles(arquivo('teclado.pdf', 'feito pelo teclado'));
@@ -748,6 +770,9 @@ test.describe('C19: só com o teclado', () => {
     await abrir(page, m.viagemPorId('v1')!);
     const a = m.porId('r1')!.anexos[0]!;
     await page.getByTestId('reservas').locator('h2').focus();
+    await tabAte(page, 'abrir-reserva-r1');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('painel-reserva')).toBeVisible();
     await tabAte(page, `baixar-${a.id}`);
     const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
     expect(d.suggestedFilename()).toBe('bilhete.pdf');
@@ -767,6 +792,7 @@ test.describe('Casos de borda na tela', () => {
   test('B3: nome com acento, emoji e espaço → enviado e baixado com o mesmo nome', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const nome = 'Cartão de embarque 🛫 São Paulo (ida).pdf';
     await page.getByTestId('anexar-r1').setInputFiles(arquivo(nome, 'b3'));
     await expect.poll(() => m.porId('r1')!.anexos.map((a) => a.nome)).toContain(nome);
@@ -796,6 +822,7 @@ test.describe('Casos de borda na tela', () => {
   test('B5: sem internet no meio do envio → "Sem conexão" e nada gravado', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     m.regra(ENVIAR, SEM_REDE);
     await page.getByTestId('anexar-r1').setInputFiles(arquivo('offline.pdf', 'x'));
     await expect(ERRO(page)).toContainText(SEM_CONEXAO);
@@ -806,6 +833,7 @@ test.describe('Casos de borda na tela', () => {
   test('B6: falha do KV ao gravar (503 falha_ao_guardar) → texto da spec', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     m.regra(ENVIAR, { status: 503, json: { erro: 'falha_ao_guardar' } });
     await page.getByTestId('anexar-r1').setInputFiles(arquivo('kv.pdf', 'x'));
     await expect(ERRO(page)).toContainText('Não deu para guardar o arquivo agora. Tente mais tarde.');
@@ -816,6 +844,7 @@ test.describe('Casos de borda na tela', () => {
   }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).cris));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const a = m.porId('r1')!.anexos[0]!;
     m.regra(BAIXAR, { status: 503, json: { erro: 'anexo_indisponivel' } }, 'resposta', 3);
     for (let i = 1; i <= 3; i++) {
@@ -830,6 +859,7 @@ test.describe('Casos de borda na tela', () => {
   test('Telas: erros de limite com texto próprio (um para cada código)', async ({ page }) => {
     const m = await simularF03(page, (m) => m.entrarComo(cena(m).bia));
     await abrir(page, m.viagemPorId('v1')!);
+    await abrirReserva(page, 'r1');
     const casos: [number, string][] = [
       [413, 'arquivo_grande'],
       [409, 'limite_de_anexos'],
@@ -875,7 +905,7 @@ test.describe('Casos de borda na tela', () => {
     await outra.route('**/api/**', (r) => m.tratar(r));
     await abrir(page, m.viagemPorId('v1')!);
     await abrir(outra, m.viagemPorId('v1')!);
-    for (const p of [page, outra]) await p.getByTestId('editar-reserva-r1').click();
+    for (const p of [page, outra]) await editarReserva(p, 'r1');
     await page.getByTestId('campo-titulo').fill('Aba 1');
     await outra.getByTestId('campo-titulo').fill('Aba 2');
     await page.getByTestId('salvar-reserva').click();

@@ -46,6 +46,7 @@ export function SecoesNoComputador(props: Props) {
       {/* Fora da vista, e não desmontadas: ver outra seção não apaga o que está sendo digitado nem corta um envio. */}
       <div hidden={secao !== 'reservas'}>
         <Reservas
+          visivel={secao === 'reservas'}
           viagemId={viagemId}
           conta={conta}
           membros={viagem.membros}

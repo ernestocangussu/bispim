@@ -410,3 +410,64 @@ for (const controle of [false, true])
     expect(await pelaMetade(page, 'fim-data'), 'o trecho do fim continua no campo').toBe(true);
     await conferirPares(page, ['fim-data']);
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// P404: o campo deixa de estar pela metade sem a pessoa digitar nele.
+
+test('D13b (P404): a busca de voo completa os campos pela metade: as duas mensagens somem sem salvar, e o que ela trouxe é salvo', async ({
+  page,
+}) => {
+  const m = await abrir(page);
+  await page.route(
+    (u) => u.pathname === '/api/voos',
+    (r) =>
+      r.fulfill({
+        json: {
+          fonte: 'aerodatabox',
+          voos: [
+            {
+              numero: 'EX 200',
+              companhia: 'Aérea Exemplo',
+              situacao: null,
+              partida: { aeroporto: 'Exemplo Um', iata: 'EXA', local: '2027-01-12T11:00', fuso: 'Europe/London' },
+              chegada: { aeroporto: 'Exemplo Dois', iata: 'EXB', local: '2027-01-12T13:00', fuso: 'Europe/London' },
+            },
+          ],
+        },
+      }),
+  );
+  await preencher(page, 'voo');
+  await deixarPelaMetade(page, 'inicio-hora');
+  await deixarPelaMetade(page, 'fim-data');
+  await page.getByTestId('salvar-reserva').click();
+  await conferirPares(page, ['inicio-hora', 'fim-data']);
+  await page.getByTestId('buscar-voo').click();
+  await page.locator('[data-testid^="usar-voo-"]').first().click();
+  await expect(campo(page, 'inicio-hora')).toHaveValue('11:00');
+  await expect(campo(page, 'fim-data')).toHaveValue('2027-01-12');
+  await conferirPares(page, []);
+  expect(await m.contarEnviadosDepois(EDITAR), 'nada foi enviado até aqui').toBe(0);
+  await page.getByTestId('salvar-reserva').click();
+  await expect.poll(() => m.corpos(EDITAR).length).toBe(1);
+  expect(m.corpos(EDITAR)[0]).toMatchObject({
+    inicio: { local: '2027-01-12T11:00' },
+    fim: { local: '2027-01-12T13:00' },
+  });
+});
+
+test('D13b (P404): o campo pela metade é esvaziado sem tecla (como no Limpar do calendário): a mensagem some ao sair dele', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop', 'no WebKit, esvaziar pelo código não apaga o trecho digitado');
+  await abrir(page);
+  await preencher(page, 'trem');
+  await deixarPelaMetade(page, 'fim-hora');
+  await page.getByTestId('salvar-reserva').click();
+  await conferirPares(page, ['fim-hora']);
+  await campo(page, 'fim-hora').evaluate((e: HTMLInputElement) => {
+    e.value = '';
+  });
+  expect(await pelaMetade(page, 'fim-hora'), 'ficou vazio').toBe(false);
+  await campo(page, 'titulo').click();
+  await conferirPares(page, []);
+});

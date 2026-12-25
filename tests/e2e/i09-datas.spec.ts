@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { CRIAR, EDITAR, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
-import { abrirEdicao } from './f16-navegar';
+import { abrirEdicao, editarReserva } from './f16-navegar';
 import { digitarData, digitarDiaEMes, expect, test } from './helpers';
 
 // I09, telas de /admin (só no computador), com a API simulada: o que só existe na tela. C1 e C2 (fim da viagem no campo),
@@ -231,14 +231,14 @@ test.describe('C9, C7: reservas que ficaram fora', () => {
     for (const id of ['dentro', 'volta']) await expect(marca(page, id), id).toHaveCount(0);
     expect(m.reservas).toEqual(antes);
 
-    await page.getByTestId('editar-reserva-inicio').click();
+    await editarReserva(page, 'inicio');
     await campo(page, 'titulo').fill('Passeio de barco');
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     await expect(page.getByTestId('reserva-inicio')).toContainText('Passeio de barco');
     await expect(marca(page, 'inicio')).toHaveText(FORA);
 
-    await page.getByTestId('editar-reserva-inicio').click();
+    await editarReserva(page, 'inicio');
     await campo(page, 'inicio-data').fill('2027-01-15');
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
@@ -280,7 +280,7 @@ test.describe('C10: a viagem mudou com o formulário aberto', () => {
       const { ana, v } = cena(m);
       m.reserva(v, ana, { id: 'r1', tipo: 'voo', titulo: 'Volta', inicio: em('2027-01-14T10:00') });
     });
-    await page.getByTestId('editar-reserva-r1').click();
+    await editarReserva(page, 'r1');
     await campo(page, 'titulo').fill('Volta para casa');
     await campo(page, 'fim-data').fill('2027-01-17');
     m.viagemPorId('v1')!.dataFim = '2027-01-15';

@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { abrirReserva } from './f16-navegar';
 import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_BANCO, test } from './helpers';
 
 // F08, PR 2, de ponta a ponta: a tela do computador lê o link curto no servidor de verdade (e2e:server), que consulta o
@@ -46,7 +47,7 @@ test('C11/C12/C13: colar, ler no servidor, salvar e abrir a rota: lugar da busca
     await page.getByTestId('salvar-reserva').click();
     await expect(page.getByTestId('form-reserva')).toHaveCount(0);
     const r = (await reservas(page, viagem)).find((x) => x.titulo === titulo)!;
-    const rota = page.getByTestId(`reserva-${r.id}`).getByTestId('como-chegar');
+    const rota = (await abrirReserva(page, r.id as string)).getByTestId('como-chegar');
     return { r, destino: new URL((await rota.getAttribute('href'))!).searchParams.get('destination') };
   };
 

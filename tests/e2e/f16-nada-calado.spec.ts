@@ -6,7 +6,16 @@ import { abrirRoteiro, abrirRoteiroNoIphone, cenaF12, naOrdem, ROTEIRO, subir } 
 import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, type Pessoa, type Resp } from './f14-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
-import { abrirConta, contarPedidosApi, escolherViagem, esperarLeitura, voltarALista } from './f16-navegar';
+import {
+  abrirConta,
+  abrirReserva,
+  contarPedidosApi,
+  editarReserva,
+  escolherViagem,
+  esperarLeitura,
+  voltarALista,
+} from './f16-navegar';
+import { semPergunta } from './f16-texto-apoio';
 import { expect, test } from './helpers';
 
 // F16, PR 3a (D1, D1b, D2 e D3): o que falha ou é ignorado no /admin passa a avisar. API simulada; cada resposta fica
@@ -69,6 +78,7 @@ async function soltarEm(page: Page, id: string, ...nomes: string[]) {
 
 /** Escolhe arquivos como a pessoa: o campo com foco e Espaço abrem a escolha. */
 async function escolherEm(page: Page, id: string, ...nomes: string[]) {
+  await abrirReserva(page, id);
   const campo = page.getByTestId(`anexar-${id}`);
   await expect(campo).toBeEnabled();
   await campo.focus();
@@ -81,6 +91,7 @@ const nomesDe = (m: MundoF03, id: string) => m.porId(id)!.anexos.map((a) => a.no
 /** Começa o envio de `nomes` no Hotel e volta com o primeiro pedido preso. */
 async function enviarPreso(page: Page, m: MundoF03, ...nomes: string[]) {
   const soltar = m.segurar(ENVIAR);
+  await abrirReserva(page, 'hotel');
   await page.getByTestId('anexar-hotel').setInputFiles(nomes.map(pdf));
   await expect.poll(() => m.contar(ENVIAR), 'o envio chegou ao servidor').toBe(1);
   await expect(page.getByTestId('progresso-envio')).toBeVisible();
@@ -124,7 +135,7 @@ for (const [como, id, reserva] of [
     await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['um.pdf']);
     await expect(page.getByTestId('progresso-envio')).toHaveCount(0);
     await avisoNoFim(page, 'dois.pdf', reserva);
-    await expect(page.getByTestId('reserva-hotel')).toContainText('um.pdf');
+    await expect(await abrirReserva(page, 'hotel')).toContainText('um.pdf');
     expect(await m.contarEnviadosDepois(ENVIAR), 'o ignorado não sai sozinho').toBe(1);
     expect(nomesDe(m, 'voo')).toEqual(['bilhete.pdf']);
     // Terminado o envio, anexar de novo funciona.
@@ -187,7 +198,7 @@ const ACOES: Record<
     presa: EDITAR,
     falha: { status: 500, json: { erro: 'interno' } },
     async comecar(page) {
-      await page.getByTestId('editar-reserva-voo').click();
+      await editarReserva(page, 'voo');
       await page.getByTestId('campo-localizador').fill('ABC123');
       await page.getByTestId('salvar-reserva').click();
     },
@@ -201,6 +212,7 @@ const ACOES: Record<
     presa: LISTA,
     falha: SEM_REDE,
     async comecar(page, _m, id = 'voo') {
+      await abrirReserva(page, id);
       await page.getByTestId(`excluir-reserva-${id}`).click();
       await page.getByTestId('confirmar').click();
       await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -215,6 +227,7 @@ const ACOES: Record<
     presa: BAIXAR,
     falha: { status: 503, json: { erro: 'anexo_indisponivel' } },
     async comecar(page, m) {
+      await abrirReserva(page, 'voo');
       await page.getByTestId(`baixar-${m.porId('voo')!.anexos[0]!.id}`).click();
     },
     certo: () => Promise.resolve(),
@@ -233,13 +246,13 @@ async function agirPreso(page: Page, m: MundoF03, nome: Acao) {
 
 for (const nome of ['salvar', 'excluir', 'baixar'] as const) {
   const acao = ACOES[nome];
-  test(`D1b: ${nome} em curso: o arquivo ${nome === 'salvar' ? 'escolhido' : 'solto'} em outra reserva avisa que não foi enviado; a ação termina certa, e o aviso continua`, async ({
+  test(`D1b: ${nome} em curso: o arquivo ${nome === 'baixar' ? 'escolhido' : 'solto'} em outra reserva avisa que não foi enviado; a ação termina certa, e o aviso continua`, async ({
     page,
   }) => {
     const m = await abrirReservas(page);
     const baixou = nome === 'baixar' ? page.waitForEvent('download') : null;
     const soltar = await agirPreso(page, m, nome);
-    await (nome === 'salvar' ? escolherEm : soltarEm)(page, 'hotel', 'dois.pdf');
+    await (nome === 'baixar' ? escolherEm : soltarEm)(page, 'hotel', 'dois.pdf');
     await avisoDurante(page, 'dois.pdf', 'Hotel');
     soltar();
     if (baixou) expect((await baixou).suggestedFilename()).toBe('bilhete.pdf');
@@ -322,7 +335,7 @@ test('D3: reserva em edição, mudada por outra pessoa e relida pela tela: tocar
 }) => {
   const m = await abrirReservas(page);
   const aberta = m.porId('voo')!.versao;
-  await page.getByTestId('editar-reserva-voo').click();
+  await editarReserva(page, 'voo');
   await expect(page.getByTestId('campo-titulo')).toHaveValue('Voo');
   m.mudarPorOutra('voo', { titulo: 'Voo da Bia', localizador: 'BIA001' });
   const lidas = m.contar(LISTA);
@@ -330,7 +343,9 @@ test('D3: reserva em edição, mudada por outra pessoa e relida pela tela: tocar
   await expect.poll(() => m.contar(LISTA)).toBeGreaterThan(lidas);
   await esperarLeitura(page);
   await expect(page.getByTestId('form-reserva')).toBeVisible();
-  await page.getByTestId('editar-reserva-voo').click();
+  // Com o formulário no painel, tocar de novo é na reserva da lista.
+  await page.getByTestId('abrir-reserva-voo').click();
+  await expect(page.getByTestId('form-reserva')).toBeVisible();
   await page.getByTestId('campo-detalhes').fill('Corredor');
   await page.getByTestId('salvar-reserva').click();
   await expect(page.getByText(MUDOU)).toBeVisible();
@@ -338,7 +353,8 @@ test('D3: reserva em edição, mudada por outra pessoa e relida pela tela: tocar
   await esperarLeitura(page);
 
   // Depois do conflito, Editar de novo também não passa por cima.
-  await page.getByTestId('editar-reserva-voo').click();
+  await page.getByTestId('abrir-reserva-voo').click();
+  await semPergunta(page);
   await page.getByTestId('campo-detalhes').fill('Janela');
   await page.getByTestId('salvar-reserva').click();
   await expect.poll(() => m.contar(EDITAR)).toBe(2);

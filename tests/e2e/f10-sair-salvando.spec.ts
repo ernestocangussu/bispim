@@ -19,7 +19,7 @@ import {
 import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, type Pessoa, type Resp } from './f14-tela-apoio';
 import { descoberto } from './f16-apoio';
-import { abrirConta, escolherViagem, esperarLeitura } from './f16-navegar';
+import { abrirConta, abrirReserva, editarReserva, escolherViagem, esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F10, PR 3b (C48, C49; P366, P368, P369): sair da tela com um lugar, uma reserva ou anexos ainda sendo salvos. A API é
@@ -88,7 +88,7 @@ const SALVAR = {
     pedido: EDITAR,
     oque: 'mudanças na reserva Passeio',
     async tocar(page: Page) {
-      await page.getByTestId('editar-reserva-passeio').click();
+      await editarReserva(page, 'passeio');
       await expect(page.getByTestId('campo-titulo')).toHaveValue('Passeio');
       await page.getByTestId('campo-localizador').fill('BARCO7');
       await page.getByTestId('salvar-reserva').click();
@@ -156,7 +156,7 @@ for (const [qual, ordem, onde, como] of [
     if (qual === 'reserva nova') await SALVAR[qual].tocar(page);
     else {
       // O título é o que as duas abas mostram.
-      await page.getByTestId('editar-reserva-passeio').click();
+      await editarReserva(page, 'passeio');
       await page.getByTestId('campo-titulo').fill(texto);
       await page.getByTestId('salvar-reserva').click();
     }
@@ -175,9 +175,10 @@ for (const [qual, ordem, onde, como] of [
     const lidas = m.contarEnviados(LISTA);
     if (como === 'botão') await voltar(page, `${IPHONE}/reservas`);
     else {
-      await page.goBack();
-      await noCaminho(page, ENDERECO);
-      await page.goBack();
+      // Exceção do C48 aprovada pelo usuário em 25/12 (P410): no painel de reservas do computador, o gesto de voltar espera
+      // o salvamento terminar (F16, PR 3d, esclarecimento 5); o botão "Voltar" e os links das outras seções continuam
+      // saindo. A saída aqui é a de várias entradas de uma vez: o painel, Reservas e Lugares do /admin.
+      await page.evaluate(() => history.go(-3));
       await noCaminho(page, IPHONE_LUGARES);
     }
     await expect.poll(() => m.contarEnviados(LISTA), 'a aba relê').toBeGreaterThan(lidas);
@@ -302,6 +303,7 @@ test('C49: três anexos: a pessoa sai e um falha: os outros continuam, e o aviso
       ? r.fulfill({ status: 503, json: { erro: 'falha_ao_guardar' } })
       : r.fallback(),
   );
+  await abrirReserva(page, 'passeio');
   await page.getByTestId('anexar-passeio').setInputFiles(
     ['um.pdf', 'dois.pdf', 'tres.pdf'].map((name) => ({
       name,

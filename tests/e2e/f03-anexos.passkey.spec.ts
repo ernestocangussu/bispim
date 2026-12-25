@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
+import { abrirReserva } from './f16-navegar';
 import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, sql, TEM_BANCO, test } from './helpers';
 
 // F03, de ponta a ponta contra o servidor de verdade (wrangler dev, D1 e KV locais), no Chromium com passkey virtual:
@@ -109,6 +110,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
 
     const nome = 'Cartão de embarque 🛫 São Paulo (ida).pdf';
     const conteudo = randomBytes(2 * 1024 * 1024);
+    await abrirReserva(ana.page, reserva);
     await ana.page
       .getByTestId(`anexar-${reserva}`)
       .setInputFiles({ name: nome, mimeType: 'application/pdf', buffer: conteudo });
@@ -133,6 +135,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
     // Download pela tela: quem enviou e outro membro.
     for (const p of [ana, bia]) {
       await p.page.goto(`/admin/viagens/${viagem}/reservas`);
+      await abrirReserva(p.page, reserva);
       const [d] = await Promise.all([
         p.page.waitForEvent('download'),
         p.page.getByTestId(`baixar-${anexo.id}`).click(),
@@ -151,6 +154,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
 
     // Apagar pela tela.
     await ana.page.goto(`/admin/viagens/${viagem}/reservas`);
+    await abrirReserva(ana.page, reserva);
     await ana.page.getByTestId(`apagar-anexo-${anexo.id}`).click();
     await ana.page.getByTestId('confirmar').click();
     await expect(ana.page.getByTestId(`anexo-${anexo.id}`)).toHaveCount(0);
@@ -202,6 +206,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
     const viagem = await criarViagemPelaTela(ana.page, 'Offline F03');
     const reserva = await criarReservaPelaTela(ana.page, viagem, 'Trem');
     await ana.ctx.setOffline(true);
+    await abrirReserva(ana.page, reserva);
     await ana.page
       .getByTestId(`anexar-${reserva}`)
       .setInputFiles({ name: 'offline.pdf', mimeType: 'application/pdf', buffer: randomBytes(1000) });
@@ -218,6 +223,7 @@ test.describe('F03 de ponta a ponta: anexo pela tela contra o servidor de verdad
     const viagem = await criarViagemPelaTela(ana.page, 'Tipo F03');
     const reserva = await criarReservaPelaTela(ana.page, viagem, 'Show');
     // O `accept` do campo não impede setInputFiles; o servidor recusa pela extensão.
+    await abrirReserva(ana.page, reserva);
     await ana.page
       .getByTestId(`anexar-${reserva}`)
       .setInputFiles({ name: 'pagina.html', mimeType: 'text/html', buffer: Buffer.from('<script>alert(1)</script>') });

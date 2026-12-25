@@ -1,6 +1,7 @@
 import type { Page, Route, TestInfo } from '@playwright/test';
 import { CRIAR, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
+import { abrirReserva } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F17, PR 2, telas com a API simulada (iphone-pro (WebKit) e desktop (Chromium)): o que só existe na tela e não está em f17-busca-voo.passkey.spec.ts
@@ -181,7 +182,7 @@ test.describe('C15: atribuição no detalhe', () => {
     const noIphone = info.project.name !== 'desktop';
     await abrir(page, noIphone ? IPHONE : ADMIN);
     const detalhe = async (id: string) => {
-      if (!noIphone) return page.getByTestId(`reserva-${id}`);
+      if (!noIphone) return abrirReserva(page, id);
       await page.goto(`${IPHONE}?reserva=${id}`);
       const d = page.getByTestId('detalhe-reserva');
       await expect(d).toBeVisible();

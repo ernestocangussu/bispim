@@ -10,6 +10,7 @@ import {
   abrirEdicao,
   abrirMembro,
   abrirOpcoes,
+  abrirReserva,
   abrirSairDaViagem,
   contarPedidosApi,
   escolherViagem,
@@ -179,14 +180,20 @@ const CONFIRMACOES: Confirmacao[] = [
   {
     nome: 'excluir reserva',
     caminho: '/admin/viagens/praia/reservas',
-    abrir: (page) => page.getByTestId('excluir-reserva-r8').click(),
+    abrir: async (page) => {
+      await abrirReserva(page, 'r8');
+      await page.getByTestId('excluir-reserva-r8').click();
+    },
     origem: 'excluir-reserva-r8',
     escrita: EXCLUIR,
   },
   {
     nome: 'apagar anexo',
     caminho: '/admin/viagens/praia/reservas',
-    abrir: (page) => page.locator('[data-testid^="apagar-anexo-"]').first().click(),
+    abrir: async (page) => {
+      await abrirReserva(page, 'r1');
+      await page.locator('[data-testid^="apagar-anexo-"]').first().click();
+    },
     origem: 'apagar-anexo-',
     escrita: /^DELETE .*\/anexos\//,
   },

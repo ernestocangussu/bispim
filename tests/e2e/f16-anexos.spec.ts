@@ -18,7 +18,7 @@ import {
   visor,
 } from './f16-anexos-apoio';
 import { irEVoltar } from './f16-apoio';
-import { esperarParada, voltarALista } from './f16-navegar';
+import { abrirReserva, esperarParada, voltarALista } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F16, PR 2b: abrir anexos no iPhone (C21, C23 e esclarecimentos 3 a 9). API simulada, com os arquivos, a política de
@@ -535,6 +535,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
 
       // A régua: o download do computador, com a mesma falha.
       await page.goto('/admin/viagens/praia/reservas');
+      await abrirReserva(page, 'voo');
       const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
       for (let i = 0; i < vezes; i++) {
         m.regra(BAIXAR, resp);
@@ -560,6 +561,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
 
     m.entrarComo(ana);
     await page.goto('/admin/viagens/praia/reservas');
+    await abrirReserva(page, 'voo');
     await expect(page.getByTestId(`baixar-${ids['um.pdf']}`)).toBeVisible();
     await page.waitForLoadState('networkidle');
     m.eu = null;
@@ -639,6 +641,7 @@ test.describe('Esclarecimento 8: o leitor não carrega', () => {
 test('Esclarecimento 3: no computador (/admin) não há Abrir nem visor; o anexo continua baixando', async ({ page }) => {
   const { m, ids } = await comAnexos(page, { 'um.pdf': pdf() });
   await page.goto('/admin/viagens/praia/reservas');
+  await abrirReserva(page, 'voo');
   const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
   await expect(baixar).toBeVisible();
   await expect(page.locator('[data-testid^="abrir-anexo-"]')).toHaveCount(0);

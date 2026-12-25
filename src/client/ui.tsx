@@ -60,8 +60,9 @@ function levarFoco(destinos: DestinoDeFoco[], raiz: HTMLElement | null) {
         ? (raiz?.querySelector<HTMLElement>(d) ?? document.querySelector<HTMLElement>(d))
         : d.current;
     if (!alvo?.isConnected) continue;
-    // Sem levar a tela até ele: um título só para o leitor de tela e, com o Roteiro à vista, a capa, a lista e a página.
-    alvo.focus({ preventScroll: alvo.matches('.so-leitor, .capa *, .roteiro *, main:has(.capa)') });
+    // Sem levar a tela até ele: um título só para o leitor de tela; com o Roteiro à vista, a capa, a lista e a página; e a
+    // lista de reservas do computador, que fica na rolagem em que estava.
+    alvo.focus({ preventScroll: alvo.matches('.so-leitor, .capa *, .roteiro *, main:has(.capa), .lista-ao-lado *') });
     if (document.activeElement === alvo) return;
   }
 }

@@ -98,6 +98,10 @@ for (const largura of [1280, 899])
       await page.getByTestId('campo-inicio-data').fill('2027-01-13');
       await acionar(page, 'salvar-reserva');
       await expect.poll(() => m.reservas.map((r) => r.titulo)).toContain('Jantar');
+      // O painel mostra a reserva criada; quando cobre a lista, fecha antes.
+      if (largura < 900) await acionar(page, 'fechar-detalhe');
+      await acionar(page, 'abrir-reserva-r1');
+      await expect(page).toHaveURL(/[?]reserva=r1$/);
       await acionar(page, 'excluir-reserva-r1');
       await expect(page.getByTestId('cancelar')).toBeFocused();
       await acionar(page, 'confirmar');

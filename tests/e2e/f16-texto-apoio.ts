@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { linkDoLugar, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
-import { abrirBarra, escolherViagem, esperarLeitura } from './f16-navegar';
+import { abrirBarra, editarReserva, escolherViagem, esperarLeitura } from './f16-navegar';
 import { expect } from './helpers';
 
 // F16, PR 3b: a cena e as peças dos testes do texto não salvo de uma reserva no /admin. API simulada; tudo inventado.
@@ -75,9 +75,13 @@ export async function entrarPelaLista(page: Page): Promise<void> {
 
 /** Abre o formulário (de uma reserva nova ou da que tem o id) e digita nas notas, que ficam com o foco. */
 export async function digitarEm(page: Page, qual: string): Promise<void> {
-  await expect(page.getByTestId('nova-reserva')).toBeVisible();
+  // Com o detalhe já aberto numa tela estreita, ele fica no lugar da lista e de Nova reserva.
+  await expect(
+    page.getByTestId('nova-reserva').or(page.getByTestId('fechar-detalhe')).filter({ visible: true }).first(),
+  ).toBeVisible();
   await esperarLeitura(page);
-  await page.getByTestId(qual === 'nova' ? 'nova-reserva' : `editar-reserva-${qual}`).click();
+  if (qual === 'nova') await page.getByTestId('nova-reserva').click();
+  else await editarReserva(page, qual);
   await expect(formulario(page)).toBeVisible();
   await campo(page, 'detalhes').click();
   await page.keyboard.type(TEXTO);

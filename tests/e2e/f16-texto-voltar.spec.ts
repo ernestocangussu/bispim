@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { CRIAR, EDITAR } from './f03-tela-apoio';
 import { viagemGet } from './f14-tela-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
-import { abrirBarra, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
+import { abrirBarra, abrirReserva, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
 import {
   campo,
   digitarEm,
@@ -40,22 +40,26 @@ async function voltarColado(page: Page, vezes: number): Promise<void> {
   }, vezes);
 }
 
-/** Os começos do D9. `roteiroAtras`: a entrada de trás é outra seção da mesma viagem, aonde se volta sem pergunta (D6). */
-const COMECOS: Record<string, { ir(page: Page): Promise<unknown>; roteiroAtras?: true }> = {
-  'depois de navegar no app': { ir: entrarPelaLista, roteiroAtras: true },
-  'na primeira entrada do app': { ir: (page) => page.goto(RESERVAS) },
+/** Os começos do D9. Em todos, voltar com o formulário no painel já pergunta (F16, PR 3d, D24). */
+const COMECOS: Record<string, { ir(page: Page): Promise<unknown> }> = {
+  'depois de navegar no app': { ir: entrarPelaLista },
+  // Com o detalhe no link, o formulário abre nesta mesma entrada; pela lista, o painel criaria outra.
+  'na primeira entrada do app': { ir: (page) => page.goto(`${RESERVAS}?reserva=voo`) },
   'numa página recarregada': {
     async ir(page) {
       await entrarPelaLista(page);
       await esperarLeitura(page);
+      // Com o detalhe já aberto, o formulário abre nesta mesma entrada, sem outra criada pelo app no meio.
+      await abrirReserva(page, 'voo');
       await page.reload();
     },
-    roteiroAtras: true,
   },
   'numa entrada que o app não criou (#)': {
     async ir(page) {
       await entrarPelaLista(page);
       await esperarLeitura(page);
+      // Com o detalhe já aberto, o formulário abre nesta mesma entrada, sem outra criada pelo app no meio.
+      await abrirReserva(page, 'voo');
       await page.evaluate(() => void (location.hash = 'x'));
       await expect(page).toHaveURL(/#x$/);
     },
@@ -76,19 +80,9 @@ async function ficou(page: Page, endereco: string) {
   await naViagem(page, 'Praia');
 }
 
-/** `comTexto`, um passo antes da saída: com o Roteiro atrás, já volta a ele. */
-async function naBeira(page: Page, { ir, roteiroAtras }: (typeof COMECOS)[string]) {
-  const r = await comTexto(page, ir);
-  if (!roteiroAtras) return r;
-  await voltar(page);
-  await noCaminho(page, '/admin/viagens/v1');
-  await semPergunta(page);
-  return { ...r, endereco: page.url() };
-}
-
 for (const [nome, comeco] of Object.entries(COMECOS)) {
   test(`D9: ${nome}: voltar 20 vezes seguidas: uma pergunta só, texto e endereço iguais`, async ({ page }) => {
-    const { avisos, endereco } = await naBeira(page, comeco);
+    const { avisos, endereco } = await comTexto(page, (p) => comeco.ir(p));
     for (let i = 1; i <= 20; i++) {
       const recusados = avisos.vistos;
       await voltar(page);
@@ -110,7 +104,7 @@ for (const [nome, comeco] of Object.entries(COMECOS)) {
     test(`D9: ${nome}: voltar ${vezes} vezes sem esperar: o texto continua, com a pergunta ou o aviso recusado`, async ({
       page,
     }) => {
-      const { avisos, endereco } = await naBeira(page, comeco);
+      const { avisos, endereco } = await comTexto(page, (p) => comeco.ir(p));
       await voltarColado(page, vezes);
       await expect.poll(async () => avisos.vistos > 0 || (await pergunta(page).count()) > 0).toBe(true);
       await page.waitForTimeout(1200);
@@ -143,7 +137,7 @@ test('D9: controle: com o formulário intacto, as voltas coladas saem mesmo da v
 });
 
 test('D9 (esclarecimento 2): voltar com a pergunta aberta não a responde; Esc continua editando', async ({ page }) => {
-  const { endereco } = await naBeira(page, COMECOS['depois de navegar no app']!);
+  const { endereco } = await comTexto(page, entrarPelaLista);
   await voltar(page);
   await expect(pergunta(page)).toBeVisible();
   await voltar(page);
@@ -159,7 +153,7 @@ test('D9 (esclarecimento 3): "Descartar" na primeira entrada do app sai para a p
 }) => {
   const { endereco } = await comTexto(page, async (page) => {
     await page.goto('/api/health');
-    await page.goto(RESERVAS);
+    await page.goto(`${RESERVAS}?reserva=voo`);
   });
   await voltar(page);
   await expect(pergunta(page)).toBeVisible();
@@ -192,12 +186,12 @@ async function poderPrender(page: Page) {
     h.forward = () => passar(() => original.forward.call(history));
   });
 }
-/** Volta à lista de uma vez e só termina com o pedido de desfazer preso. */
+/** Volta à lista de uma vez (painel, Reservas e Roteiro no meio) e só termina com o pedido de desfazer preso. */
 async function voltarPreso(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as ComFila;
     w.__prender = true;
-    w.__voltar(2);
+    w.__voltar(3);
   });
   await expect
     .poll(() => page.evaluate(() => (window as unknown as ComFila).__fila.length), 'o app pediu para desfazer')
@@ -265,6 +259,8 @@ test('D10: outro voltar enquanto o primeiro é desfeito: uma pergunta só, texto
 test('D10: o 404 da viagem que chega enquanto o voltar é desfeito espera ele terminar e vai para a lista, com a mensagem uma vez', async ({
   page,
 }) => {
+  // Atualizar fica na lista: precisa dela ao lado do painel, também no WebKit.
+  await page.setViewportSize({ width: 1280, height: 800 });
   const { m } = await prontoParaPrender(page);
   const lidas = m.contar(viagemGet('v1'));
   const soltar = m.segurar(viagemGet('v1'));
@@ -341,7 +337,7 @@ async function salvarNoMeio(page: Page): Promise<Medida> {
     }
 
     w.__prender = true;
-    w.__voltar(2);
+    w.__voltar(3);
     await ate('o app pedir para desfazer', () => w.__fila.length > 0);
     medida.pediuDesfazer = performance.now();
     await ate('a pergunta', () => botao('cancelar'));
@@ -369,7 +365,7 @@ function dentroDaJanela(x: Medida) {
 }
 
 for (const qual of ['voo', 'nova'] as const)
-  test(`D10: ${qual === 'nova' ? 'reserva nova' : 'edição'}: a resposta do salvamento chega enquanto o voltar é desfeito: o endereço fica o de Reservas, e os voltares seguintes vão ao Roteiro e à lista, sem pergunta`, async ({
+  test(`D10: ${qual === 'nova' ? 'reserva nova' : 'edição'}: a resposta do salvamento chega enquanto o voltar é desfeito: o endereço fica o de Reservas, e os voltares seguintes fecham o painel e vão ao Roteiro e à lista, sem pergunta`, async ({
     page,
   }) => {
     await poderPrender(page);
@@ -390,6 +386,12 @@ for (const qual of ['voo', 'nova'] as const)
     await naViagem(page, 'Praia');
     expect(m.contarEnviados(qual === 'nova' ? CRIAR : EDITAR)).toBe(1);
     expect(m.reservas.filter((r) => r.detalhes === TEXTO)).toHaveLength(1);
+    // F16, PR 3d (D24): salvar mostra o detalhe, e o primeiro voltar o fecha.
+    await expect(page.getByTestId('fechar-detalhe')).toBeVisible();
+    await voltar(page);
+    await expect(page.getByTestId('painel-reserva')).toHaveCount(0);
+    await noCaminho(page, RESERVAS);
+    await semPergunta(page);
     await voltar(page);
     await noCaminho(page, '/admin/viagens/v1');
     await naViagem(page, 'Praia');
@@ -411,7 +413,7 @@ test('D10: o salvamento que falha enquanto o voltar é desfeito: o endereço e o
   await page.waitForTimeout(1200);
   await ficou(page, endereco);
   await semPergunta(page);
-  await page.evaluate(() => (window as unknown as ComFila).__voltar(2));
+  await page.evaluate(() => (window as unknown as ComFila).__voltar(3));
   await expect(pergunta(page)).toBeVisible();
   await ficou(page, endereco);
   await page.getByTestId('confirmar').click();
