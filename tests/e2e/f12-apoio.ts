@@ -81,6 +81,14 @@ export const naOrdem = (page: Page, dia: string, ids: string) =>
     )
     .toBe(ids);
 
+/**
+ * Para o teste que prende uma leitura e, por isso, não espera `abrindo` acabar: espera só a primeira navegação confirmar.
+ * Ler a página antes disso falha com "Execution context was destroyed". Se `abrindo` falhar antes, o erro dele sai aqui.
+ */
+export async function esperarNavegar(page: Page, abrindo: Promise<unknown>): Promise<void> {
+  await Promise.race([abrindo, page.waitForURL(/^http/, { waitUntil: 'commit' })]);
+}
+
 /** Arrasta o lugar pela alça até o meio de outro item do mesmo dia. A página não pode rolar no meio do gesto. */
 export async function arrastar(page: Page, id: string, dia: string, ate: string): Promise<void> {
   await noRoteiro(page, ate, dia).scrollIntoViewIfNeeded();
