@@ -19,17 +19,14 @@ export interface Medida {
   daBarra: boolean;
 }
 
-/**
- * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
- * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
- * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
- * mais, 3:1; ícones 3:1.
- */
-export async function contrastes(page: Page): Promise<Medida[]> {
+/** O que `contrastes` lê do documento: a cor e a caixa de cada texto e ícone, com o fundo de cada ancestral. */
+async function lerItens(page: Page) {
   await esperarParada(page);
-  const itens = await page.evaluate(() => {
+  return page.evaluate(() => {
     const opacidade = (e: Element | null): number =>
       e ? parseFloat(getComputedStyle(e).opacity) * opacidade(e.parentElement) : 1;
+    const fundos = (e: Element | null): string =>
+      e ? `${getComputedStyle(e).backgroundColor} ${fundos(e.parentElement)}` : '';
     const desligado = (e: Element) => !!e.closest(':disabled, [aria-disabled="true"], [aria-hidden="true"]');
     const noTopo = (e: Element, x: number, y: number) => {
       const t = document.elementFromPoint(x, y);
@@ -44,6 +41,7 @@ export async function contrastes(page: Page): Promise<Medida[]> {
       op: number;
       minimo: number;
       daBarra: boolean;
+      fundos: string;
       x: number;
       y: number;
       w: number;
@@ -57,7 +55,8 @@ export async function contrastes(page: Page): Promise<Medida[]> {
       if (!noTopo(e, x, y)) return;
       const dono = e.closest<HTMLElement>('[data-testid]')?.dataset.testid ?? '';
       const daBarra = !!e.closest('.abas');
-      itens.push({ o, dono, cor, op: opacidade(e), minimo, daBarra, x: r.left, y: r.top, w: r.width, h: r.height });
+      const caixa = { x: r.left, y: r.top, w: r.width, h: r.height };
+      itens.push({ o, dono, cor, op: opacidade(e), minimo, daBarra, fundos: fundos(e), ...caixa });
     };
     const minimoDoTexto = (c: CSSStyleDeclaration) =>
       Number(c.fontWeight) >= 600 || parseFloat(c.fontSize) >= 24 ? 3 : 4.5;
@@ -101,6 +100,10 @@ export async function contrastes(page: Page): Promise<Medida[]> {
     }
     return itens;
   });
+}
+
+/** Fotografa o que está atrás dos textos e ícones, com eles transparentes. */
+async function fotografarFundo(page: Page): Promise<string> {
   const estilo = await page.evaluateHandle(() => {
     // Folha construída: a CSP do app recusa <style> no documento.
     const f = new CSSStyleSheet();
@@ -114,6 +117,28 @@ export async function contrastes(page: Page): Promise<Medida[]> {
   await estilo.evaluate((f) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== f);
   });
+  return foto;
+}
+
+/**
+ * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
+ * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
+ * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
+ * mais, 3:1; ícones 3:1.
+ *
+ * A leitura e a foto são dois momentos: se a tela muda entre elas, a letra de um estado é comparada com o fundo do outro
+ * (P373). Por isso lê de novo depois da foto e só mede quando as duas leituras são iguais; senão, repete.
+ */
+export async function contrastes(page: Page): Promise<Medida[]> {
+  let itens = await lerItens(page);
+  let foto: string;
+  for (let vez = 1; ; vez++) {
+    foto = await fotografarFundo(page);
+    const depois = await lerItens(page);
+    if (JSON.stringify(depois) === JSON.stringify(itens)) break;
+    if (vez === 10) throw new Error('a tela não parou de mudar em 10 fotos: o contraste não foi medido');
+    itens = depois;
+  }
   const limpa = await page.context().newPage();
   try {
     return await limpa.evaluate(
