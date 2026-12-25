@@ -452,6 +452,44 @@ describe('C53: renovação e ordem', () => {
     expect(await buscarTudo(c, pedidos)).toEqual([['horario']]);
     expect(pedidos[0]!.q.osm_id).toBe('21');
   });
+
+  it.each([
+    ['1 hora', 0, HORA],
+    ['30 dias, na 5ª falha', 4, 30 * DIA],
+  ])(
+    'C53 (P426): a ficha que falta espera %s: a renovação das outras anda; vencida a espera, ela volta à frente',
+    async (_, falhas, espera) => {
+      const c = await cenario();
+      await fimDaViagem(c, '2028-12-31');
+      for (const n of [31, 32, 33]) await antigo(c, { osm_ref: `W${n}`, ...comFichaHa(n * DIA) });
+      const falta = await antigo(c, {
+        osm_ref: 'W21',
+        ficha_tentativas: falhas,
+        ficha_tentou_em: falhas ? agora - 2 * HORA : null,
+      });
+      let noAr = false;
+      const pedidos = geoapify({
+        horario: (p) => (p.q.osm_id === '21' && !noAr ? new Response(null, { status: 503 }) : daPedida(TERCA)(p)),
+      });
+      const vez = async () => {
+        const antes = pedidos.length;
+        await buscar(c);
+        return pedidos.slice(antes).map((p) => p.q.osm_id);
+      };
+      const RENOVACAO = [expect.stringMatching(/^3[123]$/)];
+      expect(await vez(), 'a que falta vai primeiro').toEqual(['21']);
+      expect(await linha(falta)).toMatchObject({ ficha_tentativas: falhas + 1, ficha_em: null });
+      const falhou = agora;
+      expect(await vez(), 'logo depois da falha').toEqual(RENOVACAO);
+      agora = falhou + espera - 2 * MINUTO;
+      expect(await vez(), 'pouco antes de vencer').toEqual(RENOVACAO);
+      agora = falhou + espera + MINUTO;
+      noAr = true;
+      expect(await vez(), 'vencida a espera, com renovação ainda pendente').toEqual(['21']);
+      expect(await linha(falta)).toMatchObject({ horario: TERCA, ficha_tentativas: 0 });
+      expect(await vez(), 'e a renovação continua').toEqual(RENOVACAO);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

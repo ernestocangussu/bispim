@@ -191,6 +191,29 @@ describe('P423: época depois da vírgula', () => {
   });
 });
 
+describe('P433: data avulsa antes da vírgula', () => {
+  const NATAL = semanaDe('2027-12-20');
+  it.each([
+    'Mo-Sa 09:00-18:00; Dec 25 off, Su 10:00-14:00',
+    'Mo-Sa 09:00-18:00; Dec 25 closed, Su 10:00-14:00',
+    'Mo-Sa 09:00-18:00; Dec 24-26 off, Su 10:00-14:00',
+    'Mo-Sa 09:00-18:00; Dec 24-26 closed, Su 10:00-14:00',
+    'Mo-Sa 09:00-18:00; Nov-Mar off, Su 10:00-14:00',
+    'Mo-Sa 09:00-18:00; Dec 25 10:00-12:00, Su 10:00-14:00',
+    'Dec 25 10:00-12:00, Su 10:00-14:00',
+  ])('C54 (P433): "%s": null em todos os dias', (texto) => {
+    for (const quando of [...FEVEREIRO, ...JULHO, ...NATAL]) expect(noDia(texto, quando), quando).toBeNull();
+  });
+
+  it('C54 (P433): com ";" no lugar da vírgula, o texto continua legível', () => {
+    const texto = 'Mo-Sa 09:00-18:00; Dec 25 off; Su 10:00-14:00';
+    for (const quando of [...FEVEREIRO, ...NATAL]) {
+      const esperado = quando.startsWith('dom') ? [[h(10), h(14)]] : [[h(9), h(18)]];
+      expect(noDia(texto, quando), quando).toEqual(quando.endsWith('12-25') ? [] : esperado);
+    }
+  });
+});
+
 describe('Recusas', () => {
   it.each([
     ['ano', '2027 Mo-Su 10:00-17:00'],

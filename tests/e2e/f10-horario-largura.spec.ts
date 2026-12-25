@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { abrirDias, abrirLugares, barra, D, dialogoDias, TIPOS_LUGAR, type MundoF10 } from './f10-apoio';
+import { abrirDias, abrirLugares, barra, D, dialogoDias, TIPOS_LUGAR, VISITAR, type MundoF10 } from './f10-apoio';
 import { TELAS, TERCA_FECHADA, type Novo } from './f10-horario-apoio';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { contrastes, contrastesForaDaBarra } from './f16-contraste';
@@ -35,6 +35,8 @@ interface Cena {
   minimo: number;
   /** A lista rola dentro do diálogo: medida em cada altura. O contraste, que não sabe o que está rolado para fora, sai da cena curta. */
   rola?: boolean;
+  /** Com `rola`: em tela alta ou letra menor, a lista pode caber sem rolar. */
+  podeCaber?: boolean;
   abrir(page: Page): Promise<unknown>;
 }
 const CENAS: Cena[] = [
@@ -79,6 +81,29 @@ const CENAS: Cena[] = [
           }),
       });
       await abrirDias(page, 'longo', D(8));
+    },
+  },
+  {
+    // P429: com a letra em 125%, o nome e o aviso deixam pouca altura para a lista.
+    nome: 'diálogo dos dias, nome longo e 4 dias',
+    computador: true,
+    rola: true,
+    podeCaber: true,
+    partes: '[data-testid="dialogo-dias"]',
+    minimo: 3,
+    async abrir(page) {
+      await abrirLugares(page, {
+        vazia: true,
+        mais: (m, v) =>
+          m.lugar(v, m.pessoas.get('ana')!, {
+            id: 'quatro',
+            nome: LONGO,
+            mapsLink: barra('0x74:0x9'),
+            dias: [],
+            horario: 'Sa,Su 10:00-14:00',
+          }),
+      });
+      await abrirDias(page, 'quatro', VISITAR);
     },
   },
   ...TELAS.map((t) => ({
@@ -159,12 +184,27 @@ const rolarLista = (page: Page) =>
     // A de dentro: com letra grande e nome longo, o diálogo inteiro também rola um pouco.
     const lista = [...dialogo.querySelectorAll('*')]
       .filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1)
-      .at(-1)!;
+      .at(-1);
+    if (!lista) return false;
     const antes = lista.scrollTop;
     lista.scrollTop += lista.clientHeight * 0.8;
     if (lista.scrollTop > antes + 0.5) return true;
     lista.scrollTop = 0;
     return false;
+  });
+
+/** Cada texto, caixa e botão do diálogo, trazido à vista: o que ainda fica coberto ou fora da tela, em cima ou embaixo. */
+const inalcancaveis = (page: Page) =>
+  dialogoDias(page).evaluate((dialogo) => {
+    const ruins: string[] = [];
+    for (const e of dialogo.querySelectorAll<HTMLElement>('h2, legend, p, label, button')) {
+      e.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      const r = e.getBoundingClientRect();
+      for (const y of [r.top + 2, r.bottom - 2])
+        if (!e.contains(document.elementFromPoint(r.left + r.width / 2, y)))
+          ruins.push(`${e.tagName.toLowerCase()} "${e.textContent.trim().slice(0, 30)}" em ${Math.round(y)}`);
+    }
+    return ruins;
   });
 
 async function conferir(page: Page, cena: Cena, letra = 100) {
@@ -183,7 +223,7 @@ async function conferir(page: Page, cena: Cena, letra = 100) {
       expect(horarios, `${tema}: horários medidos`).toBeGreaterThanOrEqual(cena.minimo);
       alturas++;
     } while (cena.rola && (await rolarLista(page)));
-    if (cena.rola) expect(alturas, 'a lista rolou até o fim').toBeGreaterThan(2);
+    if (cena.rola && !cena.podeCaber) expect(alturas, 'a lista rolou até o fim').toBeGreaterThan(2);
     await conferirDentroDaTela(page, `${cena.nome}, ${tema}`);
     expect.soft((await alturasDosControles(page)).filter((a) => a.altura < 43.99)).toEqual([]);
     if (cena.rola) continue;
@@ -192,7 +232,10 @@ async function conferir(page: Page, cena: Cena, letra = 100) {
       .soft(medidas.filter((x) => x.ratio < x.minimo).map((x) => `${x.o}: ${x.ratio} ${x.cor} em ${x.fundo}`))
       .toEqual([]);
   }
-  if (cena.nome.startsWith('diálogo')) await expect(dialogoDias(page)).toBeVisible();
+  if (!cena.nome.startsWith('diálogo')) return;
+  await expect(dialogoDias(page)).toBeVisible();
+  await expect(dialogoDias(page).getByTestId('credito-osm')).toContainText('Horários podem mudar');
+  expect(await inalcancaveis(page), 'tudo se alcança rolando').toEqual([]);
 }
 
 for (const cena of CENAS) {

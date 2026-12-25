@@ -190,3 +190,51 @@ test('C56: no diálogo dos dias, "fechado" só nas caixas dos dias em que o luga
   expect(m.lugarPorId('museu')!.dias).toEqual([D(8), D(9), D(12)]);
   await expect(horario(page, 'museu', D(9))).toContainText(FECHADO);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+/** A tela Lugares só com este lugar, em "Para visitar" e sem tipo: o crédito só pode vir do diálogo. */
+const soUm = (page: Page, horario: string, dataFim?: string) =>
+  abrirLugares(page, {
+    vazia: true,
+    ...(dataFim ? { dataFim } : {}),
+    mais: (m, v) =>
+      m.lugar(v, m.pessoas.get('ana')!, {
+        id: 'museu',
+        nome: 'Museu do Farol',
+        mapsLink: barra('0x73:0x8'),
+        dias: [],
+        horario,
+      }),
+  });
+
+test('C57 (P432): no diálogo dos dias, com algum "fechado", o aviso aparece no fim da lista, e chega-se a ele rolando', async ({
+  page,
+}, info) => {
+  pular(true, info.project.name);
+  // 22 dias: a lista rola.
+  await soUm(page, TERCA_FECHADA, D(28));
+  await expect(cartao(page, 'museu', VISITAR)).toBeVisible();
+  await expect(credito(page), 'atrás, nenhum horário nem tipo').toHaveCount(0);
+  await abrirDias(page, 'museu', VISITAR);
+  const aviso = dialogoDias(page).getByTestId('credito-osm');
+  await expect(aviso).toHaveText(AVISO);
+  await expect(aviso).not.toBeInViewport();
+  await caixa(dialogoDias(page), D(9)).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(aviso).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await semCamada(page);
+  await expect(credito(page), 'fechado o diálogo, o aviso sai').toHaveCount(0);
+});
+
+test('C57 (P432): no diálogo dos dias, sem nenhum dia fechado na viagem, o aviso não aparece', async ({
+  page,
+}, info) => {
+  pular(true, info.project.name);
+  // A viagem vai de domingo a quarta: o lugar só fecha em dias de fora dela.
+  await soUm(page, 'Su-We 10:00-17:00');
+  await abrirDias(page, 'museu', VISITAR);
+  await expect(caixa(dialogoDias(page), D(10))).toBeVisible();
+  await expect(dialogoDias(page)).not.toContainText(/fechado|podem mudar/i);
+  await expect(page.getByTestId('credito-osm')).toHaveCount(0);
+});
