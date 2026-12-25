@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
-import { APAGAR_ANEXO, CRIAR, EDITAR, EXCLUIR, LISTA } from './f03-tela-apoio';
+import { APAGAR_ANEXO, CRIAR, EDITAR, ENVIAR, EXCLUIR, LISTA } from './f03-tela-apoio';
 import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, type Resp } from './f14-tela-apoio';
+import { descoberto } from './f16-apoio';
 import {
   abrirConta,
   abrirReserva,
@@ -10,6 +11,7 @@ import {
   escolherViagem,
   esperarLeitura,
 } from './f16-navegar';
+import { soltarArquivos } from './f16-painel-apoio';
 import {
   campo,
   continuar,
@@ -819,6 +821,36 @@ for (const oque of ['excluir outra reserva', 'apagar um anexo'] as const)
     await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
     await expect(page.getByTestId('salvar-reserva')).toBeVisible();
   });
+
+test('D12 (esclarecimento 7, P411): com o formulário no painel, o 403 do arquivo solto na linha de outra reserva não o fecha nem apaga o texto', async ({
+  page,
+}) => {
+  const m = await abrir(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await digitarEm(page, 'voo');
+  const endereco = page.url();
+  m.regra(ENVIAR, { status: 403, json: { erro: 'sem_permissao' } });
+  await soltarArquivos(page, page.getByTestId('reserva-hotel'), 'recusado.pdf');
+  await expect.poll(() => m.contar(ENVIAR), 'o envio chegou ao servidor').toBe(1);
+  const intacto = async () => {
+    await descoberto(page.getByTestId('erro'), 'mensagem do 403');
+    await expect(formulario(page)).toBeVisible();
+    await expect(campo(page, 'titulo')).toHaveValue('Voo');
+    await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
+    await expect(page.getByTestId('salvar-reserva')).toBeEnabled();
+    expect(page.url()).toBe(endereco);
+  };
+  await intacto();
+  await esperarLeitura(page);
+  await intacto();
+  await semPergunta(page);
+  expect(await m.contarEnviadosDepois(ENVIAR), 'não reenviou').toBe(1);
+  expect(m.reservas.flatMap((r) => r.anexos)).toEqual([]);
+  // O texto ainda pode ser salvo.
+  await page.getByTestId('salvar-reserva').click();
+  await fechou(page);
+  expect(m.porId('voo')!.detalhes).toBe(TEXTO);
+});
 
 // ---------------------------------------------------------------------------------------------------------------------
 // D13.

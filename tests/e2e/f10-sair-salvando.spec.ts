@@ -175,8 +175,9 @@ for (const [qual, ordem, onde, como] of [
     const lidas = m.contarEnviados(LISTA);
     if (como === 'botão') await voltar(page, `${IPHONE}/reservas`);
     else {
-      // F16, PR 3d (esclarecimento 5): um voltar só, durante o salvamento, não fecha o painel. A saída é a de várias
-      // entradas de uma vez: o painel, Reservas e Lugares do /admin.
+      // Exceção do C48 aprovada pelo usuário em 25/12 (P410): no painel de reservas do computador, o gesto de voltar espera
+      // o salvamento terminar (F16, PR 3d, esclarecimento 5); o botão "Voltar" e os links das outras seções continuam
+      // saindo. A saída aqui é a de várias entradas de uma vez: o painel, Reservas e Lugares do /admin.
       await page.evaluate(() => history.go(-3));
       await noCaminho(page, IPHONE_LUGARES);
     }

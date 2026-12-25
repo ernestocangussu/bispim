@@ -176,6 +176,17 @@ export async function abrirReserva(page: Page, id: string): Promise<Locator> {
   return painel;
 }
 
+/**
+ * Em /admin, deixa a lista de Reservas à vista: sem largura para os dois, o detalhe ocupa o lugar dela (F16, PR 3d, D21), e
+ * é preciso fechá-lo. Com o painel ao lado, não faz nada. Não serve com o formulário aberto.
+ */
+export async function verLista(page: Page): Promise<void> {
+  const [nova, fechar] = [page.getByTestId('nova-reserva'), page.getByTestId('fechar-detalhe')];
+  await expect(nova.or(fechar).filter({ visible: true }).first()).toBeVisible();
+  if (!(await nova.isVisible())) await fechar.click();
+  await expect(nova).toBeVisible();
+}
+
 /** Em /admin, abre o formulário de edição da reserva: detalhe no painel e, nele, Editar. */
 export async function editarReserva(page: Page, id: string): Promise<void> {
   await abrirReserva(page, id);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
-import { abrirReserva, editarReserva } from './f16-navegar';
+import { abrirReserva, editarReserva, verLista } from './f16-navegar';
 import { digitarData, expect, test } from './helpers';
 import { painel, SEM_CONEXAO, SEM_REDE, type Pessoa, type ViagemSim } from './f14-tela-apoio';
 import {
@@ -240,7 +240,9 @@ test.describe('C17: criar, editar e excluir reserva', () => {
     await expect(painel(page)).toContainText('Voo GRU-LIS');
     await page.getByTestId('cancelar').click();
     expect(await m.contarEnviadosDepois(EXCLUIR)).toBe(0);
+    await verLista(page);
     await expect(page.getByTestId('reserva-r1')).toBeVisible();
+    await abrirReserva(page, 'r1');
     await page.getByTestId('excluir-reserva-r1').click();
     await page.getByTestId('confirmar').click();
     await expect(page.getByTestId('reserva-r1')).toHaveCount(0);
@@ -377,9 +379,10 @@ test.describe('C17: quem não é autor nem criador não vê os botões de ediç�
     await abrir(page, m.viagemPorId('v1')!);
     await abrirReserva(page, 'r1');
     const a = m.porId('r1')!.anexos[0]!;
-    await expect(page.getByTestId('reserva-r1')).toBeVisible();
     for (const id of EDICAO(a.id)) await expect(page.getByTestId(id), id).toHaveCount(0);
     await expect(page.getByTestId(`baixar-${a.id}`)).toBeVisible();
+    await verLista(page);
+    await expect(page.getByTestId('reserva-r1')).toBeVisible();
     await expect(page.getByTestId('nova-reserva')).toBeVisible();
     // Arrastar um arquivo para a reserva de outro não envia nada.
     await arrastar(page, page.getByTestId('reserva-r1'), [arquivo('intruso.pdf', 'x')]);
@@ -490,6 +493,8 @@ test.describe('C17: formulário (fusos e validação)', () => {
       await page.getByTestId('campo-inicio-fuso').selectOption('Europe/Paris');
       await page.getByTestId('salvar-reserva').click();
       await expect(page.getByTestId('form-reserva')).toHaveCount(0);
+      // Salvar mostra o detalhe (F16, PR 3d, D24).
+      await verLista(page);
       await page.getByTestId('nova-reserva').click();
       await expect(page.getByTestId('campo-inicio-fuso')).toHaveValue('Europe/Paris');
     });
