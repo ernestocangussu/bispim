@@ -1,17 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Viagem } from './api';
-import { Reservas } from './Reservas';
+import { abrirNoLugar } from './guarda';
+import { FORMULARIO_DA_RESERVA, Reservas, type AcoesDoFormulario } from './Reservas';
+import { caminhoDaReserva, caminhoDaSecao, navegar } from './rota';
 import { RoteiroNoComputador } from './RoteiroNoComputador';
 import { SecaoLugares } from './SecaoLugares';
 import { useOrdem } from './useOrdem';
 import { useLugares, useReservas, type LeituraReservas } from './useReservas';
 import { useTempos } from './useTempos';
+import { VisaoGeral } from './VisaoGeral';
 
 type Leitura = Pick<LeituraReservas, 'ref' | 'aoLer'>;
 
 interface Props extends Pick<LeituraReservas, 'conta' | 'aoPerderViagem'> {
-  secao: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+  secao: 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
   viagem: Viagem;
+  /** O nome da viagem, que na Visão geral fica sobre a capa. */
+  titulo: RefObject<HTMLHeadingElement | null>;
+  /** O botão das opções da viagem, para a Visão geral. */
+  opcoes: ReactNode;
   leituraDasReservas: Leitura;
   leituraDosLugares: Leitura;
   leituraDaOrdem: Leitura;
@@ -22,8 +29,8 @@ interface Props extends Pick<LeituraReservas, 'conta' | 'aoPerderViagem'> {
 }
 
 /**
- * As seções da viagem no computador, menos o Grupo. As leituras ficam aqui: o Roteiro mostra as mesmas reservas e os
- * mesmos lugares das outras duas.
+ * As seções da viagem no computador, menos o Grupo. As leituras ficam aqui: a Visão geral e o Roteiro mostram as mesmas
+ * reservas e os mesmos lugares das outras duas.
  */
 export function SecoesNoComputador(props: Props) {
   const { secao, viagem, conta, aoPerderViagem, relerViagem, relerTudo } = props;
@@ -38,14 +45,56 @@ export function SecoesNoComputador(props: Props) {
   const ordem = useOrdem({ ...comum, ...props.leituraDaOrdem, ligada: roteiroAberto }, viagem.nome, relerTudo);
   const tempos = useTempos(conta, viagemId);
 
+  // ---- Da Visão geral às outras seções ----
+
+  const formulario = useRef<AcoesDoFormulario>(null);
+  const irAoDia = useRef<string | null>(null);
+  // Saiu do Roteiro antes de os dias aparecerem: o salto não vale para a próxima vez.
+  useEffect(() => {
+    if (!noRoteiro) irAoDia.current = null;
+  }, [noRoteiro]);
+
+  const emReservas = caminhoDaSecao(viagemId, 'reservas', true);
+  /** Mostra algo no painel de Reservas. Com texto não salvo nele, pergunta antes; continuar editando leva até o texto. */
+  const noPainel = (acao: () => void) => abrirNoLugar(FORMULARIO_DA_RESERVA, acao, () => navegar(emReservas));
+
   return (
     <>
+      {secao === 'geral' && (
+        <VisaoGeral
+          viagem={viagem}
+          usuarioId={conta}
+          titulo={props.titulo}
+          opcoes={props.opcoes}
+          reservas={reservas}
+          lugares={lugares}
+          aoAbrirDia={(dia) => {
+            irAoDia.current = dia;
+            navegar(caminhoDaSecao(viagemId, 'roteiro', true), { foco: true });
+          }}
+          aoAbrirReserva={(id) => noPainel(() => navegar(caminhoDaReserva(viagemId, id), { foco: true }))}
+          aoCriarReserva={() =>
+            noPainel(() => {
+              navegar(emReservas);
+              formulario.current?.nova();
+            })
+          }
+        />
+      )}
       {noRoteiro && (
-        <RoteiroNoComputador viagem={viagem} reservas={reservas} lugares={lugares} ordem={ordem} tempos={tempos} />
+        <RoteiroNoComputador
+          viagem={viagem}
+          reservas={reservas}
+          lugares={lugares}
+          ordem={ordem}
+          tempos={tempos}
+          irAoDia={irAoDia}
+        />
       )}
       {/* Fora da vista, e não desmontadas: ver outra seção não apaga o que está sendo digitado nem corta um envio. */}
       <div hidden={secao !== 'reservas'}>
         <Reservas
+          acoes={formulario}
           visivel={secao === 'reservas'}
           viagemId={viagemId}
           conta={conta}

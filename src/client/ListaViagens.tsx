@@ -2,7 +2,7 @@ import { textos } from '../shared/textos';
 import type { ResumoViagem } from './api';
 import { formatarData, hojeLocal, periodoPorExtenso, separarViagens } from './datas';
 import { Icone } from './icones';
-import { caminhoDaSecao, caminhoDaViagem, secaoNoComputador, type Secao } from './rota';
+import { caminhoDaSecao, caminhoDaViagem, type Secao } from './rota';
 import { Botao, Link } from './ui';
 import type { EstadoLista } from './useViagens';
 
@@ -53,7 +53,13 @@ function Cartao({ viagem: v }: { viagem: ResumoViagem }) {
   );
 }
 
-const ICONE_DA_SECAO = { roteiro: 'route', reservas: 'tickets', lugares: 'map-pin', grupo: 'users' } as const;
+const ICONE_DA_SECAO = {
+  geral: 'grade',
+  roteiro: 'route',
+  reservas: 'tickets',
+  lugares: 'map-pin',
+  grupo: 'users',
+} as const;
 
 function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) {
   return (
@@ -74,11 +80,11 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
       </Link>
       {aberta && (
         <ul className="lado-secoes">
-          {(['roteiro', 'reservas', 'lugares', 'grupo'] as const).map((s) => (
+          {(['geral', 'roteiro', 'reservas', 'lugares', 'grupo'] as const).map((s) => (
             <li key={s}>
               <Link
-                para={caminhoDaSecao(v.id, s, true)}
-                atual={s === secaoNoComputador(aberta) ? 'page' : undefined}
+                para={s === 'geral' ? caminhoDaViagem(v.id, true) : caminhoDaSecao(v.id, s, true)}
+                atual={s === aberta ? 'page' : undefined}
                 data-testid={`aba-${s}`}
                 className="lado-item"
               >

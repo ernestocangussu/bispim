@@ -49,7 +49,7 @@ interface Props {
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
   /** A seção (no iPhone, a aba) à vista. No iPhone, o Grupo continua montado: trocar de aba não corta uma ação. */
-  secao: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+  secao: 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
   /** No iPhone: mensagens e lembretes, no alto da tela ou, no Roteiro, logo abaixo da capa. */
   avisos?: ReactNode;
   usuario: Usuario;
@@ -654,6 +654,13 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     </>
   );
 
+  const naVisaoGeral = admin && secao === 'geral';
+  const botaoDeOpcoes = (
+    <BotaoRedondo rotulo={textos.viagem.opcoes} data-testid="opcoes-viagem" onClick={() => setMenu({ tipo: 'viagem' })}>
+      <Icone nome="ellipsis" />
+    </BotaoRedondo>
+  );
+
   const cabecalho = admin ? (
     <header className="cabeca">
       <div>
@@ -663,13 +670,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         <p>{textos.viagens.periodo(formatarData(v.dataInicio), formatarData(v.dataFim))}</p>
         <p className="leve">{papelEConvites}</p>
       </div>
-      <BotaoRedondo
-        rotulo={textos.viagem.opcoes}
-        data-testid="opcoes-viagem"
-        onClick={() => setMenu({ tipo: 'viagem' })}
-      >
-        <Icone nome="ellipsis" />
-      </BotaoRedondo>
+      {botaoDeOpcoes}
     </header>
   ) : (
     // O nome da viagem já está no topo, em `trocar-viagem`: aqui, só para o leitor de tela.
@@ -833,7 +834,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
   const corpo = (
     <div ref={raiz} className="pilha">
-      {noRoteiro ? null : cabecalho}
+      {/* No Roteiro do iPhone e na Visão geral do computador, o nome fica sobre a capa. */}
+      {noRoteiro || naVisaoGeral ? null : cabecalho}
 
       {desatualizada && (
         <div data-testid="tela-desatualizada" role="status" className="cartao pilha-curta">
@@ -848,6 +850,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         <SecoesNoComputador
           secao={secao}
           viagem={v}
+          titulo={titulo}
+          opcoes={botaoDeOpcoes}
           conta={conta}
           leituraDasReservas={{ ref: reservas, aoLer: setReservasLidasEm }}
           leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
@@ -861,7 +865,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       ) : (
         <ReservasNoIphone
           ref={reservas}
-          aba={secao}
+          aba={secao === 'geral' ? 'roteiro' : secao}
           leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
           leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
           viagem={v}

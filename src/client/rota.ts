@@ -3,8 +3,8 @@ import { useSyncExternalStore } from 'react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
- * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no iPhone, é o
- * Roteiro, que não tem outro endereço.
+ * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço.
  */
 export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
 
@@ -35,13 +35,14 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-/** O que o computador mostra em cada endereço da viagem. O endereço sem seção é o Roteiro, como no iPhone. */
-export const secaoNoComputador = (secao: Secao) => (secao === 'geral' ? 'roteiro' : secao);
-
 const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies Secao[];
 const ABAS: readonly string[] = ['reservas', 'lugares', 'grupo'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
+
+/** A reserva aberta no painel do computador. */
+export const caminhoDaReserva = (viagem: string, reserva: string) =>
+  `${caminhoDaSecao(viagem, 'reservas', true)}?${new URLSearchParams({ [PARAMETRO_RESERVA]: reserva })}`;
 
 /** Caminho desconhecido abre o início. */
 export function interpretar(caminho: string): Rota {

@@ -9,7 +9,7 @@ import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
 import { NovaViagem } from './NovaViagem';
 import { Pessoas } from './Pessoas';
-import { caminhoDaSecao, caminhoDaViagem, secaoNoComputador, useLocal, type Rota } from './rota';
+import { caminhoDaSecao, caminhoDaViagem, useLocal, type Rota } from './rota';
 import { Botao, BotaoRedondo, Link, useLargo, useTelaDeIphone } from './ui';
 import { useViagens } from './useViagens';
 
@@ -21,10 +21,9 @@ interface Props {
   conta: { avatar: ReactNode; rotulo: string; abrir: () => void };
 }
 
-/** A mesma seção no iPhone, onde o Roteiro é o endereço da viagem. */
+/** A mesma seção no iPhone, onde o Roteiro é o endereço da viagem e a Visão geral não existe. */
 function caminhoNoIphone({ id, secao }: Extract<Rota, { tipo: 'admin-viagem' }>): string {
-  const aba = secaoNoComputador(secao);
-  return aba === 'roteiro' ? caminhoDaViagem(id, false) : caminhoDaSecao(id, aba, false);
+  return secao === 'geral' || secao === 'roteiro' ? caminhoDaViagem(id, false) : caminhoDaSecao(id, secao, false);
 }
 
 /**
@@ -133,7 +132,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
               key={rota.id}
               id={rota.id}
               admin
-              secao={secaoNoComputador(rota.secao)}
+              secao={rota.secao}
               usuario={usuario}
               aoMudar={() => void recarregar()}
             />

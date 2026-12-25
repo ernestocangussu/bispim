@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type Ref,
+} from 'react';
 import { flushSync } from 'react-dom';
 import type { Periodo } from '../shared/datas-da-viagem';
 import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, tipoDoArquivo } from '../shared/reserva';
@@ -40,7 +49,13 @@ type Modo =
   | null;
 
 /** O nome deste formulário entre os que têm texto não salvo. */
-const PARTE = 'reserva';
+export const FORMULARIO_DA_RESERVA = 'reserva';
+
+/** O que outra seção pede a esta. */
+export interface AcoesDoFormulario {
+  /** Abre a reserva nova no painel. */
+  nova: () => void;
+}
 
 type Pedido =
   | { tipo: 'excluir'; reserva: Reserva }
@@ -112,6 +127,7 @@ function corpoDeCriar(d: DadosCompletos): DadosReserva {
 }
 
 interface Props {
+  acoes: Ref<AcoesDoFormulario>;
   /** A seção está à vista. Fora dela, continua montada. */
   visivel: boolean;
   viagemId: string;
@@ -210,7 +226,7 @@ export function Reservas(props: Props) {
     if (!modo) return;
     const noEndereco = modo.tipo === 'nova' ? local.nova : local.reserva === modo.reserva.id;
     if (visivel && noEndereco) return;
-    if (fase.current !== 'salvando' && !temTextoNaoSalvo(PARTE)) setModo(null);
+    if (fase.current !== 'salvando' && !temTextoNaoSalvo(FORMULARIO_DA_RESERVA)) setModo(null);
     else if (visivel && modo.tipo === 'nova') abrirReservaNova();
     else if (visivel && modo.tipo === 'editar') abrirReserva(modo.reserva.id);
   }, [local, visivel]);
@@ -248,6 +264,11 @@ export function Reservas(props: Props) {
     } else if (de.nova) pedirFoco([seletorDe('nova-reserva'), titulo, 'main']);
   }, [aberta, visivel, local, pedirFoco]);
 
+  // Aberta de outra seção: o controle tocado saiu da tela com o foco.
+  useEffect(() => {
+    if (visivel && local.reserva !== null && local.foco) pedirFoco([painel], true);
+  }, [local, visivel, pedirFoco]);
+
   /** Abre a reserva no painel. Com texto não salvo de outra, pergunta antes. */
   function abrirDetalhe(r: Reserva) {
     if (salvando || aberta === r.id) return;
@@ -256,7 +277,7 @@ export function Reservas(props: Props) {
       setModo(null);
       abrirReserva(r.id);
       pedirFoco([painel], true);
-    }, PARTE);
+    }, FORMULARIO_DA_RESERVA);
   }
 
   // ---- Mensagens, e os arquivos que chegam durante uma ação ----
@@ -474,8 +495,13 @@ export function Reservas(props: Props) {
       fase.current = 'aberto';
       setModo(novo);
       if (novo.tipo === 'nova') abrirReservaNova();
-    }, PARTE);
+    }, FORMULARIO_DA_RESERVA);
   }
+
+  useImperativeHandle(props.acoes, () => ({
+    // Com uma sendo salva, o painel continua com ela.
+    nova: () => !salvando && abrirForm({ tipo: 'nova' }),
+  }));
 
   /** Cancelar ou Esc: a edição volta ao detalhe, e a reserva nova fecha o painel. */
   function fecharForm() {
@@ -492,7 +518,7 @@ export function Reservas(props: Props) {
         esquecerReserva(id);
       } else pedirFoco([seletorDe('nova-reserva'), titulo, 'main'], true);
       fecharReserva();
-    }, PARTE);
+    }, FORMULARIO_DA_RESERVA);
   }
 
   /** A pessoa já disse que descarta o texto, e está saindo. */
@@ -904,7 +930,7 @@ export function Reservas(props: Props) {
           salvando={salvando}
           impedimento={impedimento()}
           texto={{
-            parte: PARTE,
+            parte: FORMULARIO_DA_RESERVA,
             onde: modo.tipo === 'editar' ? tr.noFormulario(modo.reserva.titulo) : tr.noFormularioNovo,
             fase,
             // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.

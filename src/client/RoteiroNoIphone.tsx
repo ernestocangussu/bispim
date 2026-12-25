@@ -1,18 +1,19 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { diasEntre, diaTodo } from '../shared/reserva';
+import { diasEntre } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import type { Lugar, OrdemDaViagem, Reserva } from './api';
 import { CreditoOsm } from './CreditoOsm';
-import { diaCurto, diaPorExtenso, hojeLocal, semanaCurta, tempoAte } from './datas';
+import { diaCurto, hojeLocal, semanaCurta, tempoAte } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
-import { horaComSigla, horarioDaReserva } from './horarioReserva';
+import { horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { horarioDoLugar } from './lugares';
 import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
 import { aSeguir, diasDoRoteiro, idDoItem, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
+import { textoDaHospedagem, tituloDoDiaPorExtenso } from './textos-roteiro';
 import { trechosAPedir, trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, useMensagens } from './ui';
 import { useAgora } from './useAgora';
@@ -127,7 +128,7 @@ function Faixa({ dias, primeiro, lista, tocado, aoEscolher }: PropsFaixa) {
             tabIndex={0}
             data-testid={`faixa-${dia}`}
             aria-current={dia === aVista ? 'true' : undefined}
-            aria-label={rotuloNaFaixa(d)(diaPorExtenso(dia))}
+            aria-label={rotuloNaFaixa(d)(tituloDoDiaPorExtenso(dia))}
             onClick={() => irPara(dia)}
           >
             <span>{semanaCurta(dia)}</span>
@@ -216,12 +217,6 @@ function Cartao({ reserva: r }: { reserva: Reserva }) {
   );
 }
 
-/** "Hospedagem: X" ou, no último dia, a saída. */
-export function textoDaHospedagem(r: Reserva, dia: string): string {
-  if (r.fim?.local.slice(0, 10) !== dia) return tr.hospedagem(r.titulo);
-  return diaTodo(r.fim.local) ? tr.saidaNoDia(r.titulo) : tr.saidaAs(r.titulo, horaComSigla(r.fim));
-}
-
 interface PropsDia {
   dia: DiaDoRoteiro;
   total: number;
@@ -239,7 +234,7 @@ function Dia({ dia: d, total, hoje, itens, trechos, lugaresLidos }: PropsDia) {
     <section data-testid={`dia-${d.dia}`} data-dia={d.dia} aria-labelledby={id} className="dia">
       <header>
         <h2 id={id} tabIndex={-1} className="serifa">
-          {diaPorExtenso(d.dia)}
+          {tituloDoDiaPorExtenso(d.dia)}
         </h2>
         {posicao && <p className="leve">{d.dia === hoje ? tr.hoje(posicao) : posicao}</p>}
       </header>

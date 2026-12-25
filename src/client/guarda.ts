@@ -35,6 +35,8 @@ interface Pergunta {
   /** Os nomes de quando a pergunta apareceu. */
   onde: string[];
   aoDescartar: () => void;
+  /** Antes de o foco voltar ao campo: leva à seção do formulário, se ela não está à vista. */
+  aoContinuar?: () => void;
 }
 
 const abertos = new Set<RefObject<Registrado>>();
@@ -59,10 +61,12 @@ const emRisco = (t: RefObject<Registrado>) => t.current.fase.current === 'aberto
 export const temTextoNaoSalvo = (parte: string) => [...abertos].some((t) => t.current.parte === parte && emRisco(t));
 
 /** Roda `acao` já ou, se algum destes textos se perderia, só depois de "Descartar". */
-function perguntarAntes(textos: RefObject<Registrado>[], acao: () => void) {
+function perguntarAntes(textos: RefObject<Registrado>[], acao: () => void, aoContinuar?: () => void) {
   const perdidos = textos.filter(emRisco);
   if (perdidos.length === 0) acao();
-  else if (!pergunta) mostrar({ textos: perdidos, onde: perdidos.map((t) => t.current.onde), aoDescartar: acao });
+  else if (!pergunta) {
+    mostrar({ textos: perdidos, onde: perdidos.map((t) => t.current.onde), aoDescartar: acao, aoContinuar });
+  }
 }
 
 /** Uma ação que tira o texto do formulário `parte` (fechar, abrir outro no lugar) ou, sem `parte`, de todos (Sair). */
@@ -82,6 +86,19 @@ export function irPara(endereco: string, acao: () => void = () => navegar(endere
 }
 
 const descartar = (textos: RefObject<Registrado>[]) => textos.forEach((t) => t.current.descartar());
+
+/** De outra seção, abre algo no lugar do formulário `parte`. "Descartar" o fecha antes; `aoContinuar` leva até ele. */
+export function abrirNoLugar(parte: string, acao: () => void, aoContinuar: () => void) {
+  const perdidos = [...abertos].filter((t) => t.current.parte === parte && emRisco(t));
+  perguntarAntes(
+    perdidos,
+    () => {
+      flushSync(() => descartar(perdidos));
+      acao();
+    },
+    aoContinuar,
+  );
+}
 
 vigiarVolta({
   temTexto: () => [...abertos].some(emRisco),
@@ -118,6 +135,7 @@ export function continuarEditando() {
     mostrar(null);
     ouvintesDeContinuar.forEach((f) => f());
   });
+  if (p.aoContinuar) flushSync(p.aoContinuar);
   p.textos[0]?.current.focar();
 }
 

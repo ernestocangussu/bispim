@@ -291,7 +291,7 @@ export const textos = {
     opcoes: 'Opções da viagem',
     opcoesDe: (nome: string) => `Opções de ${nome}`,
     editar: 'Editar nome e datas',
-    secoes: { roteiro: 'Roteiro', reservas: 'Reservas', lugares: 'Lugares', grupo: 'Grupo' },
+    secoes: { geral: 'Visão geral', roteiro: 'Roteiro', reservas: 'Reservas', lugares: 'Lugares', grupo: 'Grupo' },
     abas: 'Seções da viagem',
     voltarAoIphone: 'Voltar',
   },
@@ -344,6 +344,27 @@ export const textos = {
       rotulo: (de: string, para: string, quanto: string | null) =>
         `De ${de} a ${para}${quanto ? `, ${quanto}` : ''}. Abrir rota no Google Maps`,
     },
+  },
+  // A Visão geral da viagem, no computador.
+  geral: {
+    carregando: 'Carregando as reservas e os lugares…',
+    naoCarregou: 'Não foi possível carregar as reservas e os lugares.',
+    carregarDeNovo: 'Carregar de novo',
+    aResolver: 'A resolver',
+    semHospedagem: (noites: number, dia: string) =>
+      noites === 1
+        ? `Ninguém tem hospedagem na noite de ${dia}`
+        : `Ninguém tem hospedagem em ${noites} noites, a partir de ${dia}`,
+    foraDasDatas: (n: number) =>
+      n === 1 ? '1 reserva fora das datas da viagem' : `${n} reservas fora das datas da viagem`,
+    diaADia: 'Dia a dia',
+    noiteAberta: 'Ninguém tem hospedagem nesta noite',
+    reservasDoDia: (n: number, tipos: string[]) => `${n === 1 ? '1 reserva' : `${n} reservas`} (${tipos.join(', ')})`,
+    lugaresDoDia: (n: number) => (n === 1 ? '1 lugar' : `${n} lugares`),
+    dia: (dia: string, nele: string[], semCama: boolean) =>
+      `${dia}: ${nele.length > 0 ? nele.join(', ') : 'nada marcado'}.${semCama ? ' Ninguém tem hospedagem nesta noite.' : ''}`,
+    proximas: 'Próximas reservas',
+    semProximas: 'Nenhuma reserva pela frente.',
   },
   participar: {
     titulo: 'Convite para uma viagem',

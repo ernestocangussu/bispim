@@ -139,6 +139,7 @@
   main:focus,
   h1:focus,
   h2:focus,
+  h3:focus,
   dialog:focus {
     outline: none;
   }
@@ -1934,6 +1935,153 @@
     }
     .meio .titulo-viagem {
       font-size: 2.5rem;
+    }
+  }
+
+  /* ---- Visão geral, no computador ---- */
+
+  .geral {
+    container-type: inline-size;
+  }
+  .geral-topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .geral-topo > p {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .geral-grade {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+  }
+  @container (min-width: 44rem) {
+    .geral-grade {
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    }
+    .geral-largo {
+      grid-column: 1 / -1;
+    }
+  }
+  .geral-grade > .grupo {
+    padding-bottom: 0.375rem;
+  }
+  .geral-grade h2 {
+    padding: 0.9375rem 1rem 0.375rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .geral-nada {
+    padding: 0.25rem 1rem 0.75rem;
+  }
+  .geral-grade .linha:hover {
+    background: var(--realce);
+  }
+
+  .capa-cartao {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 18rem;
+    overflow: hidden;
+    border-radius: 1.375rem;
+    color: var(--sobre-cor);
+    background: var(--capa);
+  }
+  .capa-cartao > img {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .capa-cartao > .capa-texto {
+    padding: 5rem 1.5rem 1.25rem;
+  }
+  .capa-cartao h1 {
+    font-size: 2.5rem;
+    text-wrap: balance;
+  }
+
+  /* Os dias dividem a largura; quando não cabem, a faixa rola. A folga mantém o contorno do foco à vista. */
+  .geral-dias {
+    position: relative;
+    display: grid;
+    grid-auto-columns: minmax(4.75rem, 1fr);
+    grid-auto-flow: column;
+    gap: 0.375rem;
+    padding: 0.3125rem 1rem 0.625rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: 1rem;
+  }
+  .geral-dias > button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 8.75rem;
+    padding: 0.625rem 0.25rem;
+    border-radius: 1.125rem;
+    background: var(--card2);
+    line-height: 1.2;
+  }
+  .geral-dias > button:hover {
+    box-shadow: 0 0 0 2px var(--azul);
+  }
+  .geral-dias b {
+    display: grid;
+    place-items: center;
+    min-width: 2rem;
+    height: 2rem;
+    border-radius: 1rem;
+    font-size: 1.1875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .geral-dias [aria-current] > b {
+    background: var(--btn);
+    color: var(--sobre-cor);
+  }
+  .geral-dias .ladrilho {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.5625rem;
+    font-size: 0.8125rem;
+  }
+  .geral-lugares,
+  .noite-aberta {
+    display: flex;
+    align-items: center;
+    gap: 0.1875rem;
+  }
+  .geral-lugares {
+    font-variant-numeric: tabular-nums;
+  }
+  /* No pé do dia, na mesma altura em todos. */
+  .noite-aberta {
+    margin-top: auto;
+    padding: 0.1875rem 0.375rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--hospedagem) 15%, var(--card));
+    color: var(--hospedagem);
+    font-size: 0.8125rem;
+  }
+
+  /* O dia tocado na Visão geral para perto do alto; o resto da folga da página é para as mensagens. */
+  @media (min-width: 900px) {
+    .dia-do-roteiro {
+      scroll-margin-top: -3.5rem;
     }
   }
 
