@@ -9,6 +9,7 @@ import { Icone, IconeDoTipo } from './icones';
 import {
   contagem,
   diasDoRoteiro,
+  hospedagensNoMeio,
   noitesSemHospedagem,
   proximasReservas,
   reservasForaDaViagem,
@@ -44,11 +45,13 @@ interface Props {
 // ---- Dia a dia ----
 
 /** O que o leitor de tela diz do dia. */
-function rotuloDoDia({ dia, reservas, lugares }: DiaDoRoteiro, hoje: string, semCama: boolean): string {
+function rotuloDoDia(d: DiaDoRoteiro, hoje: string, semCama: boolean): string {
+  const { dia, reservas, lugares } = d;
   const tipos = [...new Set(reservas.map((r) => tres.tipos[r.tipo]))];
   const nele = [
     ...(reservas.length > 0 ? [t.reservasDoDia(reservas.length, tipos)] : []),
     ...(lugares.length > 0 ? [t.lugaresDoDia(lugares.length)] : []),
+    ...hospedagensNoMeio(d).map((r) => t.hospedagemDoDia(r.titulo)),
   ];
   const titulo = tituloDoDiaPorExtenso(dia);
   return t.dia(dia === hoje ? textos.roteiro.hoje(titulo) : titulo, nele, semCama);

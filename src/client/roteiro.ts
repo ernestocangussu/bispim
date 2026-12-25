@@ -153,6 +153,10 @@ export function aSeguir(
 
 // ---- Visão geral ----
 
+/** As hospedagens que começaram antes deste dia e terminam depois dele: sem o dia da saída, que `hospedagens` inclui. */
+export const hospedagensNoMeio = ({ dia, hospedagens }: DiaDoRoteiro): Reserva[] =>
+  hospedagens.filter((r) => r.fim !== null && diaDe(r.fim) > dia);
+
 /** Antes desta hora local ainda é a noite do dia anterior. */
 const FIM_DA_MADRUGADA = '04:00';
 

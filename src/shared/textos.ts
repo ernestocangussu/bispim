@@ -361,6 +361,7 @@ export const textos = {
     noiteAberta: 'Ninguém tem hospedagem nesta noite',
     reservasDoDia: (n: number, tipos: string[]) => `${n === 1 ? '1 reserva' : `${n} reservas`} (${tipos.join(', ')})`,
     lugaresDoDia: (n: number) => (n === 1 ? '1 lugar' : `${n} lugares`),
+    hospedagemDoDia: (titulo: string) => `hospedagem: ${titulo}`,
     dia: (dia: string, nele: string[], semCama: boolean) =>
       `${dia}: ${nele.length > 0 ? nele.join(', ') : 'nada marcado'}.${semCama ? ' Ninguém tem hospedagem nesta noite.' : ''}`,
     proximas: 'Próximas reservas',
