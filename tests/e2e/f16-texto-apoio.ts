@@ -63,7 +63,7 @@ export const naViagem = (page: Page, nome: string) => expect(page.getByTestId('t
 export const noCaminho = (page: Page, caminho: string) =>
   expect.poll(() => new URL(page.url()).pathname, { message: 'endereço' }).toBe(caminho);
 
-/** Entra na Praia pela lista, dentro do app, e vai a Reservas: a lista fica duas entradas atrás, com o Roteiro no meio. */
+/** Entra na Praia pela lista, dentro do app, e vai a Reservas: a lista fica duas entradas atrás, com a Visão geral no meio. */
 export async function entrarPelaLista(page: Page): Promise<void> {
   await page.goto('/admin');
   await escolherViagem(page, 'v1');

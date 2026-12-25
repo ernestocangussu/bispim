@@ -360,7 +360,14 @@ test(`C49 ${NO_COMPUTADOR}: em outra viagem do /admin, a resposta perdida da res
   await esperarLeitura(page);
   soltar();
   await umAviso(page, semResposta(SALVAR['reserva nova'].oque));
-  await expect(page.locator('[data-testid^="reserva-"]'), 'a reserva da Praia não entra na Serra').toHaveCount(0);
+  const daPraia = page.locator('[data-testid^="reserva-"], [data-testid^="proxima-"]');
+  await expect(daPraia, 'a reserva da Praia não entra na Serra').toHaveCount(0);
+  // F16, PR 4a: a Serra abriu na Visão geral, que não tem a lista; o Roteiro é onde a reserva apareceria.
+  if (await page.getByTestId('trocar-viagem').isVisible()) await page.getByTestId('trocar-viagem').click();
+  await page.getByTestId('aba-roteiro').click();
+  await expect(page).toHaveURL(/\/v2\/roteiro$/);
+  await esperarLeitura(page);
+  await expect(daPraia, 'nem no Roteiro da Serra').toHaveCount(0);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

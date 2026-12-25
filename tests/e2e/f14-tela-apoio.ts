@@ -455,8 +455,9 @@ export async function alturasDosControles(page: Page) {
 }
 
 /**
- * Nada passa da largura da tela e nenhum controle fica fora dela. Única exceção: os dias da faixa do Roteiro, que rola de
- * lado de propósito (F16, 2c, item 11); no lugar deles, conta a própria faixa, que tem de caber na tela e rolar.
+ * Nada passa da largura da tela e nenhum controle fica fora dela. Única exceção: os dias da faixa do Roteiro (F16, 2c,
+ * item 11) e os da Visão geral (F16, 4a, E3), que rolam de lado de propósito; no lugar deles, conta a própria faixa, que
+ * tem de caber na tela e rolar.
  */
 export async function conferirDentroDaTela(page: Page, onde: string): Promise<void> {
   await esperarParada(page);
@@ -473,7 +474,7 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
         .filter(aparece)
         .map((e) => {
           const id = e.dataset.testid ?? e.tagName;
-          if (!/^faixa-\d/.test(id)) return [id, e.getBoundingClientRect()] as const;
+          if (!/^(faixa|dia-geral)-\d/.test(id)) return [id, e.getBoundingClientRect()] as const;
           let area = e.parentElement;
           while (area && !(/auto|scroll/.test(getComputedStyle(area).overflowX) && area.scrollWidth > area.clientWidth))
             area = area.parentElement;

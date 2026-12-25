@@ -75,6 +75,7 @@ test.describe('C17: /admin só pelo teclado', () => {
       '/admin',
       '/admin/nova',
       '/admin/viagens/v1',
+      '/admin/viagens/v1/roteiro',
       '/admin/viagens/v1/reservas',
       '/admin/viagens/v1/grupo',
     ]) {
