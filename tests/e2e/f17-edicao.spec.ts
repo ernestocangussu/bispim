@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { EDITAR, LISTA, simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
+import { editarReserva } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F17, PR 3 (P171), telas: só o que existe na tela (a mensagem do 409, o texto preservado no formulário,
@@ -35,7 +36,7 @@ async function abrirFormulario(page: Page) {
   await recuperacaoSimulada(page, true);
   await page.goto(ADMIN);
   await expect(page.getByTestId('reserva-r1')).toBeVisible();
-  await page.getByTestId('editar-reserva-r1').click();
+  await editarReserva(page, 'r1');
   await expect(page.getByTestId('form-reserva')).toBeVisible();
   await expect(campo(page, 'titulo')).toHaveValue('Voo original');
   return m;
@@ -110,6 +111,8 @@ test.describe('C17: a segunda a salvar vê o aviso e não perde o texto', () => 
   test('C17: a lista relida (Atualizar) com o formulário aberto não troca a versão do formulário: Bia ainda recebe o aviso', async ({
     page,
   }) => {
+    // Atualizar fica na lista: precisa dela ao lado do painel, também no WebKit.
+    await page.setViewportSize({ width: 1280, height: 800 });
     const m = await abrirFormulario(page);
     const versaoAberta = m.porId('r1')!.versao;
     anaSalva(m);

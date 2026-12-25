@@ -3,6 +3,7 @@ import { CRIAR, linkDoLugar, simularF03 } from './f03-tela-apoio';
 import { ESPERA_ENVIADOS_MS } from './f14-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
 import { contrastes } from './f16-contraste';
+import { abrirReserva } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F08, PR 2, telas com a API simulada (iphone-pro (WebKit) e desktop (Chromium)): o link do botão Compartilhar no formulário do computador (C11 a C14, C19
@@ -106,7 +107,7 @@ const valores = (page: Page) =>
     .locator('input, select, textarea')
     .evaluateAll((es) => es.map((e) => [e.getAttribute('data-testid'), (e as HTMLInputElement).value]));
 const destino = async (page: Page, id: string) =>
-  new URL((await page.getByTestId(`reserva-${id}`).getByTestId('como-chegar').getAttribute('href'))!).searchParams.get(
+  new URL((await (await abrirReserva(page, id)).getByTestId('como-chegar').getAttribute('href'))!).searchParams.get(
     'destination',
   );
 

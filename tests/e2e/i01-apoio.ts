@@ -73,10 +73,13 @@ export async function extremos(page: Page, fracao: number) {
   await esperarParada(page);
   await rolar(page, fracao);
   return page.evaluate(() => {
+    const FUNDOS = '[data-testid="painel-reserva"], [data-testid="painel-reserva"] [data-testid="form-reserva"]';
     const recortado = (e: Element | null): boolean =>
       !!e && (getComputedStyle(e).clipPath === 'inset(50%)' || recortado(e.parentElement));
     const rs = [...document.querySelectorAll('[data-testid]')]
-      .filter((e) => !(e instanceof HTMLDialogElement) && !recortado(e))
+      // O painel da reserva (F16, PR 3d) e o formulário dentro dele são fundos que vão até as bordas: contam os controles e
+      // os textos dentro deles.
+      .filter((e) => !(e instanceof HTMLDialogElement) && !e.matches(FUNDOS) && !recortado(e))
       .map((e) => {
         if (!/^faixa-\d/.test((e as HTMLElement).dataset.testid!)) return e.getBoundingClientRect();
         // Um dia da faixa do Roteiro, que rola de lado de propósito (F16, 2c, item 11): vale a área que rola.

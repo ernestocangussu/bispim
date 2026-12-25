@@ -5,7 +5,7 @@ import { LER_TEMPOS } from './f12-trechos-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
-import { abrirConta, esperarLeitura, esperarParada, irParaGrupo } from './f16-navegar';
+import { abrirConta, abrirReserva, esperarLeitura, esperarParada, irParaGrupo } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F16, PR 2a: aba Reservas do iPhone (C14, C19, C20, C22, B4) e a lista de anexos (abrir: f16-anexos.spec.ts). API simulada, nos três perfis.
@@ -638,16 +638,16 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reser
   ).toEqual([1, 1, 1, 1, 1]);
 });
 
-test('Esclarecimento 4: no computador, a seção Reservas não muda: por dia, com editar e excluir, sem filtros nem detalhe', async ({
+test('Esclarecimento 4: no computador, a seção Reservas não tem os filtros nem a folha do iPhone: por dia, com editar e excluir no painel (F16, PR 3d)', async ({
   page,
 }) => {
-  await abrir(page, undefined, '/admin/viagens/praia/reservas?reserva=voo');
+  await abrir(page, undefined, '/admin/viagens/praia/reservas');
   await expect(cartao(page, 'voo')).toBeVisible();
   await expect(page.getByTestId('dia-2027-01-14')).toBeVisible();
-  for (const id of ['editar-reserva-voo', 'excluir-reserva-voo', 'nova-reserva'])
-    await expect(page.getByTestId(id), id).toBeVisible();
-  for (const id of ['filtro-todas', 'abrir-reserva-voo', 'detalhe-reserva'])
-    await expect(page.getByTestId(id), id).toHaveCount(0);
+  await expect(page.getByTestId('nova-reserva')).toBeVisible();
+  await abrirReserva(page, 'voo');
+  for (const id of ['editar-reserva-voo', 'excluir-reserva-voo']) await expect(page.getByTestId(id), id).toBeVisible();
+  for (const id of ['filtro-todas', 'detalhe-reserva']) await expect(page.getByTestId(id), id).toHaveCount(0);
 });
 
 test('C37: com a conta aberta sobre as Reservas, o erro de trocar o nome fica descoberto', async ({ page }) => {

@@ -27,7 +27,7 @@ import {
 } from './f12-apoio';
 import { passkeySimulado } from './f14-correcoes-apoio';
 import { irEVoltar } from './f16-apoio';
-import { contarPedidosApi, esperarAcaoAcabar, esperarLeitura } from './f16-navegar';
+import { abrirReserva, contarPedidosApi, esperarAcaoAcabar, esperarLeitura } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F12, PR 1, telas do computador com a API simulada (perfil desktop, Chromium): os caminhos principais e o que só existe na tela (arrastar,
@@ -185,6 +185,7 @@ test.describe('Mover', () => {
     });
     await naOrdem(page, DIA, 'praca museu cafe jantar');
     await page.getByTestId('aba-reservas').click();
+    await abrirReserva(page, 'museu');
     await page.getByTestId('excluir-reserva-museu').click();
     await page.getByTestId('confirmar').click();
     await esperarAcaoAcabar(page);

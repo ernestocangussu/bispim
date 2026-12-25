@@ -8,7 +8,15 @@ import { ESTADOS_F10, ESTADOS_F10_IPHONE } from './f10-apoio';
 import { ESTADOS_F12, ESTADOS_F12_IPHONE } from './f12-apoio';
 import { gerarNaFolha, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
-import { abrirConta, abrirEdicao, abrirMembro, abrirOpcoes, irParaGrupo } from './f16-navegar';
+import {
+  abrirConta,
+  abrirEdicao,
+  abrirMembro,
+  abrirOpcoes,
+  abrirReserva,
+  editarReserva,
+  irParaGrupo,
+} from './f16-navegar';
 
 // F16: todas as telas dos PRs 1 e 2, para medir contraste (C9), toque e área da tela (C10) e letra grande (C11).
 
@@ -245,6 +253,27 @@ export const NOVOS: Estado[] = [
     },
   },
   {
+    nome: '/admin, painel com o detalhe da reserva',
+    async abrir(page) {
+      await cena(page, ADMIN, { temCodigo: true });
+      await abrirReserva(page, 'r1');
+    },
+  },
+  {
+    nome: '/admin, painel com a edição da reserva',
+    async abrir(page) {
+      await cena(page, ADMIN, { temCodigo: true });
+      await editarReserva(page, 'r1');
+    },
+  },
+  {
+    nome: '/admin, painel com o detalhe da reserva com todos os campos e nomes longos',
+    async abrir(page) {
+      await cenaIphone(page, ADMIN);
+      await abrirReserva(page, 'r1');
+    },
+  },
+  {
     nome: '/admin, formulário de reserva com erro',
     async abrir(page) {
       await cena(page, ADMIN, { temCodigo: true });
@@ -264,7 +293,8 @@ export const NOVOS: Estado[] = [
     nome: 'F08: /admin, cartão com Como chegar e nome longo',
     async abrir(page) {
       await cenaDoLugar(page, ADMIN);
-      await expect(page.getByTestId('reserva-lugar').getByTestId('como-chegar')).toBeVisible();
+      await abrirReserva(page, 'lugar');
+      await expect(page.getByTestId('painel-reserva').getByTestId('como-chegar')).toBeVisible();
     },
   },
   {
@@ -281,7 +311,7 @@ export const NOVOS: Estado[] = [
     nome: 'F08: /admin, formulário com erro no link',
     async abrir(page) {
       await cenaDoLugar(page, ADMIN);
-      await page.getByTestId('editar-reserva-lugar').click();
+      await editarReserva(page, 'lugar');
       await page.getByTestId('campo-maps-link').fill('https://maps.app.goo.gl/AbCdEf123');
       await page.getByTestId('salvar-reserva').click();
       await expect(page.getByTestId('erro-maps-link')).toBeVisible();

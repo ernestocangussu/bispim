@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { editarReserva } from './f16-navegar';
 import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_BANCO, test } from './helpers';
 
 // F17, PR 3 (P171), de ponta a ponta: a tela do computador contra o servidor de verdade (wrangler dev, e2e:server).
@@ -56,7 +57,7 @@ test('C17 de ponta a ponta: duas abas editam a mesma reserva → a segunda vê o
   const outra = await ctx.newPage();
   for (const p of [page, outra]) {
     await p.goto(`/admin/viagens/${viagem}/reservas`);
-    await p.getByTestId(`editar-reserva-${id}`).click();
+    await editarReserva(p, id);
     await expect(p.getByTestId('campo-titulo')).toHaveValue('Trem original');
   }
   await page.getByTestId('campo-titulo').fill('Trem da Ana');

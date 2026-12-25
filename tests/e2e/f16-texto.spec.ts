@@ -2,7 +2,14 @@ import type { Page } from '@playwright/test';
 import { APAGAR_ANEXO, CRIAR, EDITAR, EXCLUIR, LISTA } from './f03-tela-apoio';
 import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, type Resp } from './f14-tela-apoio';
-import { abrirConta, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
+import {
+  abrirConta,
+  abrirReserva,
+  contarPedidosApi,
+  editarReserva,
+  escolherViagem,
+  esperarLeitura,
+} from './f16-navegar';
 import {
   campo,
   continuar,
@@ -56,8 +63,9 @@ const naLista = async (page: Page) => {
 const SAIDAS: Record<string, Saida> = {
   outra: {
     nome: 'abrir outra reserva para editar',
-    sair: (page) => page.getByTestId('editar-reserva-hotel').click(),
+    sair: (page) => page.getByTestId('abrir-reserva-hotel').click(),
     async depois(page) {
+      await editarReserva(page, 'hotel');
       await expect(campo(page, 'titulo')).toHaveValue('Hotel');
       await expect(campo(page, 'detalhes')).toHaveValue('');
       await noCaminho(page, RESERVAS);
@@ -97,14 +105,16 @@ const SAIDAS: Record<string, Saida> = {
     depois: naLista,
   },
   voltar: {
-    nome: 'voltar à lista de uma vez (duas entradas)',
+    nome: 'voltar à lista de uma vez (três entradas, com a do painel)',
     antes: entrarPelaLista,
-    sair: (page) => page.evaluate(() => history.go(-2)),
+    sair: (page) => page.evaluate(() => history.go(-3)),
     depois: naLista,
   },
   avancar: {
     nome: 'avançar para outra viagem',
+    // O detalhe já fica aberto: abri-lo depois criaria uma entrada e apagaria a da Serra.
     async antes(page) {
+      await abrirReserva(page, 'voo');
       await escolherViagem(page, 'v2');
       await naViagem(page, 'Serra');
       await esperarLeitura(page);
@@ -293,7 +303,7 @@ for (const c of CAMPOS_D5)
   test(`D5: ${c.nome}: alterado pergunta; de volta ao inicial, não`, async ({ page }) => {
     await abrir(page);
     await esperarLeitura(page);
-    await page.getByTestId(`editar-reserva-${c.reserva}`).click();
+    await editarReserva(page, c.reserva);
     await expect(formulario(page)).toBeVisible();
     await c.mudar(page);
     await page.getByTestId('cancelar-reserva').click();
@@ -311,15 +321,15 @@ test('D5: formulário intacto, novo ou de edição: nenhuma saída pergunta', as
   await abrir(page);
   await esperarLeitura(page);
   await page.getByTestId('nova-reserva').click();
-  await page.getByTestId('editar-reserva-carro').click();
+  await editarReserva(page, 'carro');
   await expect(campo(page, 'titulo')).toHaveValue('Carro');
-  await page.getByTestId('editar-reserva-hotel').click();
+  await editarReserva(page, 'hotel');
   await expect(campo(page, 'titulo')).toHaveValue('Hotel');
   await page.getByTestId('nova-reserva').click();
   await expect(campo(page, 'titulo')).toHaveValue('');
   await page.keyboard.press('Escape');
   await fechou(page);
-  await page.getByTestId('editar-reserva-voo').click();
+  await editarReserva(page, 'voo');
   await expect(campo(page, 'titulo')).toHaveValue('Voo');
   await escolherViagem(page, 'v2');
   await naViagem(page, 'Serra');
@@ -329,7 +339,7 @@ test('D5: formulário intacto, novo ou de edição: nenhuma saída pergunta', as
 test('D5: tipo trocado e devolvido, com os campos de transporte de volta: não pergunta', async ({ page }) => {
   await abrir(page);
   await esperarLeitura(page);
-  await page.getByTestId('editar-reserva-voo').click();
+  await editarReserva(page, 'voo');
   await campo(page, 'tipo').selectOption('outro');
   await page.getByTestId('cancelar-reserva').click();
   await perguntou(page, 'em Voo');
@@ -352,19 +362,27 @@ test('D6: trocar de seção por link e pelo voltar não pergunta; o texto contin
     ['aba-lugares', 'lugares'],
     ['aba-grupo', 'grupo'],
     ['aba-reservas', 'reservas'],
+    ['aba-lugares', 'lugares'],
+    ['aba-grupo', 'grupo'],
   ] as const) {
     await page.getByTestId(aba).click();
     await noCaminho(page, `/admin/viagens/v1/${secao}`);
     await semPergunta(page);
+    if (secao === 'reservas') await expect(campo(page, 'detalhes')).toBeVisible();
+    await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
   }
-  await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
-  for (const secao of ['grupo', 'lugares', 'reservas']) {
+  for (const secao of ['lugares', 'reservas']) {
     await page.goBack();
     await noCaminho(page, `/admin/viagens/v1/${secao}`);
     await semPergunta(page);
   }
   await expect(campo(page, 'detalhes')).toBeVisible();
   await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
+  // F16, PR 3d (D24 e esclarecimento 3): em Reservas, com o formulário no painel, voltar fecha o painel, e por isso pergunta.
+  await page.evaluate(() => history.back());
+  await perguntou(page, 'na reserva nova');
+  await continuar(page);
+  await noCaminho(page, RESERVAS);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -432,7 +450,7 @@ test('D7: salva, com a releitura ainda a caminho: voltar logo em seguida não pe
   await page.getByTestId('salvar-reserva').click();
   await gravou(m);
   await expect.poll(() => m.contar(LISTA)).toBeGreaterThan(lidas);
-  await page.evaluate(() => history.go(-2));
+  await page.evaluate(() => history.go(-3));
   await naLista(page);
   await semPergunta(page);
   soltar();
@@ -500,7 +518,7 @@ test('D7: Sair confirmado, com a saída ainda a caminho: nenhuma segunda pergunt
   await page.getByTestId('confirmar').click();
   await expect.poll(() => m.contar(SAIR)).toBe(1);
   await semPergunta(page);
-  await page.evaluate(() => history.go(-2));
+  await page.evaluate(() => history.go(-3));
   await semPergunta(page);
   soltar();
   await expect(page.getByTestId('status')).toHaveText('Sem sessão');
@@ -568,7 +586,7 @@ for (const estado of ['intacto', 'devolvido ao inicial', 'salvo', 'descartado'] 
       await page.getByTestId('confirmar').click();
       await fechou(page);
       if (estado === 'intacto') {
-        await page.getByTestId('editar-reserva-voo').click();
+        await editarReserva(page, 'voo');
         await campo(page, 'detalhes').click();
       }
     }
@@ -725,7 +743,7 @@ test('D12: reserva excluída por outra pessoa com o formulário intacto: o motiv
 }) => {
   const m = await abrir(page);
   await esperarLeitura(page);
-  await page.getByTestId('editar-reserva-voo').click();
+  await editarReserva(page, 'voo');
   await expect(campo(page, 'titulo')).toHaveValue('Voo');
   tirar(m, 'voo');
   await page.getByTestId('atualizar').click();
@@ -773,20 +791,30 @@ for (const status of [403, 404] as const)
   });
 
 for (const oque of ['excluir outra reserva', 'apagar um anexo'] as const)
-  test(`D12 (esclarecimento 7): 403 ao ${oque} não fecha o formulário aberto`, async ({ page }) => {
+  test(`D12 (esclarecimento 7): 403 ao ${oque} não atrapalha o formulário aberto em seguida`, async ({ page }) => {
     let anexo = '';
     const m = await simularTexto(page, (m) => {
       anexo = m.anexo(m.porId('hotel')!, m.pessoas.get('ana')!, 'bilhete.pdf').id;
     });
     await page.goto(RESERVAS);
-    await digitarEm(page, 'voo');
+    await expect(page.getByTestId('reserva-hotel')).toBeVisible();
+    await esperarLeitura(page);
     const pedido = oque === 'apagar um anexo' ? APAGAR_ANEXO : EXCLUIR;
     m.regra(pedido, { status: 403, json: { erro: 'sem_permissao' } });
+    // F16, PR 3d: estes botões e o formulário ocupam o mesmo painel. O formulário só abre depois do 403 e da releitura dele.
+    await abrirReserva(page, 'hotel');
     await page.getByTestId(oque === 'apagar um anexo' ? `apagar-anexo-${anexo}` : 'excluir-reserva-hotel').click();
     await page.getByTestId('confirmar').click();
     await expect.poll(() => m.contar(pedido)).toBe(1);
     await expect(page.locator('dialog[open]')).toHaveCount(0);
     await expect(page.getByTestId('erro')).toBeVisible();
+    await esperarLeitura(page);
+    expect(m.porId('hotel')!.anexos, 'nada foi apagado').toHaveLength(1);
+    await editarReserva(page, 'voo');
+    await campo(page, 'detalhes').fill(TEXTO);
+    const lidas = m.contar(LISTA);
+    await page.getByTestId('atualizar').click();
+    await expect.poll(() => m.contar(LISTA)).toBeGreaterThan(lidas);
     await esperarLeitura(page);
     await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
     await expect(page.getByTestId('salvar-reserva')).toBeVisible();

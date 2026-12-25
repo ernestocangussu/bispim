@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { simularF03, type MundoF03 } from './f03-tela-apoio';
 import { simularF14 } from './f14-tela-apoio';
 import { AGORA, DATAS, larguraDaAlca, recuperacaoSimulada } from './f16-apoio';
-import { abrirConta, esperarParada } from './f16-navegar';
+import { abrirConta, abrirReserva, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F16, "Aparência do 2a, mais perto do protótipo": um teste por item, nos caminhos principais. Os textos de data e de
@@ -107,10 +107,12 @@ test('Aparência 1: cada aba tem o título grande e o período por extenso; o no
   }
 });
 
-test('Aparência: no computador, o nome da viagem continua à vista, e os anexos, por extenso', async ({ page }) => {
+test('Aparência: no computador, o nome da viagem continua à vista, e os anexos, por extenso no painel', async ({
+  page,
+}) => {
   await abrir(page, '/admin/viagens/praia/reservas');
   expect((await caixa(page.getByTestId('titulo-viagem'))).height).toBeGreaterThan(16);
-  await expect(linha(page, 'ida')).toContainText('bilhete.pdf');
+  await expect(await abrirReserva(page, 'ida')).toContainText('bilhete.pdf');
   await expect(page.getByText('10 a 20 de janeiro de 2027', { exact: true })).toHaveCount(0);
 });
 
