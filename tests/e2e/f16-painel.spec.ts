@@ -1,8 +1,16 @@
 import type { Page } from '@playwright/test';
 import { APAGAR_ANEXO, CRIAR, EDITAR, ENVIAR, EXCLUIR, LISTA, type MundoF03 } from './f03-tela-apoio';
 import { conferirDentroDaTela } from './f14-tela-apoio';
-import { alcancavel, descoberto } from './f16-apoio';
-import { abrirReserva, editarReserva, esperarLeitura } from './f16-navegar';
+import { AGORA, alcancavel, descoberto, irEVoltar } from './f16-apoio';
+import {
+  abrirBarra,
+  abrirConta,
+  abrirReserva,
+  editarReserva,
+  escolherViagem,
+  esperarLeitura,
+  fecharCamada,
+} from './f16-navegar';
 import {
   aberta,
   abrirLista,
@@ -17,15 +25,17 @@ import {
   rolarAte,
   soltarArquivos,
 } from './f16-painel-apoio';
-import { campo, formulario, noCaminho, pergunta, RESERVAS, semPergunta } from './f16-texto-apoio';
+import { campo, formulario, naViagem, noCaminho, pergunta, RESERVAS, semPergunta } from './f16-texto-apoio';
 import { expect, test } from './helpers';
 
 // F16, PR 3d (D19 a D28 e "Esclarecimentos do 3d"): o painel da reserva no /admin, no motor do Chrome. API simulada. O
 // limite de largura está em tests/unit/f16-painel.test.ts; contraste, em f16-visual.spec.ts (estados "/admin, painel…").
 
 test.use({ serviceWorkers: 'block' });
+/** Roda também no WebKit, na largura do iPhone, porque o `/admin` abre nele. O resto é só do computador. */
+const DOIS = '@dois-motores';
 test.beforeEach(({ page: _ }, info) => {
-  test.skip(info.project.name !== 'desktop', 'só o computador');
+  test.skip(info.project.name !== 'desktop' && !info.title.includes(DOIS), 'só o computador');
 });
 
 const erro = (page: Page) => page.getByTestId('erro');
@@ -386,6 +396,24 @@ for (const qual of ['r10', 'nova'])
     await noCaminho(page, '/admin/viagens/v1/roteiro');
   });
 
+test('D24 (esclarecimento 3): Reservas como primeira entrada do app: voltar com a reserva nova alterada pergunta, e Descartar fecha o painel e fica em Reservas', async ({
+  page,
+}) => {
+  await abrirLista(page);
+  await page.getByTestId('nova-reserva').click();
+  await campo(page, 'titulo').fill('Texto novo');
+  await page.evaluate(() => history.back());
+  await expect(pergunta(page)).toBeVisible();
+  await page.getByTestId('confirmar').click();
+  await semPainel(page);
+  await page.waitForTimeout(300);
+  await semPergunta(page);
+  await noCaminho(page, RESERVAS);
+  await naViagem(page, 'Praia');
+  await expect(linha(page, 'r01')).toBeVisible();
+  expect(aberta(page)).toBeNull();
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Esclarecimentos 4 a 7.
 
@@ -512,7 +540,7 @@ test('D3 no painel: mudada por outra pessoa e relida, com texto digitado: tocar 
   await expect(linha(page, 'r10')).toContainText('Título da Bia');
   // Tocar de novo na mesma reserva, na lista ao lado, não troca a versão de base.
   await abrir(page, 'r10').click();
-  if (await pergunta(page).isVisible()) await page.getByTestId('cancelar').click();
+  await semPergunta(page);
   await expect(campo(page, 'detalhes')).toHaveValue('Corredor');
   await page.getByTestId('salvar-reserva').click();
   await expect.poll(() => m.contar(EDITAR)).toBe(1);
@@ -547,23 +575,184 @@ test('D26: aberta no detalhe e excluída por outra pessoa: na releitura, o paine
   await expect(linha(page, 'r10')).toHaveCount(0);
 });
 
-test('D26: excluída pela própria pessoa: "Reserva excluída", nunca "não encontrada"; voltar não repete erro', async ({
+test('D26: excluída pela própria pessoa: "Reserva excluída", nunca "não encontrada"; voltar à entrada antiga dela não repete erro', async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { voltas: string[] };
+    w.voltas = [];
+    window.addEventListener('popstate', () => w.voltas.push(location.pathname + location.search), { capture: true });
+  });
+  // Fora do app (about:blank), a anotação não existe, e o teste falha.
+  const voltas = () => page.evaluate(() => (window as unknown as { voltas: string[] }).voltas);
   await abrirLista(page);
   await abrirReserva(page, 'r10');
+  await escolherViagem(page, 'v2');
+  await naViagem(page, 'Serra');
+  await esperarLeitura(page);
+  await escolherViagem(page, 'v1');
+  await naViagem(page, 'Praia');
+  await page.getByTestId('aba-reservas').click();
+  await noCaminho(page, RESERVAS);
+  await esperarLeitura(page);
+  await abrirReserva(page, 'r10');
+  await page.evaluate(() => void ((window as unknown as { voltas: string[] }).voltas = []));
   await painel(page).getByTestId('excluir-reserva-r10').click();
   await page.getByTestId('confirmar').click();
   await expect(page.getByText('Reserva excluída')).toBeVisible();
   await semPainel(page);
   expect(aberta(page)).toBeNull();
   await expect(page.getByText(/não encontra|foi excluída/i)).toHaveCount(0);
-  await page.goBack();
-  await esperarLeitura(page).catch(() => undefined);
+  // Volta até a entrada antiga: o endereço de cada volta é anotado antes de o app o limpar.
+  for (let i = 0; i < 8 && !(await voltas()).some((v) => v.endsWith('?reserva=r10')); i++) {
+    const n = (await voltas()).length;
+    await page.evaluate(() => history.back());
+    await expect.poll(async () => (await voltas()).length, 'a volta aconteceu dentro do app').toBeGreaterThan(n);
+    await esperarLeitura(page);
+    await expect(page.getByText(/não encontra|foi excluída/i)).toHaveCount(0);
+  }
+  expect((await voltas()).at(-1), 'chegou à entrada antiga da r10').toBe(`${RESERVAS}?reserva=r10`);
   await page.waitForTimeout(300);
+  await naViagem(page, 'Praia');
+  await noCaminho(page, RESERVAS);
+  await semPainel(page);
+  await expect(linha(page, 'r11')).toBeVisible();
   await expect(page.getByText(/não encontra|foi excluída/i)).toHaveCount(0);
   await expect(erro(page)).toHaveCount(0);
 });
+
+// D26 com uma janela aberta por cima do painel (P413): outra pessoa exclui a reserva, e a releitura vem ao voltar à aba.
+
+const EXCLUIDA = 'Esta reserva foi excluída';
+const janela = (page: Page) => page.locator('dialog[open]');
+
+/** Reservas com o detalhe de `id` aberto, vindo do Roteiro, na largura do perfil: painel ao lado no computador, por cima no iPhone. */
+async function comDetalhe(page: Page, id: string): Promise<MundoF03> {
+  await page.clock.install({ time: AGORA });
+  const { width, height } = page.viewportSize()!;
+  const m = await abrirLista(page, { largura: width, altura: height, caminho: '/admin/viagens/v1/roteiro' });
+  await abrirBarra(page);
+  await page.getByTestId('aba-reservas').click();
+  await noCaminho(page, RESERVAS);
+  await esperarLeitura(page);
+  await rolarAte(page, id);
+  await abrirReserva(page, id);
+  return m;
+}
+/** A pessoa sai da aba por mais de 60 s; enquanto isso, a Bia exclui a reserva; a pessoa volta, e o app relê. */
+async function excluidaEnquantoFora(page: Page, m: MundoF03, id: string) {
+  const lidas = m.contar(LISTA);
+  await irEVoltar(page, async () => {
+    m.reservas = m.reservas.filter((r) => r.id !== id);
+    await page.clock.fastForward(61_000);
+  });
+  await expect.poll(() => m.contar(LISTA), 'releu ao voltar').toBeGreaterThan(lidas);
+}
+async function fechouComAviso(page: Page, id: string, vizinha: string) {
+  await descoberto(page.getByText(EXCLUIDA), 'mensagem');
+  await semPainel(page);
+  await expect(janela(page)).toHaveCount(0);
+  await expect.poll(() => aberta(page), 'endereço limpo').toBeNull();
+  await noCaminho(page, RESERVAS);
+  await expect(linha(page, id)).toHaveCount(0);
+  await expect(abrir(page, vizinha)).toBeFocused();
+  // Continua assim: nada volta atrás depois.
+  await page.waitForTimeout(400);
+  await descoberto(page.getByText(EXCLUIDA), 'mensagem, depois de um tempo');
+  expect(aberta(page)).toBeNull();
+}
+
+for (const { id, vizinha, qual } of [
+  { id: 'r10', vizinha: 'r11', qual: 'a seguinte' },
+  { id: 'fora', vizinha: 'solta', qual: 'a anterior, por ser a última' },
+])
+  test(`D26 ${DOIS}: excluída por outra pessoa com a confirmação de Excluir aberta: tudo fecha, com a mensagem à vista e o foco n${qual}`, async ({
+    page,
+  }) => {
+    const m = await comDetalhe(page, id);
+    await page.getByTestId(`excluir-reserva-${id}`).click();
+    await expect(janela(page)).toBeVisible();
+    await excluidaEnquantoFora(page, m, id);
+    await fechouComAviso(page, id, vizinha);
+    expect(await m.contarEnviadosDepois(EXCLUIR), 'nada foi excluído sem confirmar').toBe(0);
+  });
+
+for (const confirmado of [false, true])
+  test(`D26 ${DOIS}: excluída por outra pessoa com Apagar anexo ${confirmado ? 'já confirmado, durante o pedido' : 'à espera da confirmação'}: tudo fecha, com a mensagem à vista e o foco na seguinte`, async ({
+    page,
+  }) => {
+    const m = await comDetalhe(page, 'r10');
+    const soltar = m.segurar(APAGAR_ANEXO);
+    await painel(page).locator('[data-testid^="apagar-anexo-"]').first().click();
+    await expect(janela(page)).toBeVisible();
+    if (confirmado) {
+      await page.getByTestId('confirmar').click();
+      await expect.poll(() => m.contar(APAGAR_ANEXO)).toBe(1);
+      // Com o pedido em curso, o app pode reler já ou só no fim: vale o resultado depois da resposta.
+      await irEVoltar(page, async () => {
+        m.reservas = m.reservas.filter((r) => r.id !== 'r10');
+        await page.clock.fastForward(61_000);
+      });
+      await page.waitForTimeout(300);
+    } else await excluidaEnquantoFora(page, m, 'r10');
+    soltar();
+    await fechouComAviso(page, 'r10', 'r11');
+    expect(await m.contarEnviadosDepois(APAGAR_ANEXO)).toBe(confirmado ? 1 : 0);
+  });
+
+test(`D26 ${DOIS}: excluída por outra pessoa com "Sua conta" aberta: ela continua aberta, com a mensagem à vista nela, e o painel fecha`, async ({
+  page,
+}) => {
+  const m = await comDetalhe(page, 'r10');
+  await abrirConta(page);
+  await excluidaEnquantoFora(page, m, 'r10');
+  const conta = page.getByTestId('folha');
+  await descoberto(conta.getByText(EXCLUIDA), 'mensagem na conta');
+  await page.waitForTimeout(400);
+  await descoberto(conta.getByText(EXCLUIDA), 'mensagem na conta, depois de um tempo');
+  await expect(conta.getByTestId('sair')).toBeVisible();
+  await semPainel(page);
+  await expect.poll(() => aberta(page), 'endereço limpo').toBeNull();
+  await noCaminho(page, RESERVAS);
+  await fecharCamada(page);
+  await semPainel(page);
+  await expect(linha(page, 'r11')).toBeVisible();
+  expect(aberta(page)).toBeNull();
+});
+
+for (const modo of ['logo depois', 'juntas numa só'] as const)
+  test(`D26 ${DOIS}: "Sua conta" aberta, e a pessoa volta no instante em que a releitura descobre a exclusão (voltas ${modo}): a conta e o painel fecham, com a mensagem à vista`, async ({
+    page,
+  }) => {
+    const m = await comDetalhe(page, 'r10');
+    await abrirConta(page);
+    // A volta da pessoa sai colada à primeira que o app pedir, que é a de fechar o painel.
+    await page.evaluate((modo) => {
+      const w = window as unknown as { coincidiu?: boolean };
+      const [voltar, ir] = [history.back.bind(history), history.go.bind(history)];
+      history.back = () => {
+        history.back = voltar;
+        w.coincidiu = true;
+        if (modo === 'juntas numa só') return ir(-2);
+        voltar();
+        setTimeout(voltar, 0);
+      };
+    }, modo);
+    await excluidaEnquantoFora(page, m, 'r10');
+    await expect
+      .poll(
+        () => page.evaluate(() => (window as unknown as { coincidiu?: boolean }).coincidiu),
+        'as voltas coincidiram',
+      )
+      .toBe(true);
+    await expect(janela(page)).toHaveCount(0);
+    await semPainel(page);
+    await descoberto(page.getByText(EXCLUIDA), 'mensagem');
+    await page.waitForTimeout(400);
+    await descoberto(page.getByText(EXCLUIDA), 'mensagem, depois de um tempo');
+    await noCaminho(page, RESERVAS);
+    expect(aberta(page)).toBeNull();
+  });
 
 test('D26/B5: ?reserva= que não existe: sem painel, com a mensagem de não encontrada, e o endereço limpo', async ({
   page,
@@ -585,14 +774,13 @@ test('Endereço: link direto abre o detalhe no painel; fechar só limpa o endere
   await noCaminho(page, RESERVAS);
 });
 
-for (const { id, vizinha, caso } of [
-  { id: 'r10', vizinha: 'r11', caso: 'no meio de um dia' },
-  { id: 'r12', vizinha: 'r13', caso: 'a última do dia' },
-  { id: 'fora', vizinha: 'solta', caso: 'a última da lista' },
+for (const { id, vizinha, caso, efeito } of [
+  { id: 'r10', vizinha: 'r11', caso: 'no meio de um dia', efeito: 'a rolagem não muda, e o foco vai para a seguinte' },
+  { id: 'r12', vizinha: 'r13', caso: 'a última do dia', efeito: 'a rolagem não muda, e o foco vai para a seguinte' },
+  // A página encurta, e a anterior desce: aqui não há rolagem igual para conferir.
+  { id: 'fora', vizinha: 'solta', caso: 'a última da lista', efeito: 'o foco vai para a anterior, à vista' },
 ])
-  test(`D27: excluir ${caso}: a rolagem não muda, e o foco vai para a ${id === 'fora' ? 'anterior' : 'seguinte'}`, async ({
-    page,
-  }) => {
+  test(`D27: excluir ${caso}: ${efeito}`, async ({ page }) => {
     await abrirLista(page);
     await rolarAte(page, id);
     await abrirReserva(page, id);

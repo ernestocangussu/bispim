@@ -15,6 +15,7 @@ import {
   esperarLeitura,
   voltarALista,
 } from './f16-navegar';
+import { semPergunta } from './f16-texto-apoio';
 import { expect, test } from './helpers';
 
 // F16, PR 3a (D1, D1b, D2 e D3): o que falha ou é ignorado no /admin passa a avisar. API simulada; cada resposta fica
@@ -353,7 +354,7 @@ test('D3: reserva em edição, mudada por outra pessoa e relida pela tela: tocar
 
   // Depois do conflito, Editar de novo também não passa por cima.
   await page.getByTestId('abrir-reserva-voo').click();
-  if (await page.getByTestId('cancelar').isVisible()) await page.getByTestId('cancelar').click();
+  await semPergunta(page);
   await page.getByTestId('campo-detalhes').fill('Janela');
   await page.getByTestId('salvar-reserva').click();
   await expect.poll(() => m.contar(EDITAR)).toBe(2);
