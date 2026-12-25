@@ -404,12 +404,16 @@ function chegar({ erro, aviso }: MensagemDoDetalhe = {}) {
   ouvintesDeVolta.forEach((f) => f());
   mudar({ ...enderecoAtual(), nova: false, erro: erro ?? null, aviso: aviso ?? null, foco: false });
   if (vigia?.temTexto()) criarPiso();
+  // O detalhe fechou por baixo de uma camada: como em `segurarVoltar`, voltar na primeira entrada não pode sair do app.
+  else if (travas.length > 0 && posicao === 0) empurrar();
 }
 
 window.addEventListener('popstate', () => {
   const nova = lerEntrada()?.posicao ?? null;
   const mensagem = mensagemAoFechar;
   mensagemAoFechar = {};
+  /** Onde para o voltar que o app pediu para fechar um detalhe; null: quem voltou foi a pessoa. */
+  const doApp = fechando ? posicao - 1 : null;
   fechando = false;
   if (desfazendo && nova !== null) {
     // Dois toques seguidos em voltar: o segundo chega no meio do desfazer do primeiro.
@@ -425,7 +429,18 @@ window.addEventListener('popstate', () => {
   }
   if (nova !== null && nova !== posicao) {
     const trava = travas.at(-1);
-    if (trava) {
+    // A trava é para o voltar da pessoa. O do app fecha o detalhe por baixo da camada, que continua aberta (P413).
+    if (trava && doApp !== null && nova < doApp) {
+      // Os dois vieram numa volta só: o detalhe fecha, e a trava responde ao da pessoa.
+      posicao = doApp;
+      pendentes.unshift(() => {
+        chegar(mensagem);
+        trava();
+      });
+      desfazer(nova);
+      return;
+    }
+    if (trava && nova !== doApp) {
       desfazer(nova);
       trava();
       return;

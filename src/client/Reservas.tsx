@@ -224,11 +224,16 @@ export function Reservas(props: Props) {
   useEffect(() => {
     if (lista && aberta !== null && lista.some((r) => r.id === aberta)) listaComAberta.current = { id: aberta, lista };
     if (!sumiu || aberta === null || excluindo.current === aberta) return;
+    // A confirmação era dela: fecha antes, e o painel, no próximo desenho (P413).
+    if (pedido) {
+      setPedido(null);
+      return;
+    }
     const antes = listaComAberta.current?.id === aberta ? listaComAberta.current.lista : null;
     if (antes) focoAoFechar.current = vizinhasDe(aberta, antes);
     esquecerReserva(aberta);
     fecharReserva({ erro: antes ? tr.foiExcluida : textos.errosApi.nao_encontrado });
-  }, [lista, aberta, sumiu]);
+  }, [lista, aberta, sumiu, pedido]);
 
   // O painel fechou com o foco nele: vai para a reserva que estava aberta ou, da reserva nova, para o botão dela.
   const anterior = useRef({ aberta, nova: visivel && local.nova });
@@ -602,7 +607,7 @@ export function Reservas(props: Props) {
         esquecerReserva(r.id);
         focarAoTerminar([...vizinhas, titulo, 'main']);
         if (vivo.current && agora.current.aberta === r.id) {
-          // Já: com a confirmação na tela, o voltar que fecha o painel só fecharia ela.
+          // Já: com a confirmação na tela, o foco ficaria nela, e não iria para a vizinha.
           flushSync(() => setPedido(null));
           focoAoFechar.current = vizinhas;
           fecharReserva({ aviso: tr.excluida });
@@ -619,11 +624,19 @@ export function Reservas(props: Props) {
     void rodar(async () => {
       erro(null);
       aviso(null);
+      const vizinhas = lista ? vizinhasDe(r.id, lista) : [];
       const ok = await escrever(
         () => apagarAnexo(conta, viagemId, r.id, a.id),
         (l) => !l.find((x) => x.id === r.id)?.anexos.some((x) => x.id === a.id),
       );
       if (!ok) return;
+      if (!ultimaLida.current?.some((x) => x.id === r.id)) {
+        // O anexo se foi com a reserva, que outra pessoa excluiu: o painel fecha e diz isso, e não "apagado" (P413).
+        flushSync(() => setPedido(null));
+        focarAoTerminar([...vizinhas, titulo, 'main']);
+        await enderecoPronto();
+        return;
+      }
       setPedido(null);
       focarAoTerminar([seletorDe(`anexar-${r.id}`), painel, 'main']);
       await terminar(ta.apagado);
