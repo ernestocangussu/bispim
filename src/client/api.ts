@@ -384,6 +384,8 @@ export interface Lugar {
   /** Ponto achado pelo nome e endereço, para estimativas; a rota não o usa. */
   pontoAproximado?: Ponto | null;
   tipoLugar?: TipoLugar | null;
+  /** `opening_hours` do OpenStreetMap, como veio (F10, PR 4). Quem lê é `horarioDoLugar`. */
+  horario?: string | null;
   /** AAAA-MM-DD, em ordem. Vazio: "Para visitar". */
   dias: string[];
   criadoPor: PessoaReserva;

@@ -19,9 +19,10 @@ import { CreditoOsm } from './CreditoOsm';
 import { diaEMesCurto } from './datas';
 import { EscolhaDeDias, type AcoesDosDias } from './EscolhaDeDias';
 import { conferirNomeDoLugar, FormLugar } from './FormLugar';
+import { HorarioDoLugar } from './HorarioDoLugar';
 import { tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar } from './icones';
-import { blocoDe, foraDaViagem, lugaresPorDia, ondeEsta } from './lugares';
+import { algumHorario, blocoDe, foraDaViagem, horarioDoLugar, lugaresPorDia, ondeEsta } from './lugares';
 import { Botao, BotaoRedondo, Campo, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
 import { useSalvamento } from './useSalvamento';
@@ -364,6 +365,7 @@ export function SecaoLugares(props: Props) {
         <div className="pilha-curta">
           <div>
             <h4>{l.nome}</h4>
+            <HorarioDoLugar lugar={l} dia={dia} />
             {outros.length > 0 && <p className="leve">{t.tambemEm(ondeEsta(outros))}</p>}
             <p className="mini">
               {t.adicionadoPor(criadoPor.ativo ? criadoPor.nome : textos.reservas.exMembro(criadoPor.nome))}
@@ -486,7 +488,7 @@ export function SecaoLugares(props: Props) {
             );
           })
         )}
-        <CreditoOsm lugares={lista} />
+        <CreditoOsm lugares={lista} comHorario={algumHorario(lista)} />
       </>
     );
   }
@@ -574,6 +576,8 @@ export function SecaoLugares(props: Props) {
         </Camada>
       );
     }
+    // A releitura pode ter trazido outros dias, ou o horário.
+    const atual = lista?.find((l) => l.id === lugar.id) ?? lugar;
     return (
       <Camada
         tipo="folha"
@@ -588,7 +592,8 @@ export function SecaoLugares(props: Props) {
           ref={diasDoDialogo}
           viagem={viagem}
           escolhidos={p.dias}
-          doLugar={(lista?.find((l) => l.id === lugar.id) ?? lugar).dias}
+          doLugar={atual.dias}
+          fechaEm={(dia) => horarioDoLugar(atual, dia)?.length === 0}
           aoMudar={(dias) => setPedido({ ...p, dias })}
         />
       </Camada>

@@ -1,7 +1,8 @@
-// Ponto aproximado e tipo dos lugares, e ponto das reservas, pela Geoapify (F10, PR 3). Roda depois da resposta de quem
+// Ponto aproximado, tipo e horário dos lugares, e ponto das reservas, pela Geoapify (F10, PRs 3 e 4). Roda depois da resposta de quem
 // leu a lista e nunca a muda; o que falta ou falha fica para uma leitura seguinte. Cada leitura faz uma etapa de um item
 // só, porque o plano grátis dá 10 ms de CPU por pedido, e cada ida ao banco e à Geoapify gasta um pouco.
 // A chave vai no endereço do pedido: nem ele nem o erro do `fetch` entram em log, resposta ou exceção.
+import { HORARIO_MAX } from '../shared/horario';
 import {
   escolherCandidato,
   escolherEndereco,
@@ -21,6 +22,8 @@ import { primeira } from './viagens';
 
 const TENTATIVAS_MAX = 5;
 const ENTRE_TENTATIVAS_MS = 60 * 60 * 1000;
+/** Idade em que a ficha é renovada e, depois de 5 falhas, a espera até a tentativa seguinte. */
+const FICHA_MS = 30 * 24 * 60 * 60 * 1000;
 /** Quanto a vez reserva a fila do ambiente. Cabe o pior caso: três pedidos de 8 s. Com resultado, ela é solta antes. */
 const TRAVA_MS = 25_000;
 /** Entre o resultado gravado e a vez seguinte. */
@@ -76,6 +79,27 @@ const proximo = (agora: string) => `SELECT tabela, id, mapsLink, mapsLugar, lat,
     SELECT 'reserva', id, maps_link, maps_lugar, NULL, NULL, osm_lat, osm_lng, inicio_utc, length(inicio_local) > 10
     FROM reserva WHERE viagem_id = ?1 AND maps_lugar IS NOT NULL AND ${falta(agora)}
   ) ORDER BY tabela, ordem, comHora, id LIMIT 1`;
+
+/** Um lugar com referência no OpenStreetMap, para pedir a ficha dela. */
+interface ItemDaFicha {
+  id: string;
+  /** `osm_ref` (`W123`). */
+  ref: string;
+  /** Quando veio a ficha gravada; null: nunca. */
+  fichaEm: number | null;
+}
+
+const fichaPodeTentar = (agora: string) => `(ficha_tentou_em IS NULL
+  OR ficha_tentou_em < ${agora} - CASE WHEN ficha_tentativas < ${TENTATIVAS_MAX} THEN ${ENTRE_TENTATIVAS_MS} ELSE ${FICHA_MS} END)`;
+/**
+ * A próxima ficha a pedir na viagem ?1: as que faltam, na ordem da lista (o nulo vem antes), e depois as vencidas, da mais
+ * velha à mais nova, enquanto a viagem não terminou.
+ */
+const proximaFicha = (agora: string) => `SELECT id, osm_ref AS ref, ficha_em AS fichaEm FROM lugar
+  WHERE viagem_id = ?1 AND osm_ref IS NOT NULL AND ${fichaPodeTentar(agora)}
+    AND (ficha_em IS NULL OR (ficha_em < ${agora} - ${FICHA_MS} AND EXISTS (
+      SELECT 1 FROM viagem WHERE id = ?1 AND data_fim >= date(${agora} / 1000, 'unixepoch'))))
+  ORDER BY ficha_em, criado_em, id LIMIT 1`;
 
 // ---- Leitura das respostas ----
 
@@ -268,6 +292,22 @@ async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta
   return escolherVizinho([nome], lerVizinhos(vizinhos)) ?? ficha;
 }
 
+/** O horário nas marcas; null se não há, ou se é longo demais: cortado, diria outra coisa. */
+function horarioDas(marcas: Record<string, string>): string | null {
+  const horario = texto(marcas.opening_hours);
+  return horario && horario.length <= HORARIO_MAX ? horario : null;
+}
+
+/** Etapa da ficha, num pedido. Resposta vazia ou de outra referência é falha: não diz nada deste lugar. */
+async function buscarFicha(ref: string, consultar: Consulta): Promise<Vizinho | 'falhou'> {
+  const fichas = await consultar('/v2/place-details', {
+    osm_id: ref.slice(1),
+    osm_type: ref.charAt(0).toLowerCase(),
+    features: 'details',
+  });
+  return (fichas && lerVizinhos(fichas).find((f) => f.ref === ref)) ?? 'falhou';
+}
+
 /**
  * O item ainda existe e está como foi lido: o mesmo link, sem resultado e na mesma etapa. Se o link mudou no meio, o que
  * se achou é de outro lugar; se outra vez já gravou o ponto, a atrasada não grava `nao_achou` por cima. ?1 id, ?2 link.
@@ -275,21 +315,18 @@ async function buscarTipo({ lat, lng }: Ponto, nome: string, consultar: Consulta
 const mesmoItem = ({ osmLat }: Item) =>
   `id = ?1 AND maps_link = ?2 AND osm_estado IS NULL AND osm_lat IS ${osmLat === null ? '' : 'NOT '}NULL`;
 
+const filaLivre = (agora: string) => `EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${agora})`;
+
 /**
  * Pega a fila do ambiente e conta a tentativa, antes do pedido: assim ela vale mesmo que o Worker pare no meio.
+ * `tentativa` é o UPDATE que a conta, só se o item está como foi lido e com `FILA_LIVRE`.
  * Devolve até quando a fila é desta vez; null: a fila é de outro, ou o item saiu, mudou ou andou desde que foi lido, e
  * ela continua livre.
  */
-async function comecar(db: D1Database, item: Item, agora: string): Promise<number | null> {
+async function comecar(db: D1Database, tentativa: D1PreparedStatement, agora: string): Promise<number | null> {
   // Nesta ordem, na mesma transação: a tentativa só conta com a fila livre, e a fila só é tomada se ela contou.
   const [, trava] = await db.batch([
-    comando(
-      db,
-      `UPDATE ${item.tabela} SET osm_em = ${agora}, osm_tentativas = osm_tentativas + 1
-       WHERE ${mesmoItem(item)} AND ${falta(agora)}
-         AND EXISTS (SELECT 1 FROM busca_osm WHERE id = 1 AND ate <= ${agora})`,
-      [item.id, item.mapsLink],
-    ),
+    tentativa,
     comando(
       db,
       `UPDATE busca_osm SET ate = ${agora} + ${TRAVA_MS} WHERE id = 1 AND ate <= ${agora} AND changes() > 0
@@ -307,62 +344,129 @@ async function comecar(db: D1Database, item: Item, agora: string): Promise<numbe
 const gravacao = (db: D1Database, item: Item, sets: string, valores: unknown[] = []) =>
   comando(db, `UPDATE ${item.tabela} SET ${sets} WHERE ${mesmoItem(item)}`, [item.id, item.mapsLink, ...valores]);
 
+const tentativaDoItem = (db: D1Database, item: Item, agora: string) =>
+  comando(
+    db,
+    `UPDATE ${item.tabela} SET osm_em = ${agora}, osm_tentativas = osm_tentativas + 1
+     WHERE ${mesmoItem(item)} AND ${falta(agora)} AND ${filaLivre(agora)}`,
+    [item.id, item.mapsLink],
+  );
+
+/** O lugar tem a mesma referência, e nenhuma outra vez trouxe a ficha. ?1 id, ?2 referência, ?3 a ficha que ele tinha. */
+const MESMA_FICHA = 'id = ?1 AND osm_ref = ?2 AND ficha_em IS ?3';
+
+const tentativaDaFicha = (db: D1Database, { id, ref, fichaEm }: ItemDaFicha, agora: string) =>
+  comando(
+    db,
+    `UPDATE lugar SET ficha_tentou_em = ${agora}, ficha_tentativas = ficha_tentativas + 1
+     WHERE ${MESMA_FICHA} AND ${fichaPodeTentar(agora)} AND ${filaLivre(agora)}`,
+    [id, ref, fichaEm],
+  );
+
 /** Solta a fila para a leitura seguinte. Se a vez atrasou e a fila já é de outra, `ate` é outro e nada muda. */
 const soltura = (db: D1Database, ate: number, agora: string) =>
   comando(db, `UPDATE busca_osm SET ate = ${agora} + ${PAUSA_MS} WHERE id = 1 AND ate = ?1`, [ate]);
 
 // ---- A vez ----
 
+interface Vez {
+  db: D1Database;
+  servico: { base: string; chave: string };
+  relogio: Relogio;
+}
+
 /**
- * Faz a próxima etapa do que falta na viagem: o ponto de um item, ou o tipo de um lugar que já tem ponto ou pino. Uma
- * fila só por ambiente: se outra busca está na vez dela, sai sem buscar. Nunca rejeita.
+ * Pega a fila com `tentativa`. null: a vez não começou. Numa falha nada é gravado, e a fila vence sozinha: serve de
+ * pausa.
+ */
+async function pegarFila({ db, servico, relogio }: Vez, tentativa: D1PreparedStatement) {
+  const inicio = relogio.agora();
+  const ate = await comecar(db, tentativa, relogio.sql());
+  if (ate === null) return null;
+  return {
+    consultar: consultas(servico.base, servico.chave, inicio + TRAVA_MS, relogio),
+    gravar: (resultado: D1PreparedStatement) => db.batch([resultado, soltura(db, ate, relogio.sql())]),
+  };
+}
+
+/** O ponto de um item, ou o tipo de um lugar que já tem ponto ou pino. */
+async function etapaDoItem(vez: Vez, item: Item): Promise<void> {
+  const { db, relogio } = vez;
+  const nome = nomeDe(item);
+  if (!nome) {
+    // Sem pedido, não precisa da fila.
+    await gravacao(db, item, `osm_estado = 'nao_achou'`).run();
+    return;
+  }
+  const fila = await pegarFila(vez, tentativaDoItem(db, item, relogio.sql()));
+  if (!fila) return;
+
+  const temPino = item.lat !== null && item.lng !== null;
+  const lat = temPino ? item.lat : item.osmLat;
+  const lng = temPino ? item.lng : item.osmLng;
+  if (item.tabela === 'reserva' || lat === null || lng === null) {
+    const ponto = await buscarPonto(item, nome, fila.consultar);
+    if (ponto === 'falhou') return;
+    // O lugar com ponto continua pendente, sem tentativa gasta: a leitura seguinte busca o tipo.
+    const depois =
+      ponto && item.tabela === 'lugar'
+        ? 'osm_em = NULL, osm_tentativas = 0'
+        : `osm_estado = '${ponto ? 'achou' : 'nao_achou'}'`;
+    await fila.gravar(gravacao(db, item, `osm_lat = ?3, osm_lng = ?4, ${depois}`, [ponto?.lat, ponto?.lng]));
+    return;
+  }
+  const lugar = await buscarTipo({ lat, lng }, nome, fila.consultar);
+  if (lugar === 'falhou') return;
+  const tipo = lugar && tipoDoLugar(lugar.marcas);
+  const ref = lugar?.ref || null;
+  await fila.gravar(
+    gravacao(
+      db,
+      item,
+      // Com a referência, as marcas já são as da ficha: não falta pedi-la.
+      `osm_estado = ?3, osm_tipo = ?4, osm_ref = ?5, osm_wikidata = ?6, horario = ?7,
+       ficha_em = ${ref ? relogio.sql() : 'NULL'}`,
+      [
+        // Sem tipo, quem tem ponto achado fica com ele.
+        tipo || !temPino ? 'achou' : 'nao_achou',
+        tipo,
+        ref,
+        lugar?.wikidata,
+        lugar && ref && horarioDas(lugar.marcas),
+      ],
+    ),
+  );
+}
+
+/** O horário de um lugar já achado. Não lê nem muda o que as outras etapas gravaram. */
+async function etapaDaFicha(vez: Vez, item: ItemDaFicha): Promise<void> {
+  const { db, relogio } = vez;
+  const fila = await pegarFila(vez, tentativaDaFicha(db, item, relogio.sql()));
+  if (!fila) return;
+  const ficha = await buscarFicha(item.ref, fila.consultar);
+  if (ficha === 'falhou') return;
+  await fila.gravar(
+    comando(
+      db,
+      `UPDATE lugar SET horario = ?4, ficha_em = ${relogio.sql()}, ficha_tentativas = 0 WHERE ${MESMA_FICHA}`,
+      [item.id, item.ref, item.fichaEm, horarioDas(ficha.marcas)],
+    ),
+  );
+}
+
+/**
+ * Faz a próxima etapa do que falta na viagem: o ponto ou o tipo de um item e, sem nenhum pendente, a ficha de um lugar.
+ * Uma fila só por ambiente: se outra busca está na vez dela, sai sem buscar. Nunca rejeita.
  */
 export async function buscarPontos(env: Env, viagemId: string, relogio: Relogio = DE_VERDADE): Promise<void> {
   try {
     const servico = configuracao(env);
     if (!servico) return;
-    const db = env.DB;
-    const item = await comando(db, proximo(relogio.sql()), [viagemId]).first<Item>();
-    if (!item) return;
-    const nome = nomeDe(item);
-    if (!nome) {
-      // Sem pedido, não precisa da fila.
-      await gravacao(db, item, `osm_estado = 'nao_achou'`).run();
-      return;
-    }
-
-    const inicio = relogio.agora();
-    const ate = await comecar(db, item, relogio.sql());
-    if (ate === null) return;
-    const consultar = consultas(servico.base, servico.chave, inicio + TRAVA_MS, relogio);
-    // Numa falha nada é gravado, e a fila vence sozinha: serve de pausa.
-    const gravar = (sets: string, valores: unknown[]) =>
-      db.batch([gravacao(db, item, sets, valores), soltura(db, ate, relogio.sql())]);
-
-    const temPino = item.lat !== null && item.lng !== null;
-    const lat = temPino ? item.lat : item.osmLat;
-    const lng = temPino ? item.lng : item.osmLng;
-    if (item.tabela === 'reserva' || lat === null || lng === null) {
-      const ponto = await buscarPonto(item, nome, consultar);
-      if (ponto === 'falhou') return;
-      // O lugar com ponto continua pendente, sem tentativa gasta: a leitura seguinte busca o tipo.
-      const depois =
-        ponto && item.tabela === 'lugar'
-          ? 'osm_em = NULL, osm_tentativas = 0'
-          : `osm_estado = '${ponto ? 'achou' : 'nao_achou'}'`;
-      await gravar(`osm_lat = ?3, osm_lng = ?4, ${depois}`, [ponto?.lat, ponto?.lng]);
-      return;
-    }
-    const lugar = await buscarTipo({ lat, lng }, nome, consultar);
-    if (lugar === 'falhou') return;
-    const tipo = lugar && tipoDoLugar(lugar.marcas);
-    // Sem tipo, quem tem ponto achado fica com ele.
-    await gravar('osm_estado = ?3, osm_tipo = ?4, osm_ref = ?5, osm_wikidata = ?6', [
-      tipo || !temPino ? 'achou' : 'nao_achou',
-      tipo,
-      lugar?.ref || null,
-      lugar?.wikidata,
-    ]);
+    const vez = { db: env.DB, servico, relogio };
+    const item = await comando(vez.db, proximo(relogio.sql()), [viagemId]).first<Item>();
+    if (item) return await etapaDoItem(vez, item);
+    const ficha = await comando(vez.db, proximaFicha(relogio.sql()), [viagemId]).first<ItemDaFicha>();
+    if (ficha) await etapaDaFicha(vez, ficha);
   } catch (erro) {
     // Só o nome do erro, sem a mensagem.
     console.error(`Busca de pontos interrompida: ${erro instanceof Error ? erro.name : 'erro'}.`);

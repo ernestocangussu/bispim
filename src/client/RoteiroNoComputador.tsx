@@ -4,10 +4,11 @@ import type { Lugar, Reserva, Viagem } from './api';
 import { CreditoOsm } from './CreditoOsm';
 import { hojeLocal } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
+import { HorarioDoLugar } from './HorarioDoLugar';
 import { horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar, IconeDoTipo } from './icones';
 import { LinhaDoTrecho } from './LinhaDoTrecho';
-import { foraDaViagem, ondeEsta } from './lugares';
+import { foraDaViagem, horarioDoLugar, ondeEsta } from './lugares';
 import { diasDoRoteiro, idDoItem, moverLugar, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
 import { textoDaHospedagem } from './RoteiroNoIphone';
 import { trechosAPedir, trechosNaTela, type TrechoNaTela } from './trechos';
@@ -187,6 +188,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
         <div className="lugar-movel">
           <div>
             <h4>{l.nome}</h4>
+            <HorarioDoLugar lugar={l} dia={dia} />
             {outros.length > 0 && <p className="leve">{textos.lugares.tambemEm(ondeEsta(outros))}</p>}
           </div>
           {souCriador && (
@@ -313,6 +315,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
         {dias.length === 0 ? <p className="vazio">{t.semDias}</p> : dias.map(blocoDoDia)}
         <CreditoOsm
           lugares={comLugar}
+          comHorario={dias.some(({ d }) => d.lugares.some((l) => horarioDoLugar(l, d.dia)))}
           comEstimativa={dias.some((x) => x.trechos.some((y) => y.usaAproximado))}
           comTransporte={dias.some((x) => x.trechos.some((y) => y.modo === 'transporte'))}
         />

@@ -19,6 +19,8 @@ interface Props {
   escolhidos: string[];
   /** Dias que o lugar já tem: continuam na lista mesmo fora das datas da viagem. */
   doLugar?: string[];
+  /** O lugar fecha neste dia: a caixa avisa, e continua dando para marcar. */
+  fechaEm?: (dia: string) => boolean;
   testid?: string;
   /** Recebe a lista nova, em ordem. */
   aoMudar: (dias: string[]) => void;
@@ -27,7 +29,7 @@ interface Props {
 /**
  * Os dias de um lugar: uma caixa por dia da viagem ou, numa viagem longa, um campo de data com a lista dos escolhidos.
  */
-export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, aoMudar }: Props) {
+export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, testid, aoMudar }: Props) {
   const id = useId();
   const raiz = useRef<HTMLFieldSetElement>(null);
   const pedirFoco = useFoco(raiz);
@@ -90,7 +92,8 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, a
                   tabIndex={0}
                   onChange={(e) => (e.target.checked ? por(dia) : tirar(dia))}
                 />
-                <span>{nomeDo(dia, diaPorExtenso(dia))}</span>
+                <span>{nomeDo(dia, diaPorExtenso(dia))}</span>{' '}
+                {fechaEm?.(dia) && <span className="dia-fechado">{t.fechado}</span>}
               </label>
             );
           })}

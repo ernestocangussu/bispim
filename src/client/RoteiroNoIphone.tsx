@@ -9,6 +9,7 @@ import { nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { horaComSigla, horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { LinhaDoTrecho } from './LinhaDoTrecho';
+import { horarioDoLugar } from './lugares';
 import { LinhaDoLugar } from './LugaresNoIphone';
 import { abrirReserva } from './rota';
 import { aSeguir, diasDoRoteiro, idDoItem, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
@@ -369,6 +370,7 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
       </div>
       <CreditoOsm
         lugares={naTela.flatMap((d) => d.dia.lugares)}
+        comHorario={naTela.some(({ dia }) => dia.lugares.some((l) => horarioDoLugar(l, dia.dia)))}
         comEstimativa={naTela.some((d) => d.trechos.some((x) => x.usaAproximado))}
         comTransporte={naTela.some((d) => d.trechos.some((x) => x.modo === 'transporte'))}
       />

@@ -1,5 +1,9 @@
 // Textos visíveis ao usuário, num só lugar, para permitir tradução futura.
 // Usado no navegador e no Worker. Textos com parâmetro são funções.
+/** "a", "a e b", "a, b e c". */
+const emLista = (itens: string[]) =>
+  itens.length < 2 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`;
+
 export const textos = {
   app: {
     titulo: 'Bispim',
@@ -572,7 +576,7 @@ export const textos = {
     foraDaViagem: 'Fora das datas da viagem',
     adicionadoPor: (nome: string) => `Adicionado por ${nome}`,
     // "8/2", "8/2 e 9/2", "8/2, 9/2 e 10/2".
-    dias: (dias: string[]) => (dias.length < 2 ? dias.join('') : `${dias.slice(0, -1).join(', ')} e ${dias.at(-1)}`),
+    dias: emLista,
     tambemEm: (dias: string) => `Também em ${dias}`,
     tipos: {
       museu: 'Museu',
@@ -583,11 +587,25 @@ export const textos = {
       parque: 'Parque',
       atracao: 'Atração',
     },
+    horario: {
+      faixa: (inicio: string, fim: string) => `${inicio}–${fim}`,
+      // "12:00–15:00 e 18:00–22:00".
+      faixas: emLista,
+      sempreAberto: 'Aberto 24 horas',
+      fechado: 'Fechado neste dia',
+    },
     // "Tipo e localização: Geoapify, © OpenStreetMap", com os dois nomes em links.
-    credito: { antes: 'Tipo e localização:', geoapify: 'Geoapify', osm: 'OpenStreetMap' },
+    credito: {
+      antes: 'Tipo e localização:',
+      antesComHorario: 'Tipo, localização e horário:',
+      geoapify: 'Geoapify',
+      osm: 'OpenStreetMap',
+      podeMudar: '. Horários podem mudar, principalmente em feriados.',
+    },
     creditoTransporte: { antes: 'Transporte:', transitous: 'Transitous' },
     verNoMaps: 'Ver no Google Maps',
     verNoMapsO: (nome: string) => `Ver no Google Maps: ${nome}`,
+    verNoMapsComHorario: (nome: string, horario: string) => `Ver no Google Maps: ${nome}, ${horario}`,
     escolherDias: 'Escolher dias',
     escolherDiasDe: (nome: string) => `Escolher os dias de ${nome}`,
     opcoesDe: (nome: string) => `Opções de ${nome}`,
@@ -628,6 +646,7 @@ export const textos = {
       nenhum: 'Nenhum dia marcado: o lugar fica em Para visitar.',
       limite: 'Um lugar pode ficar em até 60 dias, e este já tem 60.',
       foraDaViagem: (dia: string) => `${dia} (fora das datas da viagem)`,
+      fechado: 'fechado',
       // Viagem com mais dias do que cabem numa lista.
       data: 'Dia',
       acrescentar: 'Acrescentar',
