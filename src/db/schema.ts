@@ -247,6 +247,12 @@ export const lugar = sqliteTable(
     chaveMaps: text('chave_maps').notNull(),
     ...colunasOsm,
     osmTipo: text('osm_tipo'), // um TipoLugar (shared/ponto-osm.ts)
+    // Ficha do lugar no OpenStreetMap, pela `osm_ref` (F10, PR 4; worker/pontos.ts). `horario` é o `opening_hours` como
+    // veio, e o aparelho o lê (shared/horario.ts).
+    horario: text('horario'),
+    fichaEm: integer('ficha_em'), // última ficha recebida
+    fichaTentouEm: integer('ficha_tentou_em'),
+    fichaTentativas: integer('ficha_tentativas').notNull().default(0),
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },

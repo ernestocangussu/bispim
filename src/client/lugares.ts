@@ -1,6 +1,7 @@
 // Contas dos lugares (F10), sem tela.
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
 import type { Periodo } from '../shared/datas-da-viagem';
+import { horarioNoDia, type Faixa } from '../shared/horario';
 import { textos } from '../shared/textos';
 import type { Lugar } from './api';
 import { diaEMesCurto } from './datas';
@@ -26,6 +27,24 @@ export const blocoDe = (dia: string | null | undefined) => dia ?? 'para-visitar'
 /** "8/2 e 9/2"; sem dias, "Para visitar". */
 export const ondeEsta = (dias: string[]): string =>
   dias.length === 0 ? textos.lugares.paraVisitar : textos.lugares.dias(dias.map(diaEMesCurto));
+
+/** Quando o lugar abre no dia ([]: fechado); null: sem dia, sem horário ou sem saber lê-lo, e a tela não diz nada. */
+export const horarioDoLugar = ({ horario }: Pick<Lugar, 'horario'>, dia: string | null): Faixa[] | null =>
+  horario && dia !== null ? horarioNoDia(horario, dia) : null;
+
+/** Algum horário aparece numa tela com estes lugares em todos os dias deles. */
+export const algumHorario = (lugares: Lugar[]): boolean =>
+  lugares.some((l) => l.dias.some((dia) => horarioDoLugar(l, dia) !== null));
+
+const hora = (minutos: number) => `${Math.floor(minutos / 60) % 24}:${String(minutos % 60).padStart(2, '0')}`;
+
+/** "10:00–17:00", "12:00–15:00 e 18:00–22:00", "18:00–2:00", "Aberto 24 horas" ou "Fechado neste dia". */
+export function textoDoHorario(faixas: Faixa[]): string {
+  const t = textos.lugares.horario;
+  if (faixas.length === 0) return t.fechado;
+  if (faixas.some(([inicio, fim]) => inicio === 0 && fim >= 1440)) return t.sempreAberto;
+  return t.faixas(faixas.map(([inicio, fim]) => t.faixa(hora(inicio), hora(fim))));
+}
 
 export type { Periodo };
 

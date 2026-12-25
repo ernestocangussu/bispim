@@ -783,6 +783,33 @@
   .reserva:has(> .tipo-lugar) {
     position: relative;
   }
+  /* Horário do lugar no dia (F10): embaixo do nome, no computador e no iPhone. */
+  .horario-lugar {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  .horario-lugar > span {
+    min-width: 0;
+  }
+  .horario-lugar > .icone {
+    /* Da altura da linha do texto. */
+    height: 1.3em;
+  }
+  .lugar-fechado,
+  .dia-fechado {
+    color: var(--verm);
+  }
+  .dia-fechado {
+    flex: none;
+    margin-inline-start: auto;
+    font-size: 0.9375rem;
+    font-weight: 500;
+  }
   .credito-osm a {
     display: inline-flex;
     align-items: center;

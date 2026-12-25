@@ -213,6 +213,11 @@ const PASSOS: Passo[] = [
   post('tipoLugar no corpo', 'ana', { ...X, tipoLugar: 'museu' }, [400, 'corpo_invalido']),
   patch('PATCH com tipoLugar', 'ana', 'a', { nome: 'X', tipoLugar: 'museu' }, [400, 'corpo_invalido']),
   patch('PATCH com pontoAproximado', 'ana', 'a', { nome: 'X', pontoAproximado: null }, [400, 'corpo_invalido']),
+  // PR 4 (C59): o horário, que só a ficha preenche.
+  post('horario no corpo', 'ana', { ...X, horario: '24/7' }, [400, 'corpo_invalido']),
+  post('horario null no corpo', 'ana', { ...X, horario: null }, [400, 'corpo_invalido']),
+  patch('PATCH com horario', 'ana', 'a', { nome: 'X', horario: '24/7' }, [400, 'corpo_invalido']),
+  patch('PATCH só com horario', 'ana', 'a', { horario: null }, [400, 'corpo_invalido']),
   post('dias que não é lista', 'ana', { ...X, dias: D(8) }, [400, 'corpo_invalido']),
   post('sem link', 'ana', { nome: 'X' }, [400, 'link_obrigatorio']),
   post('link vazio', 'ana', { mapsLink: '', nome: '' }, [400, 'link_obrigatorio']),

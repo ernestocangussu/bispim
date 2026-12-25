@@ -1,6 +1,7 @@
 import { useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
 import { textos } from '../shared/textos';
+import { CreditoOsm } from './CreditoOsm';
 import { diaPorExtenso, diaPorExtensoComAno, formatarData } from './datas';
 import { diasDaViagem, foraDaViagem, type Periodo } from './lugares';
 import { Botao, Campo, seletorDe, useFoco } from './ui';
@@ -19,6 +20,8 @@ interface Props {
   escolhidos: string[];
   /** Dias que o lugar já tem: continuam na lista mesmo fora das datas da viagem. */
   doLugar?: string[];
+  /** O lugar fecha neste dia: a caixa avisa, e continua dando para marcar. */
+  fechaEm?: (dia: string) => boolean;
   testid?: string;
   /** Recebe a lista nova, em ordem. */
   aoMudar: (dias: string[]) => void;
@@ -27,13 +30,15 @@ interface Props {
 /**
  * Os dias de um lugar: uma caixa por dia da viagem ou, numa viagem longa, um campo de data com a lista dos escolhidos.
  */
-export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, aoMudar }: Props) {
+export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, testid, aoMudar }: Props) {
   const id = useId();
   const raiz = useRef<HTMLFieldSetElement>(null);
   const pedirFoco = useFoco(raiz);
   const [data, setData] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const daViagem = diasDaViagem(viagem);
+  /** Uma caixa por dia; null na viagem longa, que não as tem. */
+  const caixas = daViagem && [...new Set([...daViagem, ...doLugar, ...escolhidos])].sort();
   const cheio = escolhidos.length >= DIAS_POR_LUGAR_MAX;
   const por = (dia: string) => aoMudar([...new Set([...escolhidos, dia])].sort());
   const tirar = (dia: string) => aoMudar(escolhidos.filter((d) => d !== dia));
@@ -75,9 +80,9 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, a
           {t.limite}
         </p>
       )}
-      {daViagem ? (
+      {caixas ? (
         <div className="dias-da-viagem">
-          {[...new Set([...daViagem, ...doLugar, ...escolhidos])].sort().map((dia) => {
+          {caixas.map((dia) => {
             const marcado = escolhidos.includes(dia);
             return (
               <label key={dia} className="opcao">
@@ -90,10 +95,14 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], testid, a
                   tabIndex={0}
                   onChange={(e) => (e.target.checked ? por(dia) : tirar(dia))}
                 />
-                <span>{nomeDo(dia, diaPorExtenso(dia))}</span>
+                <span>{nomeDo(dia, diaPorExtenso(dia))}</span>{' '}
+                {fechaEm?.(dia) && <span className="dia-fechado">{t.fechado}</span>}
               </label>
             );
           })}
+          {/* "fechado" vem do horário: o aviso de que ele pode mudar vai junto (F10, C57). Dentro da lista, que já rola:
+              fora dela, com letra grande, o diálogo inteiro rolaria mais. */}
+          {fechaEm && caixas.some(fechaEm) && <CreditoOsm lugares={[]} comHorario />}
         </div>
       ) : (
         <>

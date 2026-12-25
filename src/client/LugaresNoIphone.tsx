@@ -3,8 +3,17 @@ import type { Lugar, Viagem } from './api';
 import { ComoChegar } from './ComoChegar';
 import { CreditoOsm } from './CreditoOsm';
 import { diaPorExtenso } from './datas';
+import { HorarioDoLugar } from './HorarioDoLugar';
 import { Icone, IconeDoLugar } from './icones';
-import { blocoDe, foraDaViagem, lugaresPorDia, type Periodo } from './lugares';
+import {
+  algumHorario,
+  blocoDe,
+  foraDaViagem,
+  horarioDoLugar,
+  lugaresPorDia,
+  textoDoHorario,
+  type Periodo,
+} from './lugares';
 import { caminhoDaSecao } from './rota';
 import { Link } from './ui';
 
@@ -13,6 +22,7 @@ const t = textos.lugares;
 /** Um lugar numa lista: o nome abre o lugar no Google Maps; ao lado, a rota até ele. `dia` null: "Para visitar". */
 export function LinhaDoLugar({ lugar: l, dia }: { lugar: Lugar; dia: string | null }) {
   const bloco = blocoDe(dia);
+  const faixas = horarioDoLugar(l, dia);
   return (
     <li data-testid={`lugar-${l.id}-${bloco}`} className="linha-lugar">
       <IconeDoLugar tipo={l.tipoLugar} testid={`tipo-lugar-${l.id}-${bloco}`} />
@@ -24,11 +34,13 @@ export function LinhaDoLugar({ lugar: l, dia }: { lugar: Lugar; dia: string | nu
           // O Safari do Mac não leva o Tab a links por padrão.
           tabIndex={0}
           data-testid="ver-no-maps"
-          aria-label={t.verNoMapsO(l.nome)}
+          // Substitui o texto do link para quem ouve a tela: por isso leva também o horário.
+          aria-label={faixas ? t.verNoMapsComHorario(l.nome, textoDoHorario(faixas)) : t.verNoMapsO(l.nome)}
           className="linha"
         >
           <span className="linha-texto">
             <span className="linha-titulo">{l.nome}</span>
+            <HorarioDoLugar lugar={l} dia={dia} />
             <span className="linha-sub">
               <Icone nome="map-pin" />
               {t.verNoMaps}
@@ -99,7 +111,7 @@ export function LugaresNoIphone({
     <>
       {editar}
       {blocos}
-      <CreditoOsm lugares={lugares} />
+      <CreditoOsm lugares={lugares} comHorario={algumHorario(lugares)} />
     </>
   );
 }

@@ -1,11 +1,13 @@
 import { textos } from '../shared/textos';
 import type { Lugar } from './api';
 
-const { antes, geoapify, osm } = textos.lugares.credito;
+const { antes, antesComHorario, geoapify, osm, podeMudar } = textos.lugares.credito;
 const transporte = textos.lugares.creditoTransporte;
 
 interface Props {
   lugares: Lugar[];
+  /** Algum horário de lugar está na tela (F10, PR 4): entra o aviso de que ele pode mudar. */
+  comHorario?: boolean;
   /** Alguma estimativa da tela usa um ponto achado pelo nome e endereço (F12). */
   comEstimativa?: boolean;
   /** Algum tempo de transporte na tela veio do Transitous (F12, PR 3b). */
@@ -13,8 +15,8 @@ interface Props {
 }
 
 /** Crédito que as licenças e as regras de uso das fontes pedem, cada um só se a tela mostra algo que veio dela (F10, F12). */
-export function CreditoOsm({ lugares, comEstimativa = false, comTransporte = false }: Props) {
-  const comOsm = comEstimativa || lugares.some((l) => l.tipoLugar);
+export function CreditoOsm({ lugares, comHorario = false, comEstimativa = false, comTransporte = false }: Props) {
+  const comOsm = comHorario || comEstimativa || lugares.some((l) => l.tipoLugar);
   if (!comOsm && !comTransporte) return null;
   // O Safari do Mac não leva o Tab a links por padrão.
   const fora = { target: '_blank', rel: 'noopener noreferrer', tabIndex: 0 };
@@ -22,7 +24,7 @@ export function CreditoOsm({ lugares, comEstimativa = false, comTransporte = fal
     <p data-testid="credito-osm" className="mini credito-osm">
       {comOsm && (
         <>
-          {`${antes} `}
+          {`${comHorario ? antesComHorario : antes} `}
           <a {...fora} href="https://www.geoapify.com/">
             {geoapify}
           </a>
@@ -30,6 +32,7 @@ export function CreditoOsm({ lugares, comEstimativa = false, comTransporte = fal
           <a {...fora} href="https://www.openstreetmap.org/copyright">
             {osm}
           </a>
+          {comHorario && podeMudar}
         </>
       )}
       {comTransporte && (

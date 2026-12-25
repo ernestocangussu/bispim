@@ -37,6 +37,7 @@ interface LinhaLugar {
   osmLat: number | null;
   osmLng: number | null;
   osmTipo: TipoLugar | null;
+  horario: string | null;
   dias: string | null;
   autorId: string;
   autorNome: string;
@@ -52,7 +53,7 @@ export async function listarLugares(db: D1Database, viagemId: string, userId: st
     comando(
       db,
       `SELECT l.id, l.nome, l.maps_link AS mapsLink, l.lat, l.lng, l.maps_lugar AS mapsLugar,
-         l.osm_lat AS osmLat, l.osm_lng AS osmLng, l.osm_tipo AS osmTipo,
+         l.osm_lat AS osmLat, l.osm_lng AS osmLng, l.osm_tipo AS osmTipo, l.horario,
          (SELECT group_concat(dia) FROM (SELECT d.dia FROM lugar_dia d WHERE d.lugar_id = l.id ORDER BY d.dia)) AS dias,
          l.criado_por AS autorId, u.name AS autorNome, ${ATIVO('l.criado_por')} AS autorAtivo
        FROM lugar l JOIN "user" u ON u.id = l.criado_por
@@ -73,6 +74,7 @@ export async function listarLugares(db: D1Database, viagemId: string, userId: st
       lugarMaps: l.mapsLugar,
       pontoAproximado: l.osmLat !== null && l.osmLng !== null ? { lat: l.osmLat, lng: l.osmLng } : null,
       tipoLugar: l.osmTipo,
+      horario: l.horario,
       dias,
       criadoPor: { id: l.autorId, nome: l.autorNome, ativo: !!l.autorAtivo },
       podeEditar: !!eu.criador,

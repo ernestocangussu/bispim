@@ -89,6 +89,11 @@ describe('Banco: migração 0009', () => {
       c('chave_maps', 'text'),
       c('criado_em', 'integer'),
       c('criado_por', 'text'),
+      // PR 4 (0014): a ficha do lugar, com o horário.
+      c('ficha_em', 'integer', 0),
+      c('ficha_tentativas', 'integer'),
+      c('ficha_tentou_em', 'integer', 0),
+      c('horario', 'text', 0),
       c('id', 'text', 1, 1),
       c('lat', 'real', 0),
       c('lng', 'real', 0),
@@ -147,6 +152,8 @@ describe('C1 a C4: adicionar', () => {
       // PR 3: nulos até a busca achar (aqui ela está desligada, sem chave).
       pontoAproximado: null,
       tipoLugar: null,
+      // PR 4: nulo até a ficha chegar.
+      horario: null,
       dias: [],
       criadoPor: { id: c.criador.id, nome: 'Criador', ativo: true },
       podeEditar: true,
