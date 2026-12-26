@@ -11,12 +11,16 @@ import { ORIGEM } from './helpers';
 
 export type Env = typeof env;
 
-/** Atende com o app exportado e o `env` dado, esperando o trabalho depois da resposta (`waitUntil`). */
+/**
+ * Atende com o app exportado e o `env` dado, esperando o trabalho depois da resposta (`waitUntil`). `aoResponder` roda
+ * quando a resposta sai, antes dessa espera.
+ */
 export const viaApp =
-  (e: Env = env): Pessoa['enviar'] =>
+  (e: Env = env, aoResponder?: () => void): Pessoa['enviar'] =>
   async (endereco, init) => {
     const ctx = createExecutionContext();
     const res = await app.fetch(new Request(endereco, init), e as never, ctx);
+    aoResponder?.();
     // Lê o corpo antes de esperar o contexto: um download em fluxo pode depender do consumo.
     const corpo = await res.arrayBuffer();
     await waitOnExecutionContext(ctx);
@@ -259,6 +263,35 @@ export function kvCom(
     list: (...a: unknown[]) => (real.list as (...x: unknown[]) => unknown)(...a),
   };
   return kv as unknown as KVNamespace;
+}
+/**
+ * O pior caso de um envio interrompido: o KV recusa o `put`, mas fica com um pedaço do arquivo. O app tem de apagá-lo.
+ *
+ * O Miniflare faz isso sozinho, só que em segundo plano: a linha da chave entra depois de o `put` já ter sido recusado
+ * e, se a máquina demora, depois do `delete` do app, e a chave volta. Isso é do simulador, e nenhum código do app o
+ * evitaria. Aqui o fluxo vai para KV_RECUSADOS, que ninguém lista, só para a recusa ser a verdadeira; o pedaço é gravado
+ * em ANEXOS antes de o app saber dela. Assim, chave que sobra é sempre do app.
+ */
+export function kvQueGuardaPedaco() {
+  const passos: { passo: 'gravou' | 'apagou' | 'respondeu'; chave?: string }[] = [];
+  const kv = {
+    ...kvCom({}),
+    put: async (chave: string, fluxo: ReadableStream) => {
+      try {
+        await env.KV_RECUSADOS.put(chave, fluxo);
+      } finally {
+        await env.ANEXOS.put(chave, 'pedaço do arquivo');
+        passos.push({ passo: 'gravou', chave });
+      }
+    },
+    delete: async (chave: string) => {
+      // Demora de propósito: se o app não esperasse o `delete`, a resposta sairia antes dele.
+      await new Promise((ok) => setTimeout(ok, 50));
+      await env.ANEXOS.delete(chave);
+      passos.push({ passo: 'apagou', chave });
+    },
+  } as unknown as KVNamespace;
+  return { kv, passos };
 }
 export const envCom = (kv: KVNamespace, extra: Record<string, unknown> = {}): Env =>
   ({ ...env, ANEXOS: kv, ...extra }) as Env;

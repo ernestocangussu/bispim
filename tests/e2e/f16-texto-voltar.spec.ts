@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { CRIAR, EDITAR } from './f03-tela-apoio';
 import { viagemGet } from './f14-tela-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
-import { abrirBarra, abrirReserva, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
+import { abrirReserva, contarPedidosApi, escolherViagem, esperarLeitura } from './f16-navegar';
 import {
   campo,
   digitarEm,
@@ -170,6 +170,11 @@ interface ComFila {
   __prender: boolean;
   __fila: (() => void)[];
   __voltar: (n: number) => void;
+  /** Quando o app pediu para desfazer (o primeiro pedido preso), no relógio da página. */
+  __pediu: number;
+  /** Só com `reterO404`: a resposta já chegou ao navegador, e como entregá-la ao app. */
+  __retida: boolean;
+  __entregar: () => void;
 }
 /** Chame antes de abrir a tela. O teste volta por `voltarPreso`, que não passa pela fila. */
 async function poderPrender(page: Page) {
@@ -180,7 +185,12 @@ async function poderPrender(page: Page) {
     w.__prender = false;
     w.__fila = [];
     w.__voltar = (n) => original.go.call(history, -n);
-    const passar = (f: () => void) => void (w.__prender ? w.__fila.push(f) : f());
+    w.__pediu = 0;
+    const passar = (f: () => void) => {
+      if (!w.__prender) return f();
+      if (w.__fila.length === 0) w.__pediu = performance.now();
+      w.__fila.push(f);
+    };
     h.go = (n) => passar(() => original.go.call(history, n));
     h.back = () => passar(() => original.back.call(history));
     h.forward = () => passar(() => original.forward.call(history));
@@ -204,6 +214,76 @@ const soltarNavegador = (page: Page) =>
     for (const f of w.__fila.splice(0)) f();
   });
 
+/**
+ * Volta à lista de uma vez, faz `oque` com o desfazer preso e solta o navegador, tudo dentro da página: o app só espera
+ * 1 s, e pelos cliques do Playwright uma máquina lenta passaria do prazo. A medida vai do pedido do app até soltar. Se
+ * ela passar de 1 s, o app pode ter seguido sem o navegador, como deve, e o teste não provou nada: ele falha aqui e diz
+ * isso, antes das verificações do app. Não tenta de novo.
+ */
+async function noMeioDoDesfazer(page: Page, oque: 'descartar' | 'ir a Lugares' | 'receber o 404'): Promise<void> {
+  const preso = await page.evaluate(async (oque) => {
+    const w = window as unknown as ComFila;
+    const espera = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+    const ate = async (nome: string, pronto: () => unknown) => {
+      const inicio = performance.now();
+      while (!pronto()) {
+        if (performance.now() - inicio > 5000) throw new Error(`noMeioDoDesfazer: não aconteceu: ${nome}`);
+        await espera(5);
+      }
+    };
+    const visivel = (id: string) => {
+      const e = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      return e?.checkVisibility({ visibilityProperty: true }) ? e : null;
+    };
+    const tocar = async (id: string) => {
+      await ate(`${id} na tela`, () => visivel(id));
+      visivel(id)!.click();
+    };
+
+    w.__prender = true;
+    w.__voltar(3);
+    await ate('o app pedir para desfazer', () => w.__fila.length > 0);
+    if (oque === 'descartar') {
+      await tocar('confirmar');
+      await espera(200);
+    } else if (oque === 'ir a Lugares') {
+      await tocar('cancelar');
+      await ate('a pergunta fechar', () => !document.querySelector('dialog[open]'));
+      // Como `abrirBarra`: numa tela estreita, a barra lateral abre por um botão.
+      await ate('a barra ou o botão dela', () => visivel('nova-viagem') ?? visivel('trocar-viagem'));
+      if (!visivel('nova-viagem')) await tocar('trocar-viagem');
+      await ate('a barra aberta', () => visivel('nova-viagem'));
+      await tocar('aba-lugares');
+    } else {
+      w.__entregar();
+      await espera(200);
+    }
+
+    const preso = performance.now() - w.__pediu;
+    w.__prender = false;
+    for (const f of w.__fila.splice(0)) f();
+    return preso;
+  }, oque);
+  expect(preso, 'ms com o desfazer preso: o app só espera 1 s; acima disso, a máquina demorou').toBeLessThan(1000);
+}
+
+/** Segura dentro da página o 404 da viagem v1, até `noMeioDoDesfazer` o entregar ao app. */
+const reterO404 = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as ComFila;
+    w.__retida = false;
+    const entregue = new Promise<void>((ok) => (w.__entregar = ok));
+    const fetchOriginal = window.fetch;
+    window.fetch = async (alvo, opcoes) => {
+      const resposta = await fetchOriginal(alvo, opcoes);
+      if (resposta.status === 404 && new URL(resposta.url).pathname === '/api/viagens/v1') {
+        w.__retida = true;
+        await entregue;
+      }
+      return resposta;
+    };
+  });
+
 async function prontoParaPrender(page: Page) {
   await poderPrender(page);
   const r = await comTexto(page, entrarPelaLista);
@@ -213,10 +293,7 @@ async function prontoParaPrender(page: Page) {
 
 test('D10: "Descartar" enquanto o voltar é desfeito espera ele terminar e vai para a lista', async ({ page }) => {
   await prontoParaPrender(page);
-  await voltarPreso(page);
-  await page.getByTestId('confirmar').click();
-  await page.waitForTimeout(200);
-  await soltarNavegador(page);
+  await noMeioDoDesfazer(page, 'descartar');
   await expect(formulario(page)).toHaveCount(0);
   await noCaminho(page, '/admin');
   await page.waitForTimeout(500);
@@ -229,12 +306,7 @@ test('D10: trocar de seção enquanto o voltar é desfeito espera ele terminar; 
   page,
 }) => {
   await prontoParaPrender(page);
-  await voltarPreso(page);
-  await page.getByTestId('cancelar').click();
-  await expect(page.locator('dialog[open]')).toHaveCount(0);
-  await abrirBarra(page);
-  await page.getByTestId('aba-lugares').click();
-  await soltarNavegador(page);
+  await noMeioDoDesfazer(page, 'ir a Lugares');
   await noCaminho(page, '/admin/viagens/v1/lugares');
   await page.waitForTimeout(500);
   await noCaminho(page, '/admin/viagens/v1/lugares');
@@ -264,15 +336,15 @@ test('D10: o 404 da viagem que chega enquanto o voltar é desfeito espera ele te
   const { m } = await prontoParaPrender(page);
   const lidas = m.contar(viagemGet('v1'));
   const soltar = m.segurar(viagemGet('v1'));
+  await reterO404(page);
   await page.getByTestId('atualizar').click();
   await expect.poll(() => m.contar(viagemGet('v1'))).toBeGreaterThan(lidas);
   m.viagens = m.viagens.filter((v) => v.id !== 'v1');
-  await voltarPreso(page);
-  const chegou = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/viagens/v1' && r.status() === 404);
   soltar();
-  await chegou;
-  await page.waitForTimeout(200);
-  await soltarNavegador(page);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as ComFila).__retida), 'o 404 chegou à página')
+    .toBe(true);
+  await noMeioDoDesfazer(page, 'receber o 404');
   await noCaminho(page, '/admin');
   await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
   await expect(formulario(page)).toHaveCount(0);
