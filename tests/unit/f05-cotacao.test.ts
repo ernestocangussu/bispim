@@ -256,6 +256,25 @@ describe('P459: a trava dos 15%', () => {
     await recusa(await lerCom(1.05));
   });
 
+  // O dia do pedido, o `taxaDia` da resposta nova (3 dias antes dele) e o dia em que a gravada foi pedida são todos
+  // diferentes: só a conta do dia pedido até o `taxaDia` da gravada dá estes resultados.
+  it.each([
+    { taxaDia: 10, pedidaEm: 12, doNovo: 13, vale: false },
+    { taxaDia: -10, pedidaEm: -8, doNovo: 7, vale: false },
+    { taxaDia: -11, pedidaEm: -9, doNovo: 8, vale: true },
+    { taxaDia: 11, pedidaEm: 13, doNovo: 14, vale: true },
+  ])(
+    'P468: gravada com taxaDia a $taxaDia dias do pedido e a $doNovo do taxaDia novo, 50 por cento diferente: aceita = $vale',
+    async ({ taxaDia, pedidaEm, vale }) => {
+      await gravarCotacao(dia(D + pedidaEm), 1_000_000, 6_000_000, dia(D + taxaDia));
+      cambio(() => ({ date: dia(D - 3), GBP: 1.5, BRL: 6 }));
+      const r = await pedir(dia(D));
+      if (!vale) return recusa(r);
+      exigir(r, 200);
+      expect(r.json).toEqual({ gbpE6: 1_500_000, brlE6: 6_000_000, taxaDia: dia(D - 3) });
+    },
+  );
+
   it('P459: a recusa vale como sem_cotacao também no lançamento, e o valor informado entra', async () => {
     await base(-1);
     await recusa(await lerCom(1.5));

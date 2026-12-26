@@ -468,6 +468,89 @@ test.describe('G13: carregando, erro e vazia', () => {
       await expect(linha(page, 'a')).toBeVisible();
       await expect(carregar).toHaveCount(0);
     });
+
+  /** Anota se "Nenhum gasto" chega a aparecer sem camada por cima, mesmo por um instante. */
+  const vigiarNenhum = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { viuNenhum: boolean };
+      w.viuNenhum = false;
+      const olhar = () => {
+        if (!document.querySelector('dialog[open]') && /nenhum gasto/i.test(document.body.innerText))
+          w.viuNenhum = true;
+      };
+      new MutationObserver(olhar).observe(document, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+    });
+  const viuNenhum = (page: Page) => page.evaluate(() => (window as unknown as { viuNenhum: boolean }).viuNenhum);
+  const descartar = async (page: Page) => {
+    await page.getByTestId('fechar-folha').click();
+    await page.getByTestId('confirmar').click();
+    await semCamada(page);
+  };
+
+  test('G13, P467: gravou, resposta e releitura perdidas, folha descartada: só o aviso, nunca "Nenhum gasto"; "carregar" mostra o gasto', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page);
+    await expect(page.getByTestId('sem-gastos')).toBeVisible();
+    await novoGasto(page);
+    m.perder(LANCAR);
+    m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    await preencher(page, '10');
+    await salvar(page).click();
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await esperarLeitura(page);
+    expect(g.lista, 'o servidor gravou').toHaveLength(1);
+
+    // A releitura do descarte primeiro demora; depois falha.
+    const lidas = m.contar(LER_GASTOS);
+    const soltar = m.segurar(LER_GASTOS);
+    await vigiarNenhum(page);
+    await descartar(page);
+    expect(await viuNenhum(page), '"Nenhum gasto" à vista depois do descarte').toBe(false);
+    await expect.poll(() => m.contar(LER_GASTOS), 'o descarte relê a lista').toBeGreaterThan(lidas);
+    soltar();
+    await esperarLeitura(page);
+    const carregar = page.getByTestId('carregar-gastos');
+    await expect(page.getByText(/desatualizada/).filter({ visible: true })).toHaveCount(1);
+    await expect(carregar).toHaveText('Carregar gastos de novo');
+    await expect(page.getByTestId('sem-gastos')).toHaveCount(0);
+
+    m.religar();
+    await carregar.click();
+    await expect(linha(page, g.lista[0]!.id)).toBeVisible();
+    await expect(carregar).toHaveCount(0);
+    expect(await viuNenhum(page), '"Nenhum gasto" em algum instante').toBe(false);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+  });
+
+  test('G13, P470: pedido preso por mais de 10 s que grava antes do descarte: a lista mostra o gasto sem tocar em nada', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '10');
+    // Nunca solta: a resposta não chega à tela.
+    m.segurar(LANCAR);
+    await salvar(page).click();
+    await expect.poll(() => m.contar(LANCAR)).toBe(1);
+    await page.clock.fastForward(11_000);
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await esperarLeitura(page);
+    expect(g.lista, 'até aqui, nada gravado').toHaveLength(0);
+
+    // O pedido preso chega ao servidor, que grava.
+    m.responder('POST', `/api${GASTOS}`, m.corpos(LANCAR)[0]);
+    expect(g.lista).toHaveLength(1);
+    await descartar(page);
+    await expect(linha(page, g.lista[0]!.id)).toBeVisible();
+    await expect(page.getByTestId('sem-gastos')).toHaveCount(0);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
