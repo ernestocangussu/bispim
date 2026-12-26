@@ -32,6 +32,10 @@ it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites;
 
   // Volta ao esquema da 0001.
   for (const c of [
+    // F05 (0016): os gastos e as partes, que apontam para a viagem, e a cotação; `moeda_gastos` sai com a viagem.
+    'DROP TABLE gasto_parte',
+    'DROP TABLE gasto',
+    'DROP TABLE cotacao',
     // F10, PR 3 (0010): a fila da busca do ponto; as colunas osm_* saem com as tabelas delas.
     'DROP TABLE busca_osm',
     // F12: a ordem de cada dia, que aponta para a viagem.

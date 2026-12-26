@@ -1,0 +1,690 @@
+import type { Page } from '@playwright/test';
+import { IPHONE, J } from './f10-apoio';
+import {
+  abrirDetalhe,
+  abrirGastos,
+  detalhe,
+  EXCLUIR_GASTO,
+  folhaGasto,
+  GASTOS,
+  LANCAR,
+  LER_COTACAO,
+  LER_GASTOS,
+  linha,
+  novoGasto,
+  preencher,
+  salvar,
+  TAXA,
+} from './f05-apoio';
+import { painel, SEM_REDE } from './f14-tela-apoio';
+import { alcancavel, rolagem } from './f16-apoio';
+import { esperarLeitura, esperarParada } from './f16-navegar';
+import { expect, test } from './helpers';
+
+// F05, PR 1, no iPhone, com a API simulada: lançar, ver e excluir gastos, e o que acontece quando a resposta demora ou se
+// perde. Conversão, partes, permissões e corridas: tests/unit/f05-*.test.ts e tests/scripts/f05-gasto.test.ts. Larguras:
+// f05-gastos-largura.spec.ts; o simulado contra o servidor de verdade: f05-contrato.passkey.spec.ts.
+
+test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
+test.beforeEach(({ page: _ }, info) => {
+  test.skip(info.project.name === 'desktop', 'a aba do iPhone; no computador, a seção vem no PR 4');
+});
+
+const semCamada = (page: Page) => expect(page.locator('dialog[open]')).toHaveCount(0);
+const convertido = (page: Page) => page.getByTestId('gasto-convertido');
+const erroEm = (page: Page, campo: string) => page.getByTestId(`erro-gasto-${campo}`);
+/** O texto continua na folha aberta. */
+async function textoFicou(page: Page, valor: string, descricao: string) {
+  await expect(folhaGasto(page)).toBeVisible();
+  await expect(page.getByTestId('gasto-valor')).toHaveValue(valor);
+  await expect(page.getByTestId('gasto-descricao')).toHaveValue(descricao);
+}
+type Corpo = Record<string, unknown> & { id: string };
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('Lançar', () => {
+  for (const eu of ['ana', 'bia'] as const)
+    test(`G1: ${eu === 'ana' ? 'criadora' : 'outro membro'}: valor, descrição e um toque em Salvar bastam; o resto vai no padrão`, async ({
+      page,
+    }) => {
+      const { m } = await abrirGastos(page, { eu });
+      await novoGasto(page);
+      const valor = page.getByTestId('gasto-valor');
+      await expect(valor).toBeFocused();
+      await expect(valor).toHaveAttribute('inputmode', 'decimal');
+      await expect(page.getByTestId('gasto-moeda-GBP')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('gasto-dia')).toHaveValue(J(15));
+      await preencher(page, '12,50', 'Café inventado');
+      await salvar(page).click();
+      await semCamada(page);
+      const [c] = m.corpos(LANCAR) as Corpo[];
+      expect({ ...c, pessoas: [...(c!.pessoas as string[])].sort() }).toEqual({
+        id: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        ) as unknown as string,
+        descricao: 'Café inventado',
+        dia: J(15),
+        moeda: 'GBP',
+        valor: 1250,
+        pagador: eu,
+        pessoas: ['ana', 'bia'],
+        moedaGrupo: 'GBP',
+        total: 1250,
+        informado: false,
+      });
+      const l = linha(page, c!.id);
+      await expect(l).toContainText('Café inventado');
+      await expect(l).toContainText('£12,50');
+      await expect(l).toContainText('Você pagou');
+      await expect(l).toContainText('sua parte £6,25');
+      expect(m.contar(LER_COTACAO), 'sem conversão, sem cotação').toBe(0);
+    });
+
+  test('G2, B1 e B4: na moeda do grupo não há cotação; em euro, £41,86 à vista antes de salvar, com o dia da taxa; é o que se salva', async ({
+    page,
+  }) => {
+    const { m } = await abrirGastos(page, {
+      mais: (g, v) => {
+        g.por(v, { id: 'antes' });
+        g.cotacoes[J(13)] = { ...TAXA, taxaDia: J(11) };
+        g.cotacoes['2027-01-10'] = { ...TAXA, taxaDia: '2027-01-08' };
+      },
+    });
+    const folha = await novoGasto(page);
+    await expect(page.getByTestId('grupo-moeda-GBP'), 'a moeda já está escolhida').toHaveCount(0);
+    await preencher(page, '50', 'Museu inventado');
+    await expect(convertido(page)).toHaveCount(0);
+    await expect(folha).not.toContainText(/cotação/i);
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await expect(convertido(page)).toHaveText('≈ £41,86 · cotação de 14/06');
+    await expect(folha).not.toContainText(/IOF|taxa|spread/i);
+    // Domingo: vale a de sexta. E uma passagem comprada meses antes da viagem.
+    await page.getByTestId('gasto-dia').fill(J(13));
+    await expect(convertido(page)).toHaveText('≈ £41,86 · cotação de 11/06');
+    await page.getByTestId('gasto-dia').fill('2027-01-10');
+    await expect(convertido(page)).toContainText('cotação de 08/01');
+    await salvar(page).click();
+    await semCamada(page);
+    const [c] = m.corpos(LANCAR) as Corpo[];
+    expect(c).toMatchObject({ dia: '2027-01-10', moeda: 'EUR', valor: 5000, total: 4186, informado: false });
+    await expect(page.getByTestId('gastos-2027-01-10').or(linha(page, c!.id)).first()).toBeVisible();
+    await expect(linha(page, c!.id)).toContainText('€50,00');
+    await expect(linha(page, c!.id)).toContainText('£41,86');
+    await expect(linha(page, c!.id)).toContainText('sua parte £20,93');
+  });
+
+  test('G2: o servidor chega a outro valor: nada é gravado, a folha mostra o novo, e salvar de novo confirma', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'antes' }) });
+    await novoGasto(page);
+    await preencher(page, '50', 'Museu inventado');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await expect(convertido(page)).toContainText('£41,86');
+    g.cotacoes[J(15)] = { ...TAXA, gbpE6: 850_000, taxaDia: J(11) };
+    await salvar(page).click();
+    await expect(convertido(page)).toContainText('£42,50');
+    await expect(convertido(page)).toContainText('11/06');
+    await textoFicou(page, '50', 'Museu inventado');
+    expect(g.lista).toHaveLength(1);
+    await expect(folhaGasto(page).getByRole('alert').or(page.getByTestId('erro')).first()).toBeVisible();
+    await salvar(page).click();
+    await semCamada(page);
+    expect(g.lista).toHaveLength(2);
+    expect(g.lista[1]).toMatchObject({ total: 4250, informado: false });
+    expect(m.contar(LANCAR)).toBe(2);
+  });
+
+  test('G3: o primeiro dividido pergunta a moeda, com libra marcada; o seguinte não; excluído o único, pergunta de novo', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page);
+    const folha = await novoGasto(page);
+    await expect(folha).toContainText('O grupo divide em');
+    await expect(page.getByTestId('grupo-moeda-GBP')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('gasto-so-eu').click();
+    await expect(page.getByTestId('grupo-moeda-GBP'), 'gasto só meu não pergunta').toHaveCount(0);
+    await page.getByTestId('gasto-so-eu').click();
+    await expect(page.getByTestId('gasto-pessoa-bia')).toBeChecked();
+    await page.getByTestId('grupo-moeda-EUR').click();
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await preencher(page, '20');
+    await salvar(page).click();
+    await semCamada(page);
+    expect((m.corpos(LANCAR) as Corpo[])[0]).toMatchObject({ moeda: 'EUR', moedaGrupo: 'EUR', total: 2000 });
+
+    await novoGasto(page);
+    await expect(page.getByTestId('grupo-moeda-GBP')).toHaveCount(0);
+    await expect(page.getByTestId('gasto-moeda-EUR'), 'a do grupo já marcada').toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('fechar-folha').click();
+    await semCamada(page);
+
+    await abrirDetalhe(page, g.lista[0]!.id);
+    await page.getByTestId('excluir-gasto').click();
+    await page.getByTestId('confirmar').click();
+    await semCamada(page);
+    await novoGasto(page);
+    await expect(page.getByTestId('grupo-moeda-GBP')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('G3: outro primeiro gasto entrou antes, em euro: a pessoa é avisada, vê o valor na moeda do grupo e confirma', async ({
+    page,
+  }) => {
+    const { g, v } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '41,86', 'Táxi inventado');
+    g.por(v, { id: 'da-bia', criadoPor: 'bia', pagador: 'bia', moeda: 'EUR', moedaTotal: 'EUR' });
+    await salvar(page).click();
+    await expect(convertido(page)).toContainText('≈ €50,00');
+    await expect(page.getByTestId('grupo-moeda-GBP')).toHaveCount(0);
+    await expect(folhaGasto(page)).toContainText(/euro/i);
+    await textoFicou(page, '41,86', 'Táxi inventado');
+    expect(g.lista).toHaveLength(1);
+    await salvar(page).click();
+    await semCamada(page);
+    expect(g.lista[1]).toMatchObject({ moeda: 'GBP', valor: 4186, moedaTotal: 'EUR', total: 5000 });
+  });
+
+  test('G4: o valor convertido digitado vale no lugar da conta, e a lista diz "valor informado"', async ({ page }) => {
+    const { m } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-digitar-total').click();
+    await page.getByTestId('gasto-total').fill('43');
+    await salvar(page).click();
+    await semCamada(page);
+    const [c] = m.corpos(LANCAR) as Corpo[];
+    expect(c).toMatchObject({ valor: 5000, total: 4300, informado: true });
+    await expect(linha(page, c!.id)).toContainText('£43,00');
+    await expect(linha(page, c!.id)).toContainText('valor informado');
+    await expect(linha(page, c!.id)).not.toContainText('cotação');
+  });
+
+  test('G5: sem cotação, a folha pede o valor convertido; sem ele não salva, com ele salva', async ({ page }) => {
+    const { m, g } = await abrirGastos(page, { mais: (g) => void (g.cotacoes = {}) });
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await expect(page.getByTestId('gasto-total')).toBeVisible();
+    await expect(page.getByTestId('gasto-sem-cotacao')).toBeVisible();
+    await salvar(page).click();
+    await expect(erroEm(page, 'total')).toBeVisible();
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(0);
+    await page.getByTestId('gasto-total').fill('43,10');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(g.lista[0]).toMatchObject({ total: 4310, informado: true, taxaDia: null });
+  });
+
+  test('G5: conversão que dá zero não salva, e a folha continua com o texto', async ({ page }) => {
+    const { g } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '0,01', 'Bala inventada');
+    await page.getByTestId('gasto-moeda-BRL').click();
+    await expect(convertido(page).or(page.getByTestId('gasto-total')).first()).toBeVisible();
+    await salvar(page).click();
+    await expect(erroEm(page, 'valor').or(erroEm(page, 'total')).or(page.getByTestId('erro')).first()).toBeVisible();
+    await textoFicou(page, '0,01', 'Bala inventada');
+    expect(g.lista).toEqual([]);
+  });
+
+  test('G7 e B6: o que falta ou não vale aparece no campo, e nada é enviado', async ({ page }) => {
+    const { m } = await abrirGastos(page);
+    await novoGasto(page);
+    await salvar(page).click();
+    await expect(erroEm(page, 'valor')).toBeVisible();
+    await expect(erroEm(page, 'descricao')).toBeVisible();
+    await preencher(page, '-5');
+    await salvar(page).click();
+    await expect(erroEm(page, 'valor')).toBeVisible();
+    await expect(erroEm(page, 'descricao')).toHaveCount(0);
+    await page.getByTestId('gasto-valor').fill('5');
+    await page.getByTestId('gasto-pessoa-ana').uncheck();
+    await page.getByTestId('gasto-pessoa-bia').uncheck();
+    await salvar(page).click();
+    await expect(erroEm(page, 'pessoas')).toBeVisible();
+    // Só a Bia paga e divide: quem lança não está no gasto.
+    await page.getByTestId('gasto-pessoa-bia').check();
+    await page.getByTestId('gasto-pagador').selectOption('bia');
+    await salvar(page).click();
+    await expect(erroEm(page, 'pessoas')).toBeVisible();
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(0);
+    // A Ana paga e fica fora da divisão: pode.
+    await page.getByTestId('gasto-pagador').selectOption('ana');
+    await salvar(page).click();
+    await semCamada(page);
+    await expect(linha(page, (m.corpos(LANCAR) as Corpo[])[0]!.id)).toContainText('você não divide');
+  });
+
+  test('G8b: "Só eu", em euro: só eu vejo, sem conversão nem moeda do grupo; a lista diz "só seu"', async ({
+    page,
+  }) => {
+    const { m } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '8');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-so-eu').click();
+    await expect(page.getByTestId('gasto-quem-ve')).toHaveText('Só você vê este gasto');
+    await expect(convertido(page)).toHaveCount(0);
+    await expect(page.getByTestId('gasto-total')).toHaveCount(0);
+    await salvar(page).click();
+    await semCamada(page);
+    const [c] = m.corpos(LANCAR) as Corpo[];
+    expect(c).toMatchObject({ moeda: 'EUR', valor: 800, pagador: 'ana', pessoas: ['ana'] });
+    await expect(linha(page, c!.id)).toContainText('só seu');
+    await expect(linha(page, c!.id)).toContainText('€8,00');
+  });
+
+  test('Telas e Esclarecido em 26/12: "quem vê" segue o pagador e a divisão; com mais de 4, 3 nomes e "mais N pessoas"', async ({
+    page,
+  }) => {
+    await abrirGastos(page, {
+      mais: (_g, v, m) => {
+        for (const [id, nome] of [
+          ['caio', 'Caio'],
+          ['duda', 'Duda'],
+          ['eva', 'Eva'],
+        ] as const)
+          v.ativos.push(m.pessoa(nome, id).id);
+      },
+    });
+    await novoGasto(page);
+    const quem = page.getByTestId('gasto-quem-ve');
+    await expect(quem).toHaveText(/^Ana, Bia, Caio e mais 2 pessoas veem este gasto$/);
+    await page.getByTestId('gasto-pessoa-eva').uncheck();
+    await expect(quem).toHaveText('Ana, Bia, Caio e Duda veem este gasto');
+    for (const p of ['bia', 'caio', 'duda']) await page.getByTestId(`gasto-pessoa-${p}`).uncheck();
+    await expect(quem).toHaveText('Só você vê este gasto');
+    // Quem paga vê, mesmo fora da divisão.
+    await page.getByTestId('gasto-pagador').selectOption('eva');
+    await expect(quem).toHaveText('Ana e Eva veem este gasto');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('B3: o dia é o do aparelho', () => {
+  for (const [fuso, agora, dia] of [
+    ['Europe/London', '2027-06-15T22:30:00Z', J(15)],
+    ['Europe/London', '2027-06-15T23:30:00Z', J(16)],
+    ['America/Sao_Paulo', '2027-06-16T02:30:00Z', J(15)],
+  ] as const)
+    test.describe(`${fuso}, ${agora}`, () => {
+      test.use({ timezoneId: fuso });
+      test(`B3: em ${fuso}, às ${agora}, o gasto é do dia ${dia}`, async ({ page }) => {
+        await abrirGastos(page);
+        await page.clock.setSystemTime(new Date(agora));
+        await novoGasto(page);
+        await expect(page.getByTestId('gasto-dia')).toHaveValue(dia);
+      });
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('Ver e excluir', () => {
+  test('G9: excluir pede confirmação; o gasto vai para "Excluídos (n)", recolhido no fim, riscado e com quem excluiu', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page, {
+      mais: (g, v) => {
+        g.por(v, { id: 'errado', descricao: 'Errado' });
+        g.por(v, { id: 'certo', descricao: 'Certo' });
+      },
+    });
+    await expect(page.getByTestId('gastos-excluidos')).toHaveCount(0);
+    await abrirDetalhe(page, 'errado');
+    await page.getByTestId('excluir-gasto').click();
+    await expect(painel(page)).toContainText('Errado');
+    expect(await m.contarEnviadosDepois(EXCLUIR_GASTO)).toBe(0);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    expect(g.porId('errado')!.excluido).toBeNull();
+    if (!(await detalhe(page).isVisible())) await abrirDetalhe(page, 'errado');
+    await page.getByTestId('excluir-gasto').click();
+    await page.getByTestId('confirmar').click();
+    await semCamada(page);
+    expect(m.corpos(EXCLUIR_GASTO)).toEqual([{ rev: 1 }]);
+    const excluidos = page.getByTestId('gastos-excluidos');
+    await expect(excluidos).toContainText('Excluídos (1)');
+    await expect(linha(page, 'errado')).toBeHidden();
+    await excluidos.getByText('Excluídos (1)').click();
+    await expect(linha(page, 'errado')).toContainText(/excluído por você|excluído por Ana/i);
+    const riscado = await linha(page, 'errado')
+      .getByText('Errado', { exact: true })
+      .evaluate((e) => {
+        for (let p: Element | null = e; p; p = p.parentElement)
+          if (getComputedStyle(p).textDecorationLine.includes('line-through')) return true;
+        return false;
+      });
+    expect(riscado).toBe(true);
+    const [a, b] = [(await linha(page, 'certo').boundingBox())!, (await linha(page, 'errado').boundingBox())!];
+    expect(b.y).toBeGreaterThan(a.y + a.height - 1);
+    await expect(page.getByTestId('excluir-gasto')).toHaveCount(0);
+  });
+
+  test('G9: só quem lançou e quem pagou veem o botão de excluir', async ({ page }) => {
+    await abrirGastos(page, {
+      eu: 'bia',
+      mais: (g, v, m) => {
+        const caio = m.pessoa('Caio', 'caio').id;
+        v.ativos.push(caio);
+        g.por(v, { id: 'divide' });
+        g.por(v, { id: 'pagou', pagador: 'bia' });
+        g.por(v, { id: 'lancou', criadoPor: 'bia', pagador: 'caio' });
+      },
+    });
+    for (const [id, pode] of [
+      ['divide', false],
+      ['pagou', true],
+      ['lancou', true],
+    ] as const) {
+      await abrirDetalhe(page, id);
+      await expect(page.getByTestId('excluir-gasto'), id).toHaveCount(pode ? 1 : 0);
+      await page.getByTestId('fechar-folha').click();
+      await semCamada(page);
+    }
+  });
+
+  test('G10: o ex-membro continua com nome no gasto antigo e não é oferecido num gasto novo', async ({ page }) => {
+    await abrirGastos(page, {
+      mais: (g, v, m) => {
+        g.por(v, { id: 'antigo', pagador: m.pessoa('Caio', 'caio').id, pessoas: ['ana', 'caio'] });
+      },
+    });
+    await expect(linha(page, 'antigo')).toContainText(/Caio.*pagou/);
+    await novoGasto(page);
+    await expect(page.getByTestId('gasto-pessoa-bia')).toBeVisible();
+    await expect(page.getByTestId('gasto-pessoa-caio')).toHaveCount(0);
+    await expect(page.getByTestId('gasto-pagador').locator('option')).toHaveCount(2);
+  });
+
+  test('Telas: Gastos tem endereço próprio, abre por link direto e guarda a rolagem ao trocar de aba, sem reler', async ({
+    page,
+  }) => {
+    const { m } = await abrirGastos(page, {
+      caminho: IPHONE,
+      mais: (g, v) => {
+        for (let i = 0; i < 25; i++) g.por(v, { id: `g${i}`, dia: J(15 - (i % 10)) });
+      },
+    });
+    expect(await m.contarEnviadosDepois(LER_GASTOS), 'só lê quando a aba abre').toBe(0);
+    await page.getByTestId('aba-gastos').click();
+    await expect(page).toHaveURL(new RegExp(`${GASTOS}$`));
+    await expect(page.getByTestId('aba-gastos')).toHaveAttribute('aria-current', 'page');
+    await expect(linha(page, 'g0')).toBeVisible();
+    expect(await rolagem(page, 500)).toBe(500);
+    await page.waitForTimeout(200);
+    await page.getByTestId('aba-lugares').click();
+    await expect(page.getByTestId('aba-lugares')).toHaveAttribute('aria-current', 'page');
+    await esperarLeitura(page);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${GASTOS}$`));
+    await expect.poll(() => rolagem(page)).toBe(500);
+    expect(await m.contarEnviadosDepois(LER_GASTOS)).toBe(1);
+    await rolagem(page, Infinity);
+    await alcancavel(linha(page, 'g9'), 'o último gasto, acima da barra');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('G13: carregando, erro e vazia', () => {
+  const NENHUM = /nenhum gasto/i;
+
+  test('G13: carregando não diz que não há gastos; vazia, diz', async ({ page }) => {
+    let soltar!: () => void;
+    const { m } = await abrirGastos(page, {
+      caminho: IPHONE,
+      mais: (_g, _v, m) => void (soltar = m.segurar(LER_GASTOS)),
+    });
+    await page.getByTestId('aba-gastos').click();
+    await expect.poll(() => m.contar(LER_GASTOS)).toBe(1);
+    const secao = page.getByTestId('gastos');
+    await expect(secao).toContainText(/Carregando/);
+    await expect(secao).not.toContainText(NENHUM);
+    await expect(page.getByTestId('sem-gastos')).toHaveCount(0);
+    await expect(page.getByTestId('carregar-gastos')).toHaveCount(0);
+    soltar();
+    await expect(page.getByTestId('sem-gastos')).toContainText(NENHUM);
+    await expect(secao).not.toContainText(/Carregando/);
+  });
+
+  for (const [nome, resp] of [
+    ['sem rede', SEM_REDE],
+    ['erro 500', { status: 500, json: { erro: 'interno' } }],
+  ] as const)
+    test(`G13: ${nome}: diz que falhou, nunca "Nenhum gasto", e "carregar" lê de novo`, async ({ page }) => {
+      const { m } = await abrirGastos(page, {
+        mais: (g, v, m) => {
+          g.por(v, { id: 'a' });
+          m.regra(LER_GASTOS, resp, 'resposta', 99);
+        },
+      });
+      const carregar = page.getByTestId('carregar-gastos');
+      await alcancavel(carregar, 'carregar-gastos');
+      await expect(page.getByTestId('sem-gastos')).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(NENHUM);
+      m.religar();
+      await carregar.click();
+      await expect(linha(page, 'a')).toBeVisible();
+      await expect(carregar).toHaveCount(0);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('G11: resposta perdida', () => {
+  test('G11: gravou e a resposta se perdeu: a folha relê e fecha como sucesso, com um pedido só', async ({ page }) => {
+    const { m, g } = await abrirGastos(page);
+    m.perder(LANCAR);
+    await novoGasto(page);
+    await preencher(page, '10');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(g.lista).toHaveLength(1);
+    await expect(linha(page, g.lista[0]!.id)).toBeVisible();
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+  });
+
+  test('G11: não gravou: a folha avisa e mantém o texto; tocar em Salvar reenvia com o mesmo id', async ({ page }) => {
+    const { m, g } = await abrirGastos(page);
+    m.regra(LANCAR, SEM_REDE);
+    await novoGasto(page);
+    await preencher(page, '10', 'Jantar inventado');
+    await salvar(page).click();
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await textoFicou(page, '10', 'Jantar inventado');
+    expect(await m.contarEnviadosDepois(LANCAR), 'quem reenvia é a pessoa').toBe(1);
+    await salvar(page).click();
+    await semCamada(page);
+    const ids = (m.corpos(LANCAR) as Corpo[]).map((c) => c.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(ids[1]);
+    expect(g.lista).toHaveLength(1);
+  });
+
+  test('G11: a releitura também falha: nada se perde, e o reenvio não duplica', async ({ page }) => {
+    const { m, g } = await abrirGastos(page);
+    await novoGasto(page);
+    m.perder(LANCAR);
+    m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    await preencher(page, '10', 'Jantar inventado');
+    await salvar(page).click();
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await textoFicou(page, '10', 'Jantar inventado');
+    m.religar();
+    await salvar(page).click();
+    await semCamada(page);
+    expect(g.lista).toHaveLength(1);
+    await expect(linha(page, g.lista[0]!.id)).toBeVisible();
+  });
+
+  test('G11: gravou, a resposta se perdeu e a Bia o excluiu nesse meio-tempo: a folha fecha e diz quem excluiu', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page);
+    await novoGasto(page);
+    await page.getByTestId('gasto-pagador').selectOption('bia');
+    await preencher(page, '10', 'Jantar inventado');
+    m.perder(LANCAR);
+    const soltar = m.segurar(LER_GASTOS);
+    await salvar(page).click();
+    await expect.poll(() => g.lista.length).toBe(1);
+    g.excluir(g.lista[0]!.id, 'bia');
+    soltar();
+    await semCamada(page);
+    await expect(
+      page
+        .getByText(/Bia.*exclui|exclu.*Bia/i)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByTestId('gastos-excluidos')).toContainText('(1)');
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+  });
+
+  test('G11, Esclarecido em 26/12: o id já existe com outros dados: avisa, mantém o texto e troca o id; salvar cria outro', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page);
+    m.regra(LANCAR, { status: 409, json: { erro: 'gasto_ja_salvo' } });
+    await novoGasto(page);
+    await preencher(page, '10', 'Jantar inventado');
+    await salvar(page).click();
+    await expect(page.getByTestId('erro')).toBeVisible();
+    await textoFicou(page, '10', 'Jantar inventado');
+    await salvar(page).click();
+    await semCamada(page);
+    const ids = (m.corpos(LANCAR) as Corpo[]).map((c) => c.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(g.lista.map((x) => x.id)).toEqual([ids[1]]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+/** Os 10 s da spec, com folga para a máquina. */
+const LIVRE_MS = 11_500;
+/** Toca no botão de fechar até ele valer; devolve quanto levou desde `inicio`. */
+async function quandoLivre(page: Page, inicio: number, livre: () => Promise<boolean>, botao = 'fechar-folha') {
+  while (!(await livre())) {
+    if (Date.now() - inicio > 30_000) throw new Error('a camada não ficou livre em 30 s');
+    // `force`: preso, o botão está marcado como desligado, e o clique normal esperaria por ele. O último toque pode
+    // chegar com a camada já fechada.
+    await page
+      .getByTestId(botao)
+      .click({ force: true, timeout: 500 })
+      .catch(() => undefined);
+    await page.waitForTimeout(200);
+  }
+  return Date.now() - inicio;
+}
+
+test.describe('G12: enquanto salva', () => {
+  test('G12: a folha não fecha com X, Esc nem voltar; em até 10 s fica livre, com o texto, e fechar pergunta antes', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { m } = await abrirGastos(page, { caminho: IPHONE });
+    await page.getByTestId('aba-gastos').click();
+    await esperarLeitura(page);
+    await novoGasto(page);
+    await preencher(page, '10', 'Jantar inventado');
+    m.segurar(LANCAR);
+    m.segurar(LER_GASTOS);
+    const inicio = Date.now();
+    await salvar(page).click();
+    await expect.poll(() => m.contar(LANCAR)).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('fechar-folha').click({ force: true });
+    await page.goBack();
+    await salvar(page).click({ force: true });
+    await page.waitForTimeout(500);
+    await expect(folhaGasto(page)).toBeVisible();
+    await expect(painel(page), 'nem pergunta: ainda está salvando').toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${GASTOS}$`));
+    expect(m.contar(LANCAR)).toBe(1);
+
+    // Livre: o X volta a responder. A releitura ainda pode estar a caminho.
+    const ms = await quandoLivre(page, inicio, () => painel(page).isVisible());
+    expect(ms, 'presa enquanto espera').toBeGreaterThan(3000);
+    expect(ms, 'livre em até 10 s').toBeLessThan(LIVRE_MS);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    await textoFicou(page, '10', 'Jantar inventado');
+    await page.getByTestId('fechar-folha').click();
+    await page.getByTestId('confirmar').click();
+    await semCamada(page);
+  });
+
+  test('G12: fechar com texto não salvo pergunta antes; sem texto, fecha direto', async ({ page }) => {
+    const { m } = await abrirGastos(page);
+    await novoGasto(page);
+    await page.getByTestId('fechar-folha').click();
+    await semCamada(page);
+    await novoGasto(page);
+    await page.getByTestId('gasto-descricao').fill('Jantar inventado');
+    for (const fechar of [() => page.getByTestId('fechar-folha').click(), () => page.keyboard.press('Escape')]) {
+      await fechar();
+      await expect(painel(page)).toBeVisible();
+      await page.getByTestId('cancelar').click();
+      await expect(painel(page)).toHaveCount(0);
+      await textoFicou(page, '', 'Jantar inventado');
+      await esperarParada(page);
+    }
+    await page.getByTestId('fechar-folha').click();
+    await page.getByTestId('confirmar').click();
+    await semCamada(page);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(0);
+  });
+
+  test('G12: o app fechado no meio: ao reabrir, a lista mostra o que o servidor gravou', async ({ page }) => {
+    const { m, g } = await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '10');
+    // O servidor grava, e a resposta não chega: a página fecha antes.
+    m.perder(LANCAR);
+    const soltar = m.segurar(LER_GASTOS);
+    await salvar(page).click();
+    await expect.poll(() => g.lista.length).toBe(1);
+    await page.goto('about:blank');
+    soltar();
+    await page.goto(GASTOS);
+    await expect(linha(page, g.lista[0]!.id)).toBeVisible();
+  });
+});
+
+test.describe('P462: excluir quando a rede falha', () => {
+  const abrirConfirmacao = async (page: Page) => {
+    const x = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'a', descricao: 'Errado' }) });
+    await abrirDetalhe(page, 'a');
+    await page.getByTestId('excluir-gasto').click();
+    await expect(painel(page)).toBeVisible();
+    return x;
+  };
+
+  test('P462: nada responde: a confirmação fica livre em até 10 s, contando a releitura, e dá para fechar', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { m, g } = await abrirConfirmacao(page);
+    m.segurar(EXCLUIR_GASTO);
+    m.segurar(LER_GASTOS);
+    const inicio = Date.now();
+    await page.getByTestId('confirmar').click();
+    await expect.poll(() => m.contar(EXCLUIR_GASTO)).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    await expect(painel(page), 'presa enquanto exclui').toBeVisible();
+    const ms = await quandoLivre(page, inicio, async () => !(await painel(page).isVisible()), 'cancelar');
+    expect(ms, 'livre em até 10 s, contando a releitura').toBeLessThan(LIVRE_MS);
+    expect(g.porId('a')!.excluido).toBeNull();
+  });
+
+  test('P462 e G11: excluiu e a resposta se perdeu: a releitura mostra o gasto em "Excluídos"', async ({ page }) => {
+    const { m } = await abrirConfirmacao(page);
+    m.perder(EXCLUIR_GASTO);
+    await page.getByTestId('confirmar').click();
+    await expect(page.getByTestId('gastos-excluidos')).toContainText('(1)');
+    await semCamada(page);
+    expect(await m.contarEnviadosDepois(EXCLUIR_GASTO)).toBe(1);
+  });
+});
