@@ -50,7 +50,7 @@ test('C2/C7 de ponta a ponta: arrastar e mover ficam depois de recarregar; na ou
   const farol = await lugar('Farol', barra('0xd1:0x1', 'Farol', 12.3556, -45.6789));
   const praca = await lugar('Praça', PINO_SOLTO);
 
-  await page.goto(`/admin/viagens/${viagem}`);
+  await page.goto(`/admin/viagens/${viagem}/roteiro`);
   await naOrdem(page, D(8), `${museu} ${jantar} ${farol} ${praca}`);
   const gravou = (p: Page, status: number) =>
     p.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/ordem/') && r.status() === status);

@@ -531,9 +531,16 @@ test.describe('C8: teclado', () => {
   });
 });
 
-test.describe('C11: a viagem abre no Roteiro', () => {
-  const atual = async (page: Page, secao: 'roteiro' | 'reservas' | 'lugares' | 'grupo') => {
-    const visto = { roteiro: 'roteiro', reservas: 'nova-reserva', lugares: 'novo-lugar', grupo: 'lista-membros' };
+// F16, PR 4a: sem seção, a viagem abre na Visão geral (E1); o Roteiro fica em /roteiro.
+test.describe('C11 e E2: o endereço de cada seção', () => {
+  const atual = async (page: Page, secao: 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo') => {
+    const visto = {
+      geral: 'secao-geral',
+      roteiro: 'roteiro',
+      reservas: 'nova-reserva',
+      lugares: 'novo-lugar',
+      grupo: 'lista-membros',
+    };
     for (const [s, id] of Object.entries(visto)) {
       await expect(page.getByTestId(id), `${s} na seção ${secao}`).toBeVisible({ visible: s === secao });
       if (s === secao) await expect(page.getByTestId(`aba-${s}`)).toHaveAttribute('aria-current', 'page');
@@ -541,26 +548,30 @@ test.describe('C11: a viagem abre no Roteiro', () => {
     }
   };
 
-  test('C11: pela lista, por link direto e recarregando: mostra e marca o Roteiro, e o endereço não muda', async ({
+  test('C11 e E1: pela lista e sem seção, a Visão geral; em /roteiro, o Roteiro; por link direto e recarregando, mostra e marca a certa, e o endereço não muda', async ({
     page,
   }) => {
     await abrirLugares(page, { caminho: '/admin', mais: (m) => void m.entrarComo(m.pessoas.get('ana')!) });
     await page.getByTestId('viagem-v1').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
-    await atual(page, 'roteiro');
+    await atual(page, 'geral');
     await expect(page).toHaveURL(new RegExp(`${SEM_SECAO}$`));
     await esperarLeitura(page);
-    for (const caminho of [SEM_SECAO, ROTEIRO]) {
+    for (const [caminho, secao] of [
+      [SEM_SECAO, 'geral'],
+      [ROTEIRO, 'roteiro'],
+    ] as const) {
       await page.goto(caminho);
-      await atual(page, 'roteiro');
+      await atual(page, secao);
       await esperarLeitura(page);
       await page.reload();
-      await atual(page, 'roteiro');
+      await atual(page, secao);
       await expect(page).toHaveURL(new RegExp(`${caminho}$`));
       await esperarLeitura(page);
     }
     const abas = page.locator('[data-testid^="aba-"]');
-    await expect(abas.first()).toHaveAttribute('data-testid', 'aba-roteiro');
+    await expect(abas.first()).toHaveAttribute('data-testid', 'aba-geral');
+    await expect(abas.nth(1)).toHaveAttribute('data-testid', 'aba-roteiro');
   });
 
   test('C11: voltar e avançar entre o endereço sem seção e as outras seções mostra a tela certa', async ({ page }) => {
@@ -579,13 +590,14 @@ test.describe('C11: a viagem abre no Roteiro', () => {
     }
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`${SEM_SECAO}$`));
-    await atual(page, 'roteiro');
-    await naOrdem(page, DIA, INICIAL);
+    await atual(page, 'geral');
+    await esperarLeitura(page);
     for (const s of passos) {
       await page.goForward();
       await atual(page, s);
       await esperarLeitura(page);
     }
     await expect(doDia(page, DIA)).toBeVisible();
+    await naOrdem(page, DIA, INICIAL);
   });
 });

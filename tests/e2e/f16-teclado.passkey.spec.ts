@@ -86,7 +86,7 @@ for (const largura of [1280, 899])
       await titulo(page, 'Praia');
       await fechado(page);
 
-      // Reserva nova. F12, C11: a viagem abre no Roteiro.
+      // Reserva nova. F16, PR 4a: a viagem abre na Visão geral.
       await barra(page);
       await acionar(page, 'aba-reservas');
       await expect(page).toHaveURL(/\/praia\/reservas$/);

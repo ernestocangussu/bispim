@@ -1,6 +1,8 @@
 // Contas de datas da viagem, sem React. "Hoje" é sempre o dia do aparelho (AAAA-MM-DD), que quem chama informa.
+import { foraDasDatas } from '../shared/datas-da-viagem';
 import { diasEntre, diaTodo } from '../shared/reserva';
 import type { Lugar, PontaReserva, Reserva, ResumoViagem, Viagem } from './api';
+import { datasDaReserva } from './datas';
 import { agruparPorDia } from './horarioReserva';
 
 /**
@@ -148,3 +150,57 @@ export function aSeguir(
   if (!proxima) return null;
   return emAndamento(viagem, hoje) || proxima.inicio.utc - agora <= DIA_MS ? proxima : null;
 }
+
+// ---- Visão geral ----
+
+/** As hospedagens que começaram antes deste dia e terminam depois dele: sem o dia da saída, que `hospedagens` inclui. */
+export const hospedagensNoMeio = ({ dia, hospedagens }: DiaDoRoteiro): Reserva[] =>
+  hospedagens.filter((r) => r.fim !== null && diaDe(r.fim) > dia);
+
+/** Antes desta hora local ainda é a noite do dia anterior. */
+const FIM_DA_MADRUGADA = '04:00';
+
+/** O dia da noite em que a reserva começa. Dia todo: o próprio dia. */
+function noiteDoInicio({ local }: PontaReserva): string {
+  const dia = local.slice(0, 10);
+  return !diaTodo(local) && local.slice(11, 16) < FIM_DA_MADRUGADA ? somarDias(dia, -1) : dia;
+}
+
+const PASSAM_A_NOITE: readonly Reserva['tipo'][] = ['voo', 'trem', 'onibus'];
+
+/** As noites que a reserva cobre, de `de` a `ate`, incluídas; null: nenhuma. */
+function noitesCobertas(r: Reserva): { de: string; ate: string } | null {
+  const de = noiteDoInicio(r.inicio);
+  if (r.tipo === 'hospedagem') return { de, ate: r.fim ? somarDias(diaDe(r.fim), -1) : de };
+  if (!PASSAM_A_NOITE.includes(r.tipo) || !r.fim) return null;
+  // A viagem que termina na madrugada não cobre a noite dela.
+  return { de, ate: somarDias(noiteDoInicio(r.fim), -1) };
+}
+
+/**
+ * Os dias cuja noite ninguém tem onde dormir, de hoje (ou do início da viagem) à véspera do fim, pelas horas locais. A
+ * hospedagem de uma pessoa cobre a noite do grupo; voo, trem e ônibus que chegam às 04:00 ou depois também. Sem nenhuma
+ * reserva, lista vazia.
+ */
+export function noitesSemHospedagem(viagem: Datas, reservas: Reserva[], hoje: string): string[] {
+  if (reservas.length === 0) return [];
+  const cobertas = reservas.flatMap((r) => noitesCobertas(r) ?? []);
+  const noites: string[] = [];
+  const primeira = hoje > viagem.dataInicio ? hoje : viagem.dataInicio;
+  for (let dia = primeira; dia < viagem.dataFim; dia = somarDias(dia, 1)) {
+    if (!cobertas.some((c) => c.de <= dia && dia <= c.ate)) noites.push(dia);
+  }
+  return noites;
+}
+
+/** As próximas do grupo todo e de qualquer pessoa, por início; as de dia todo valem até o fim do dia. */
+export function proximasReservas(reservas: Reserva[], agora: number, hoje: string, max: number): Reserva[] {
+  return reservas
+    .filter((r) => (diaTodo(r.inicio.local) ? r.inicio.local >= hoje : r.inicio.utc > agora))
+    .sort((a, b) => a.inicio.utc - b.inicio.utc)
+    .slice(0, max);
+}
+
+/** As que começam ou terminam fora das datas da viagem, na ordem recebida. */
+export const reservasForaDaViagem = (viagem: Datas, reservas: Reserva[]): Reserva[] =>
+  reservas.filter((r) => foraDasDatas(viagem, datasDaReserva(r)) !== null);

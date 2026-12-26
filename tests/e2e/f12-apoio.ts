@@ -8,7 +8,7 @@ import { expect } from './helpers';
 // F12, PRs 1 e 2: o Roteiro no computador e no iPhone, com a API simulada (as rotas da ordem estão em MundoF10). Tudo
 // inventado.
 
-/** O endereço da viagem, sem seção: abre no Roteiro (C11). */
+/** O endereço da viagem, sem seção: abre na Visão geral (F16, PR 4a, E1). O Roteiro fica em `ROTEIRO`. */
 export const SEM_SECAO = '/admin/viagens/v1';
 export const ROTEIRO = `${SEM_SECAO}/roteiro`;
 const LONDRES = 'Europe/London';

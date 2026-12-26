@@ -149,7 +149,8 @@ for (const [secao, visto, destino] of [
   ['/reservas', 'nova-reserva', `${IPHONE}/reservas`],
   ['/grupo', 'lista-membros', `${IPHONE}/grupo`],
   ['/roteiro', 'roteiro', IPHONE],
-  ['', 'roteiro', IPHONE],
+  // F16, PR 4a (E2): sem seção, a Visão geral; "Voltar" leva ao Roteiro do iPhone.
+  ['', 'secao-geral', IPHONE],
 ] as const)
   test(`C43: no /admin em ${secao || 'viagem sem seção'}, "Voltar" leva a ${destino}, com o foco no título`, async ({
     page,

@@ -56,8 +56,15 @@ test.describe('C4: endereço de cada seção do computador', () => {
     await expect(page.getByTestId('nova-reserva')).toBeVisible();
     await expect(page.getByTestId('lista-membros')).toBeHidden();
   };
+  const geral = async (page: Page) => {
+    await expect(page.getByTestId('secao-geral')).toBeVisible();
+    await expect(page.getByTestId('roteiro')).toBeHidden();
+    await expect(page.getByTestId('nova-reserva')).toBeHidden();
+    await expect(page.getByTestId('lista-membros')).toBeHidden();
+  };
   const roteiro = async (page: Page) => {
     await expect(page.getByTestId('roteiro')).toBeVisible();
+    await expect(page.getByTestId('secao-geral')).toBeHidden();
     await expect(page.getByTestId('nova-reserva')).toBeHidden();
     await expect(page.getByTestId('lista-membros')).toBeHidden();
   };
@@ -68,8 +75,8 @@ test.describe('C4: endereço de cada seção do computador', () => {
   };
 
   for (const [caminho, conferir] of [
-    // F12, C11: sem seção e em /roteiro, o Roteiro.
-    ['/admin/viagens/praia', roteiro],
+    // F16, PR 4a: sem seção, a Visão geral; o Roteiro (F12, C11) fica em /roteiro.
+    ['/admin/viagens/praia', geral],
     ['/admin/viagens/praia/reservas', reservas],
     ['/admin/viagens/praia/grupo', grupo],
     ['/admin/viagens/praia/roteiro', roteiro],

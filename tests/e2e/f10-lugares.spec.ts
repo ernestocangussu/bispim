@@ -759,7 +759,7 @@ test.describe('A seção no app', () => {
     const abas = await page
       .locator('[data-testid^="aba-"]')
       .evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.testid));
-    expect(abas).toEqual(['aba-roteiro', 'aba-reservas', 'aba-lugares', 'aba-grupo']);
+    expect(abas).toEqual(['aba-geral', 'aba-roteiro', 'aba-reservas', 'aba-lugares', 'aba-grupo']);
     await expect(page.getByTestId('aba-lugares')).toHaveAttribute('aria-current', /./);
     await novo(page);
     await campoLink(page).fill(barra('0xe1:0x1', 'Mirante'));

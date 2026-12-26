@@ -386,6 +386,12 @@ async function irASerra(page: Page) {
   await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
   await esperarLeitura(page);
 }
+/** Volta à Praia, que abre na Visão geral (PR 4a), e toca no Roteiro. */
+async function reabrirORoteiro(page: Page) {
+  await escolherViagem(page, 'v1');
+  await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+  await page.getByTestId('aba-roteiro').click();
+}
 /** Um aviso só: o texto uma vez na tela, e nenhuma outra mensagem de erro desde a saída. */
 async function umAviso(page: Page, texto: RegExp | string) {
   await expect(erro(page)).toBeVisible();
@@ -419,8 +425,7 @@ test.describe('D2 no computador', () => {
         soltar();
         await gravada();
       }
-      await escolherViagem(page, 'v1');
-      await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+      await reabrirORoteiro(page);
       await esperarLeitura(page);
       if (quando !== 'antes de reabrir') {
         soltar();
@@ -459,10 +464,15 @@ test.describe('D2 no computador', () => {
       },
     });
     await escolherViagem(page, 'v1');
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await page.getByTestId('aba-roteiro').click();
     await naOrdem(page, D(8), 'museu jantar cafe praca');
     await esperarLeitura(page);
     await vigiarTela(page);
     const soltar = await moverDuasVezes(page, m, D(8));
+    // Uma entrada a mais que antes: a Visão geral fica entre a lista e o Roteiro.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/viagens\/v1$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/admin$/);
     await esperarLeitura(page);
@@ -485,7 +495,7 @@ test.describe('D2 no computador', () => {
     await expect.poll(() => m.ordens.v1?.[D(8)]?.itens.join(' ')).toBe(NOVA);
     await esperarLeitura(page);
     await semAviso(page);
-    await escolherViagem(page, 'v1');
+    await reabrirORoteiro(page);
     await naOrdem(page, D(8), NOVA);
     await semAviso(page);
   });

@@ -455,8 +455,10 @@ export async function alturasDosControles(page: Page) {
 }
 
 /**
- * Nada passa da largura da tela e nenhum controle fica fora dela. Única exceção: os dias da faixa do Roteiro, que rola de
- * lado de propósito (F16, 2c, item 11); no lugar deles, conta a própria faixa, que tem de caber na tela e rolar.
+ * Nada passa da largura da tela, nenhum controle fica fora dela e nada rola para o lado. Única exceção: a faixa de dias
+ * do Roteiro (F16, 2c, item 11) e a da Visão geral (F16, 4a, E3), que rolam de lado de propósito; no lugar dos dias,
+ * conta a própria faixa, que tem de caber na tela e rolar. Faixa é a área que só tem dias: a área central do computador
+ * e a que rola no iPhone, em volta do `main`, nunca valem como faixa (P451).
  */
 export async function conferirDentroDaTela(page: Page, onde: string): Promise<void> {
   await esperarParada(page);
@@ -465,25 +467,39 @@ export async function conferirDentroDaTela(page: Page, onde: string): Promise<vo
     await page.evaluate(() => document.documentElement.scrollWidth),
     `${onde}: rolagem lateral`,
   ).toBeLessThanOrEqual(width);
-  const fora = await page.evaluate(
+  const { rolam, fora } = await page.evaluate(
     ([seletor, fn]) => {
       const aparece = new Function(`return ${fn}`)() as (e: Element) => boolean;
       const w = window.innerWidth;
-      return [...document.querySelectorAll<HTMLElement>(seletor)]
+      const ehDia = (e: Element) => /^(faixa|dia-geral)-\d/.test((e as HTMLElement).dataset.testid ?? '');
+      const daPagina = (e: Element) => e.matches('main') || !!e.querySelector('main');
+      const passa = (e: Element) => e.scrollWidth > e.clientWidth;
+      const rola = (e: Element) => /auto|scroll/.test(getComputedStyle(e).overflowX) && passa(e);
+      const ehFaixa = (e: Element) => {
+        const controles = [...e.querySelectorAll(seletor)];
+        return rola(e) && !daPagina(e) && controles.length > 0 && controles.every(ehDia);
+      };
+      // Em volta do `main`, `hidden` também conta: o dedo não rola, mas o foco do teclado rola.
+      const rolam = [...document.querySelectorAll<HTMLElement>('body *')]
+        .filter((e) => aparece(e) && !e.matches('input, select, textarea'))
+        .filter((e) => rola(e) || (daPagina(e) && getComputedStyle(e).overflowX === 'hidden' && passa(e)))
+        .filter((e) => !ehFaixa(e))
+        .map((e) => `${e.tagName} .${[...e.classList].join('.')}: ${e.scrollWidth} px em ${e.clientWidth}`);
+      const fora = [...document.querySelectorAll<HTMLElement>(seletor)]
         .filter(aparece)
         .map((e) => {
           const id = e.dataset.testid ?? e.tagName;
-          if (!/^faixa-\d/.test(id)) return [id, e.getBoundingClientRect()] as const;
-          let area = e.parentElement;
-          while (area && !(/auto|scroll/.test(getComputedStyle(area).overflowX) && area.scrollWidth > area.clientWidth))
-            area = area.parentElement;
+          let area = ehDia(e) ? e.parentElement : null;
+          while (area && !ehFaixa(area)) area = area.parentElement;
           return [id, (area ?? e).getBoundingClientRect()] as const;
         })
         .filter(([, r]) => r.left < -0.5 || r.right > w + 0.5)
         .map(([id]) => id);
+      return { rolam, fora };
     },
     [TOCAVEIS, aparece.toString()] as const,
   );
+  expect(rolam, `${onde}: rola para o lado sem ser a faixa de dias`).toEqual([]);
   expect(fora, `${onde}: controles fora da tela`).toEqual([]);
 }
 

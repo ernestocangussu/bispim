@@ -3,24 +3,13 @@ import { textos } from '../shared/textos';
 import type { Viagem } from './api';
 import praia from './capas/praia.webp';
 import { hojeLocal, periodoPorExtenso } from './datas';
-import { contagem, type Contagem } from './roteiro';
+import { contagem } from './roteiro';
+import { partesDaContagem } from './textos-roteiro';
 import { Avatar } from './ui';
 import { useAgora } from './useAgora';
 
 const tr = textos.roteiro;
 const AVATARES_MAX = 4;
-
-function textoDaContagem(c: Contagem) {
-  if (c.tipo === 'encerrada') return tr.encerrada;
-  const [antes, numero, depois] = c.tipo === 'faltam' ? tr.faltam(c.dias) : tr.diaDeTotal(c.n, c.total);
-  return (
-    <>
-      {antes}
-      <b>{numero}</b>
-      {depois}
-    </>
-  );
-}
 
 interface Props {
   viagem: Viagem;
@@ -28,10 +17,49 @@ interface Props {
   titulo: RefObject<HTMLHeadingElement | null>;
 }
 
-/** Alto do Roteiro: a foto, por baixo dos botões do topo, com o nome, o período, a contagem e o grupo. */
-export function Capa({ viagem: v, titulo }: Props) {
-  const el = useRef<HTMLElement>(null);
+/** A foto e, sobre ela, o nome, o período, a contagem e o grupo: igual no iPhone e no computador. */
+function Miolo({ viagem: v, titulo }: Props) {
   const hoje = hojeLocal(useAgora());
+  const [antes, numero, depois] = partesDaContagem(contagem(v, hoje));
+  const sobra = v.membros.length - AVATARES_MAX;
+  return (
+    <>
+      <img src={praia} alt="" />
+      <div className="capa-texto">
+        <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="serifa">
+          {v.nome}
+        </h1>
+        <p>{periodoPorExtenso(v.dataInicio, v.dataFim)}</p>
+        <div className="capa-pe">
+          <p data-testid="contagem" className="contagem">
+            {antes}
+            {numero !== null && <b>{numero}</b>}
+            {depois}
+          </p>
+          <div role="img" aria-label={tr.grupo(textos.viagens.quantasPessoas(v.membros.length))} className="avatares">
+            {v.membros.slice(0, AVATARES_MAX).map((m) => (
+              <Avatar key={m.id} pessoa={m} />
+            ))}
+            {sobra > 0 && <span className="avatar avatar-mais">{tr.mais(sobra)}</span>}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** No computador, no alto da Visão geral: um cartão como os outros. */
+export function CapaNoComputador({ larga, ...props }: Props & { larga: boolean }) {
+  return (
+    <header data-testid="capa-viagem" className={`capa-cartao ${larga ? 'geral-largo' : ''}`}>
+      <Miolo {...props} />
+    </header>
+  );
+}
+
+/** Alto do Roteiro do iPhone, por baixo dos botões do topo. */
+export function Capa(props: Props) {
+  const el = useRef<HTMLElement>(null);
   // A foto já passou dos botões do topo: daí em diante, o que rola por baixo deles some atrás de um fundo.
   const [passou, setPassou] = useState(false);
 
@@ -48,29 +76,11 @@ export function Capa({ viagem: v, titulo }: Props) {
     return () => pagina.removeEventListener('scroll', conferir);
   }, []);
 
-  const sobra = v.membros.length - AVATARES_MAX;
   return (
     <>
       {passou && <div className="veu" />}
       <header ref={el} data-testid="capa-viagem" className="capa">
-        <img src={praia} alt="" />
-        <div className="capa-texto">
-          <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="serifa">
-            {v.nome}
-          </h1>
-          <p>{periodoPorExtenso(v.dataInicio, v.dataFim)}</p>
-          <div className="capa-pe">
-            <p data-testid="contagem" className="contagem">
-              {textoDaContagem(contagem(v, hoje))}
-            </p>
-            <div role="img" aria-label={tr.grupo(textos.viagens.quantasPessoas(v.membros.length))} className="avatares">
-              {v.membros.slice(0, AVATARES_MAX).map((m) => (
-                <Avatar key={m.id} pessoa={m} />
-              ))}
-              {sobra > 0 && <span className="avatar avatar-mais">{tr.mais(sobra)}</span>}
-            </div>
-          </div>
-        </div>
+        <Miolo {...props} />
       </header>
     </>
   );

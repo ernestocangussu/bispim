@@ -115,7 +115,7 @@ test('C44: "Voltar" aparece no /admin de uma viagem com 599 px, e não com 600; 
 }) => {
   await page.setViewportSize({ width: 599, height: 852 });
   await abrirLugares(page);
-  for (const secao of ['', '/reservas', '/grupo', '/lugares']) {
+  for (const secao of ['', '/roteiro', '/reservas', '/grupo', '/lugares']) {
     await page.goto(`/admin/viagens/v1${secao}`);
     await expect(page.getByTestId('titulo-viagem')).toBeVisible();
     await alcancavel(voltar(page), `599 px, ${secao}`);

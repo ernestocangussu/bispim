@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from 'react';
 import { textos } from '../shared/textos';
 import type { Lugar, Reserva, Viagem } from './api';
 import { CreditoOsm } from './CreditoOsm';
@@ -10,7 +10,7 @@ import { Icone, IconeDoLugar, IconeDoTipo } from './icones';
 import { LinhaDoTrecho } from './LinhaDoTrecho';
 import { foraDaViagem, horarioDoLugar, ondeEsta } from './lugares';
 import { diasDoRoteiro, idDoItem, moverLugar, ordenarDia, type DiaDoRoteiro, type ItemDoDia } from './roteiro';
-import { textoDaHospedagem } from './RoteiroNoIphone';
+import { textoDaHospedagem } from './textos-roteiro';
 import { trechosAPedir, trechosNaTela, type TrechoNaTela } from './trechos';
 import { Botao, BotaoRedondo, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import type { useOrdem } from './useOrdem';
@@ -26,6 +26,8 @@ interface Props {
   lugares: ParteDaViagem<Lugar[]>;
   ordem: ReturnType<typeof useOrdem>;
   tempos: Tempos;
+  /** O dia tocado na Visão geral, que ainda não foi mostrado. */
+  irAoDia: RefObject<string | null>;
 }
 
 /** O lugar que está sendo arrastado e, com o ponteiro sobre o dia dele, a posição em que cairia. */
@@ -51,7 +53,7 @@ function posicaoEm(lista: Element, y: number, de: number): number {
  * Seção "Roteiro" da viagem aberta no computador (F12): cada dia com as reservas e os lugares juntos. O criador da viagem
  * muda a posição de um lugar no dia, arrastando ou pelas setas; a proteção de verdade é o servidor.
  */
-export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }: Props) {
+export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos, irAoDia }: Props) {
   const souCriador = viagem.papel === 'criador';
   const { erro, aviso } = useMensagens();
   const { raiz } = ordem;
@@ -71,6 +73,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
     pedirFoco([titulo, 'main']);
   }, [descartes, pedirFoco]);
 
+  const idDoTitulo = (dia: string) => `roteiro-${viagem.id}-${dia}`;
   const hoje = hojeLocal();
   /** null: falta ler alguma das três listas. */
   const dias =
@@ -87,6 +90,18 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
       hoje,
     ),
   );
+
+  // Espera os dias aparecerem, e vale uma vez. useEffect: a tela volta ao alto, num useLayoutEffect, ao trocar de seção.
+  useEffect(() => {
+    const dia = irAoDia.current;
+    if (!dias || dia === null) return;
+    irAoDia.current = null;
+    // Viagem longa não mostra os dias vazios: vale o seguinte ou, sem ele, o último.
+    const alvo = dias.find(({ d }) => d.dia >= dia) ?? dias.at(-1);
+    const cabeca = alvo && document.getElementById(idDoTitulo(alvo.d.dia));
+    (cabeca ?? titulo.current)?.focus({ preventScroll: true });
+    cabeca?.closest('section')?.scrollIntoView({ block: 'start' });
+  });
 
   function mover(dia: string, itens: ItemDoDia[], lugar: Lugar, para: number) {
     const novos = moverLugar(itens, lugar.id, para);
@@ -217,7 +232,7 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
 
   function blocoDoDia({ d, itens, trechos }: { d: DiaDoRoteiro; itens: ItemDoDia[]; trechos: TrechoNaTela[] }) {
     const { dia } = d;
-    const id = `roteiro-${viagem.id}-${dia}`;
+    const id = idDoTitulo(dia);
     const de = arrasto?.dia === dia ? itens.findIndex((i) => idDoItem(i) === arrasto.lugarId) : -1;
     const para = de < 0 ? null : arrasto!.para;
     /** A linha que mostra onde o lugar cai, e o próprio lugar mais claro. */
@@ -231,10 +246,10 @@ export function RoteiroNoComputador({ viagem, reservas, lugares, ordem, tempos }
         key={dia}
         data-testid={`dia-${dia}`}
         aria-labelledby={id}
-        className="pilha-curta"
+        className="pilha-curta dia-do-roteiro"
         {...receber(dia, itens)}
       >
-        <h3 id={id} className="serifa titulo-dia">
+        <h3 id={id} tabIndex={-1} className="serifa titulo-dia">
           {tituloDoDia(dia)}
         </h3>
         {foraDaViagem(dia, viagem) && <p className="leve">{textos.lugares.foraDaViagem}</p>}
