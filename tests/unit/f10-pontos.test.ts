@@ -1621,6 +1621,9 @@ describe('C17 (F12): migração 0012', () => {
 
     // A 0013 (PR 3b) vem junto e cria tabelas: saem antes, para ela poder rodar de novo.
     for (const t of ['trecho', 'uso_transitous']) await env.DB.prepare(`DROP TABLE ${t}`).run();
+    // A 0016 (F05) também: os gastos, a cotação e a moeda do grupo, que volta vazia; nenhum teste daqui a preenche.
+    for (const t of ['gasto_parte', 'gasto', 'cotacao']) await env.DB.prepare(`DROP TABLE ${t}`).run();
+    await env.DB.prepare('ALTER TABLE viagem DROP COLUMN moeda_gastos').run();
     // A 0014 e a 0015 também, e criam colunas.
     for (const col of ['horario', 'ficha_em', 'ficha_tentou_em', 'ficha_tentativas', 'nota'])
       await env.DB.prepare(`ALTER TABLE lugar DROP COLUMN ${col}`).run();

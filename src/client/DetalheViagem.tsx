@@ -24,10 +24,11 @@ import { Capa } from './Capa';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
+import { GastosNoIphone } from './GastosNoIphone';
 import { Icone } from './icones';
 import { ReservasNoIphone } from './ReservasNoIphone';
 import { SecoesNoComputador } from './SecoesNoComputador';
-import { deixarViagem, navegar, useLocal } from './rota';
+import { deixarViagem, navegar, useLocal, type Secao } from './rota';
 import { useReleitura } from './useReleitura';
 import { telaSemConta, type AcoesReservas } from './useReservas';
 import { esquecerViagem } from './useViagens';
@@ -49,7 +50,7 @@ interface Props {
   /** Computador (`/admin`): edita e exclui a viagem. No iPhone, só a gestão de membros e convites. */
   admin: boolean;
   /** A seção (no iPhone, a aba) à vista. No iPhone, o Grupo continua montado: trocar de aba não corta uma ação. */
-  secao: 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+  secao: Secao;
   /** No iPhone: mensagens e lembretes, no alto da tela ou, no Roteiro, logo abaixo da capa. */
   avisos?: ReactNode;
   usuario: Usuario;
@@ -160,9 +161,11 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const [reservasLidasEm, setReservasLidasEm] = useState<number | null>(null);
   const [lugaresLidosEm, setLugaresLidosEm] = useState<number | null>(null);
   const [ordemLidaEm, setOrdemLidaEm] = useState<number | null>(null);
+  const [gastosLidosEm, setGastosLidosEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
   const lugares = useRef<AcoesReservas>(null);
   const ordem = useRef<AcoesReservas>(null);
+  const gastos = useRef<AcoesReservas>(null);
   // Leituras a caminho: da viagem (com ou sem os convites) e de tudo, em sequência.
   const [lendo, setLendo] = useState(0);
   const [relendoTudo, setRelendoTudo] = useState(false);
@@ -404,7 +407,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       const daViagem = await reler();
       if (daViagem === 'sumiu') return 'sumiu';
       if (daViagem !== 'ok' || !vivo.current) return false;
-      const partes = await Promise.all([reservas, lugares, ordem].map((parte) => parte.current?.reler()));
+      const partes = await Promise.all([reservas, lugares, ordem, gastos].map((parte) => parte.current?.reler()));
       return partes.every((r) => r === undefined || r === 'ok');
     } finally {
       setRelendoTudo(false);
@@ -429,7 +432,10 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const leitura =
     lidaEm === null
       ? null
-      : Math.min(lidaEm, ...[reservasLidasEm, lugaresLidosEm, ordemLidaEm].filter((quando) => quando !== null));
+      : Math.min(
+          lidaEm,
+          ...[reservasLidasEm, lugaresLidosEm, ordemLidaEm, gastosLidosEm].filter((quando) => quando !== null),
+        );
   useReleitura(leitura, relerTudo);
 
   if (!atual) {
@@ -848,7 +854,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
       {admin ? (
         <SecoesNoComputador
-          secao={secao}
+          // Gastos só existe no iPhone.
+          secao={secao === 'gastos' ? 'geral' : secao}
           viagem={v}
           titulo={titulo}
           opcoes={botaoDeOpcoes}
@@ -863,21 +870,36 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           relerTudo={relerTudo}
         />
       ) : (
-        <ReservasNoIphone
-          ref={reservas}
-          aba={secao === 'geral' ? 'roteiro' : secao}
-          leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
-          leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
-          viagem={v}
-          lendoViagem={lendo > 0 || relendoTudo}
-          viagemId={id}
-          conta={conta}
-          membros={v.membros}
-          aoLer={setReservasLidasEm}
-          aoPerderViagem={() => {
-            void reler();
-          }}
-        />
+        <>
+          <ReservasNoIphone
+            ref={reservas}
+            aba={secao === 'geral' ? 'roteiro' : secao}
+            leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
+            leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
+            viagem={v}
+            lendoViagem={lendo > 0 || relendoTudo}
+            viagemId={id}
+            conta={conta}
+            membros={v.membros}
+            aoLer={setReservasLidasEm}
+            aoPerderViagem={() => {
+              void reler();
+            }}
+          />
+          <GastosNoIphone
+            ref={gastos}
+            visivel={secao === 'gastos'}
+            nomeDaViagem={v.nome}
+            lendoViagem={lendo > 0 || relendoTudo}
+            viagemId={id}
+            conta={conta}
+            membros={v.membros}
+            aoLer={setGastosLidosEm}
+            aoPerderViagem={() => {
+              void reler();
+            }}
+          />
+        </>
       )}
 
       {admin ? (

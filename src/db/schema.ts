@@ -105,6 +105,9 @@ export const viagem = sqliteTable(
       .notNull()
       .references(() => user.id),
     membrosConvidam: integer('membros_convidam', { mode: 'boolean' }).notNull().default(true),
+    // Em que o grupo divide os gastos (F05); null até o primeiro gasto dividido. Só vale enquanto houver um gasto dividido
+    // não excluído (MOEDA_DO_GRUPO, em worker/gastos.ts).
+    moedaGastos: text('moeda_gastos'),
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
   },
@@ -380,6 +383,63 @@ export const buscaOsm = sqliteTable('busca_osm', {
   id: integer('id').primaryKey(),
   ate: integer('ate').notNull(),
 });
+
+// Cotação do dia (F05): 1 euro em milionésimos de libra e de real (0,83718 → 837180). A primeira leitura vale para sempre.
+export const cotacao = sqliteTable('cotacao', {
+  dia: text('dia').primaryKey(), // o pedido, AAAA-MM-DD
+  gbpE6: integer('gbp_e6').notNull(),
+  brlE6: integer('brl_e6').notNull(),
+  taxaDia: text('taxa_dia').notNull(), // o dia útil em que a taxa foi publicada
+  lidaEm: integer('lida_em').notNull(),
+});
+
+// Gasto do grupo (F05). Dinheiro em inteiros (centavos, pence ou cents). Excluir só marca a linha.
+export const gasto = sqliteTable(
+  'gasto',
+  {
+    id: text('id').primaryKey(), // UUID criado no aparelho: repetir o pedido não duplica
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    criadoPor: text('criado_por')
+      .notNull()
+      .references(() => user.id),
+    pagadorId: text('pagador_id')
+      .notNull()
+      .references(() => user.id),
+    descricao: text('descricao').notNull(),
+    dia: text('dia').notNull(), // AAAA-MM-DD, no aparelho de quem lançou
+    // O que foi pago.
+    moeda: text('moeda').notNull(),
+    valor: integer('valor').notNull(),
+    // O que se divide.
+    moedaTotal: text('moeda_total').notNull(),
+    total: integer('total').notNull(),
+    taxaDia: text('taxa_dia'), // null sem conversão ou com o total digitado
+    totalInformado: integer('total_informado', { mode: 'boolean' }).notNull().default(false),
+    rev: integer('rev').notNull(),
+    criadoEm: integer('criado_em').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+    excluidoEm: integer('excluido_em'),
+    excluidoPor: text('excluido_por').references(() => user.id),
+  },
+  (t) => [index('gasto_viagem_dia_idx').on(t.viagemId, t.dia)],
+);
+
+// Quanto do gasto cabe a cada pessoa da divisão, em `moeda_total`. A soma é o `total`.
+export const gastoParte = sqliteTable(
+  'gasto_parte',
+  {
+    gastoId: text('gasto_id')
+      .notNull()
+      .references(() => gasto.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id),
+    valor: integer('valor').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.gastoId, t.userId] })],
+);
 
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

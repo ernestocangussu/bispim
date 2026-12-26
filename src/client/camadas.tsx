@@ -285,6 +285,8 @@ interface ConfirmacaoProps {
   /** Com false, só um dos botões ou Esc responde. */
   voltarFecha?: boolean;
   ocupado: boolean;
+  /** A ação demorou: já dá para fechar, mas não para confirmar de novo. */
+  liberada?: boolean;
   /** O que se confirma apaga ou tira algo: o botão fica vermelho. */
   perigo?: boolean;
   aoConfirmar: () => void;
@@ -303,24 +305,26 @@ export function Confirmacao({
   rotuloCancelar = textos.botoes.cancelar,
   voltarFecha,
   ocupado,
+  liberada = false,
   perigo = true,
   aoConfirmar,
   aoCancelar,
 }: ConfirmacaoProps) {
   const descricao = useId();
+  const travada = ocupado && !liberada;
   return (
     <Camada
       tipo="dialogo"
       titulo={titulo}
       testid="confirmacao"
       descricao={descricao}
-      travada={ocupado}
+      travada={travada}
       foraFecha={false}
       voltarFecha={voltarFecha}
       aoFechar={aoCancelar}
       pe={
         <>
-          <Botao tipo="suave" data-testid="cancelar" data-foco-inicial ocupado={ocupado} onClick={aoCancelar}>
+          <Botao tipo="suave" data-testid="cancelar" data-foco-inicial ocupado={travada} onClick={aoCancelar}>
             {rotuloCancelar}
           </Botao>
           <Botao

@@ -55,6 +55,7 @@
   // Tempo de transporte público entre os itens do Roteiro (F12, PR 3b): endereço do Transitous; vazio, fica desligado. O
   // endereço do repositório público, que vai no User-Agent como contato, é segredo opcional, para não ficar escrito aqui:
   // `wrangler secret put REPOSITORIO_URL`, um por ambiente. Sem ele, também fica desligado.
+  // Cotação do dia dos gastos (F05): endereço da Frankfurter, sem chave. Testes e CI trocam o endereço por um servidor falso.
   "vars": {
     "ANEXOS_MAX_MB": 600,
     "AERODATABOX_URL": "https://aerodatabox.p.rapidapi.com",
@@ -62,6 +63,7 @@
     "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
     "GEOAPIFY_URL": "https://api-eu.geoapify.com",
     "TRANSITOUS_URL": "https://api.transitous.org",
+    "FRANKFURTER_URL": "https://api.frankfurter.dev",
   },
   // Limite de tentativas em /api/auth/*, /api/recuperacao/* e /api/convites/* (src/worker/index.ts), por IP.
   // namespace_id é um número escolhido para este app, único na conta Cloudflare.
@@ -119,6 +121,7 @@
         "ENCURTADOR_MAPS_URL": "https://maps.app.goo.gl",
         "GEOAPIFY_URL": "https://api-eu.geoapify.com",
         "TRANSITOUS_URL": "https://api.transitous.org",
+        "FRANKFURTER_URL": "https://api.frankfurter.dev",
       },
       // namespace_id diferente do da produção: com o mesmo, o contador seria dividido.
       "ratelimits": [

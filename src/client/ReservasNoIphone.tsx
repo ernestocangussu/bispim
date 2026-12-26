@@ -61,8 +61,8 @@ function Linha({ reserva: r }: { reserva: Reserva }) {
 }
 
 interface Props extends LeituraReservas {
-  /** A aba à vista. No Grupo, nada da lista aparece, mas ela e o que a pessoa escolheu nas outras continuam guardados. */
-  aba: 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+  /** A aba à vista. Em Gastos e no Grupo, nada daqui aparece, mas a lista e o que a pessoa escolheu continuam guardados. */
+  aba: 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
   viagem: Viagem;
   /** O que é só da leitura dos lugares; o resto é igual ao das reservas. */
   leituraDosLugares: Pick<LeituraReservas, 'ref' | 'aoLer'>;
@@ -225,7 +225,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   return (
     <>
       {/* Só a aba à vista existe na página: elas mostram as mesmas reservas e os mesmos lugares. */}
-      {aba !== 'grupo' && (
+      {aba !== 'grupo' && aba !== 'gastos' && (
         <section
           key={aba}
           ref={raiz}
