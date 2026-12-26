@@ -6,7 +6,7 @@ import { contrastesForaDaBarra } from './f16-contraste';
 import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
-// F10, C17: as quatro abas do iPhone com 393 px (iphone-pro) e 440 px (iphone-pro-max), com a letra em 100% e em 125%:
+// F10, C17 (cinco abas desde a F05): as abas do iPhone com 393 px (iphone-pro) e 440 px (iphone-pro-max), com a letra em 100% e em 125%:
 // nada cortado nem sobreposto, 44 px ou mais, e a barra não cobre o último lugar (C41 da F16).
 // PR 3b: os botões de ir ao /admin e voltar, até 599 px (C44) e nas mesmas larguras, letras e temas (C45). API simulada.
 
@@ -15,10 +15,10 @@ test.beforeEach(({ page: _ }, info) => {
   test.skip(info.project.name === 'desktop', 'a barra de abas é medida nas larguras do iPhone');
 });
 
-const ABAS = ['roteiro', 'reservas', 'lugares', 'grupo'] as const;
+const ABAS = ['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] as const;
 
 for (const letra of [100, 125])
-  test(`C17: letra em ${letra}%: as quatro abas inteiras, sem sobrepor, com 44 px ou mais, seja qual for a aberta`, async ({
+  test(`C17: letra em ${letra}%: as cinco abas inteiras, sem sobrepor, com 44 px ou mais, seja qual for a aberta`, async ({
     page,
   }, info) => {
     const { width, height } = page.viewportSize()!;

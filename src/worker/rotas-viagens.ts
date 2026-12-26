@@ -5,6 +5,7 @@ import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
 import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { registrarRotasGastos } from './rotas-gastos';
 import { registrarRotasLugares } from './rotas-lugares';
 import { registrarRotasOrdem } from './rotas-ordem';
 import { registrarRotasTrechos } from './rotas-trechos';
@@ -31,6 +32,7 @@ const STATUS = {
   sem_permissao: 403,
   datas_invalidas: 400,
   ha_outros_membros: 409,
+  ha_saldo_aberto: 409,
   criador_precisa_transferir: 409,
   limite_de_convites: 409,
   nao_e_membro_ativo: 409,
@@ -143,6 +145,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   registrarRotasLugares(rotas);
   registrarRotasOrdem(rotas);
   registrarRotasTrechos(rotas);
+  registrarRotasGastos(rotas);
 
   return rotas;
 }

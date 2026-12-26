@@ -148,7 +148,7 @@ const cheia = (m: MundoF10) => {
   }
 };
 
-test('C17/C41: Lugares fica entre Reservas e Grupo, com endereço próprio; cada aba mantém a rolagem, sem reler nada', async ({
+test('C17/C41: Lugares fica entre Reservas e Gastos, com endereço próprio; cada aba mantém a rolagem, sem reler nada', async ({
   page,
 }) => {
   const { m } = await abrirIphone(page, { mais: cheia });
@@ -156,6 +156,7 @@ test('C17/C41: Lugares fica entre Reservas e Grupo, com endereço próprio; cada
     'aba-roteiro',
     'aba-reservas',
     'aba-lugares',
+    'aba-gastos',
     'aba-grupo',
   ]);
   const ABAS = [

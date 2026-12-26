@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import type { Viagem } from './api';
 import { abrirNoLugar } from './guarda';
 import { FORMULARIO_DA_RESERVA, Reservas, type AcoesDoFormulario } from './Reservas';
-import { caminhoDaReserva, caminhoDaSecao, navegar } from './rota';
+import { caminhoDaReserva, caminhoDaSecao, navegar, type SecaoDoComputador } from './rota';
 import { RoteiroNoComputador } from './RoteiroNoComputador';
 import { SecaoLugares } from './SecaoLugares';
 import { useOrdem } from './useOrdem';
@@ -13,7 +13,7 @@ import { VisaoGeral } from './VisaoGeral';
 type Leitura = Pick<LeituraReservas, 'ref' | 'aoLer'>;
 
 interface Props extends Pick<LeituraReservas, 'conta' | 'aoPerderViagem'> {
-  secao: 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+  secao: SecaoDoComputador;
   viagem: Viagem;
   /** O nome da viagem, que na Visão geral fica sobre a capa. */
   titulo: RefObject<HTMLHeadingElement | null>;

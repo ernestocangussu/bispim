@@ -35,7 +35,13 @@ interface Props {
 
 const noop = () => {};
 
-const ICONE_DA_ABA = { roteiro: 'route', reservas: 'tickets', lugares: 'map-pin', grupo: 'users' } as const;
+const ICONE_DA_ABA = {
+  roteiro: 'route',
+  reservas: 'tickets',
+  lugares: 'map-pin',
+  gastos: 'wallet',
+  grupo: 'users',
+} as const;
 type Aba = keyof typeof ICONE_DA_ABA;
 
 /** Barra inferior do iPhone. O Roteiro é o endereço da viagem, sem aba. */
@@ -43,7 +49,7 @@ function Abas({ viagem, atual }: { viagem: string; atual: Aba }) {
   return (
     <nav aria-label={textos.viagem.abas} className="abas">
       <div className="vidro">
-        {(['roteiro', 'reservas', 'lugares', 'grupo'] as const).map((a) => (
+        {(['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] as const).map((a) => (
           <Link
             key={a}
             para={a === 'roteiro' ? caminhoDaViagem(viagem, false) : caminhoDaSecao(viagem, a, false)}

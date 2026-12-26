@@ -14,6 +14,7 @@ const CHAVE_FALSA = 'chave-falsa-aerodatabox-vitest';
 const ENCURTADOR_FALSO = 'http://encurtador.falso.test';
 const GEOAPIFY_FALSO = 'http://geoapify.falso.test';
 const TRANSITOUS_FALSO = 'http://transitous.falso.test';
+const FRANKFURTER_FALSO = 'http://frankfurter.falso.test';
 const REPOSITORIO_FALSO = 'https://repositorio.exemplo.test';
 
 function projeto(nome: string, rpId: string, origin: string) {
@@ -41,6 +42,8 @@ function projeto(nome: string, rpId: string, origin: string) {
             // Tempo de transporte (F12, PR 3b): nunca o Transitous real; os testes respondem por este endereço.
             TRANSITOUS_URL: TRANSITOUS_FALSO,
             REPOSITORIO_URL: REPOSITORIO_FALSO,
+            // Cotação dos gastos (F05): nunca a Frankfurter real; os testes respondem por este endereço.
+            FRANKFURTER_URL: FRANKFURTER_FALSO,
           },
         },
       }),

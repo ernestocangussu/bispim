@@ -4,16 +4,18 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
  * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
- * Visão geral; no iPhone, o Roteiro, que não tem outro endereço.
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `gastos` só existe no iPhone (F05).
  */
-export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'grupo';
+export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
+/** As que existem no `/admin`. */
+export type SecaoDoComputador = Exclude<Secao, 'gastos'>;
 
 export type Rota =
   | { tipo: 'inicio' }
   | { tipo: 'viagem'; id: string; secao: Exclude<Secao, 'roteiro'> }
   | { tipo: 'admin' }
   | { tipo: 'admin-nova' }
-  | { tipo: 'admin-viagem'; id: string; secao: Secao };
+  | { tipo: 'admin-viagem'; id: string; secao: SecaoDoComputador };
 
 /** Onde a pessoa está, mais a mensagem que a navegação deixou para a tela nova. */
 export interface Local {
@@ -35,8 +37,8 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies Secao[];
-const ABAS: readonly string[] = ['reservas', 'lugares', 'grupo'] satisfies Secao[];
+const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies SecaoDoComputador[];
+const ABAS: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
 
@@ -60,7 +62,11 @@ export function interpretar(caminho: string): Rota {
       if (partes.length === 1) return { tipo: 'admin' };
       if (partes[1] === 'nova' && partes.length === 2) return { tipo: 'admin-nova' };
       if (partes[1] === 'viagens' && (partes.length === 3 || (partes.length === 4 && SECOES.includes(partes[3]!)))) {
-        return { tipo: 'admin-viagem', id: decodeURIComponent(partes[2]!), secao: (partes[3] ?? 'geral') as Secao };
+        return {
+          tipo: 'admin-viagem',
+          id: decodeURIComponent(partes[2]!),
+          secao: (partes[3] ?? 'geral') as SecaoDoComputador,
+        };
       }
     }
   } catch {
