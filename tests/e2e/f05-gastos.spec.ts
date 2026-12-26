@@ -528,7 +528,7 @@ test.describe('G13: carregando, erro e vazia', () => {
     expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
   });
 
-  test('G13, P470: pedido preso por mais de 10 s que grava antes do descarte: a lista mostra o gasto sem tocar em nada', async ({
+  test('G13, P467: pedido preso por mais de 10 s que grava antes do descarte: a lista mostra o gasto sem tocar em nada', async ({
     page,
   }) => {
     const { m, g } = await abrirGastos(page);

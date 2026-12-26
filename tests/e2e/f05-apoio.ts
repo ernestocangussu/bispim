@@ -4,7 +4,7 @@ import { ERRO_404, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apo
 import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect } from './helpers';
 
-// F05, PR 1, telas: a API de gastos simulada com estado, por cima da da F10. Segue a seção Interface da spec, sem usar o
+// F05, telas: a API de gastos e de acertos simulada com estado, por cima da da F10. Segue a seção Interface da spec, sem usar o
 // código do app; f05-contrato.passkey.spec.ts a compara com o servidor de verdade. Pessoas, valores e taxas inventados.
 
 export type Moeda = 'GBP' | 'EUR' | 'BRL';
@@ -26,6 +26,18 @@ export interface GastoSim {
   partes: Record<string, number>;
   excluido: { por: string; em: number } | null;
 }
+export interface AcertoSim {
+  id: string;
+  viagemId: string;
+  de: string;
+  para: string;
+  moeda: Moeda;
+  valor: number;
+  dia: string;
+  criadoPor: string;
+  criadoEm: number;
+  cancelado: { por: string; em: number } | null;
+}
 interface CotacaoSim {
   gbpE6: number;
   brlE6: number;
@@ -44,12 +56,25 @@ interface Corpo {
   informado: boolean;
 }
 
+interface CorpoAcerto {
+  id: string;
+  de: string;
+  para: string;
+  valor: number;
+  dividaVista: number;
+  moedaVista: Moeda;
+}
+
 const erro = (status: number, codigo: string, mais: object = {}): Resp => ({ status, json: { erro: codigo, ...mais } });
 const MOEDAS = ['GBP', 'EUR', 'BRL'];
+const VALOR_MAX = 99_999_999;
+const ACERTOS_MAX = 200;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Os gastos de um mundo simulado. `simularGastos` o liga às rotas. */
 export class Gastos {
   lista: GastoSim[] = [];
+  acertos: AcertoSim[] = [];
   /** Cotação por dia; dia que não está aqui responde 503. */
   cotacoes: Record<string, CotacaoSim> = {};
   private relogio = Date.parse('2027-06-01T12:00:00Z');
@@ -87,6 +112,44 @@ export class Gastos {
   excluir(id: string, por: string): void {
     this.porId(id)!.excluido = { por, em: (this.relogio += 1000) };
   }
+  /** Põe um acerto pronto. Padrão: a Bia enviou £5,00 à Ana. */
+  porAcerto(v: ViagemSim, o: Partial<AcertoSim> & { id: string }): AcertoSim {
+    const a: AcertoSim = {
+      ...{ viagemId: v.id, de: 'bia', para: 'ana', moeda: 'GBP', valor: 500, dia: J(15), criadoPor: 'bia' },
+      criadoEm: (this.relogio += 1000),
+      cancelado: null,
+      ...o,
+    };
+    this.acertos.push(a);
+    return a;
+  }
+  acertoPorId(id: string): AcertoSim | undefined {
+    return this.acertos.find((a) => a.id === id);
+  }
+  desfazer(id: string, por: string): void {
+    this.acertoPorId(id)!.cancelado ??= { por, em: (this.relogio += 1000) };
+  }
+  /** Quanto `de` deve a `para` agora. */
+  divida(viagem: string, de: string, para: string): number {
+    let d = 0;
+    for (const g of this.lista.filter((g) => g.viagemId === viagem && !g.excluido)) {
+      if (g.pagador === para) d += g.partes[de] ?? 0;
+      if (g.pagador === de) d -= g.partes[para] ?? 0;
+    }
+    for (const a of this.acertos.filter((a) => a.viagemId === viagem && !a.cancelado)) {
+      if (a.de === de && a.para === para) d -= a.valor;
+      if (a.de === para && a.para === de) d += a.valor;
+    }
+    return d;
+  }
+  /** Quem é ou já foi da viagem: ativo, ou em algum gasto ou acerto dela. */
+  private participou(v: ViagemSim, id: string): boolean {
+    return (
+      v.ativos.includes(id) ||
+      this.lista.some((g) => g.viagemId === v.id && this.visivel(g, id)) ||
+      this.acertos.some((a) => a.viagemId === v.id && this.doPar(a, id))
+    );
+  }
   private repartir(total: number, pessoas: string[]): Record<string, number> {
     const [base, sobra] = [Math.floor(total / pessoas.length), total % pessoas.length];
     return Object.fromEntries([...pessoas].sort().map((p, i) => [p, base + (i < sobra ? 1 : 0)]));
@@ -94,10 +157,15 @@ export class Gastos {
   private readonly soMeu = (g: Pick<GastoSim, 'pagador' | 'partes'>) =>
     Object.keys(g.partes).every((p) => p === g.pagador);
   moeda(viagem: string): Moeda | null {
-    return this.lista.find((g) => g.viagemId === viagem && !g.excluido && !this.soMeu(g))?.moedaTotal ?? null;
+    return (
+      this.lista.find((g) => g.viagemId === viagem && !g.excluido && !this.soMeu(g))?.moedaTotal ??
+      this.acertos.find((a) => a.viagemId === viagem && !a.cancelado)?.moeda ??
+      null
+    );
   }
   private visivel = (g: GastoSim, eu: string) => g.pagador === eu || eu in g.partes;
-  private json(g: GastoSim) {
+  private doPar = (a: AcertoSim, eu: string) => a.de === eu || a.para === eu;
+  private json<T extends GastoSim | AcertoSim>(g: T): Omit<T, 'viagemId'> {
     const { viagemId: _, ...resto } = g;
     return resto;
   }
@@ -113,19 +181,43 @@ export class Gastos {
       const c = this.cotacoes[dia];
       return c ? { status: 200, json: c } : erro(503, 'sem_cotacao');
     }
+    if (sub === 'contas') {
+      const outro = alvo!;
+      if (metodo !== 'GET' || eu !== v.criadorId || outro === eu || !v.ativos.includes(outro)) return ERRO_404;
+      const outros = [...this.m.pessoas.keys()].filter((p) => p !== eu && p !== outro);
+      return { status: 200, json: { abertasComOutros: outros.some((p) => this.divida(v.id, outro, p) !== 0) } };
+    }
+    if (sub === 'acertos') {
+      if (metodo === 'POST' && !alvo) return this.acertar(v, eu, corpo as CorpoAcerto);
+      const a = this.acertoPorId(alvo ?? '');
+      if (metodo !== 'DELETE' || !a || a.viagemId !== v.id || !this.doPar(a, eu)) return ERRO_404;
+      this.desfazer(a.id, eu);
+      return { status: 204 };
+    }
     if (metodo === 'GET' && !alvo) {
+      const acertos = this.acertos
+        .filter((a) => a.viagemId === v.id && this.doPar(a, eu))
+        .sort((a, b) => b.criadoEm - a.criadoEm);
       const gastos = this.lista
         .filter((g) => g.viagemId === v.id && this.visivel(g, eu))
         .sort((a, b) => b.dia.localeCompare(a.dia) || b.criadoEm - a.criadoEm);
-      const noGasto = new Set(gastos.flatMap((g) => [g.pagador, ...Object.keys(g.partes)]));
-      const pessoas = [...new Set([...v.ativos, ...[...noGasto].filter((p) => !v.ativos.includes(p))])].map((id) => ({
+      const citados = [
+        ...gastos.flatMap((g) => [g.pagador, ...Object.keys(g.partes)]),
+        ...acertos.flatMap((a) => [a.de, a.para]),
+      ];
+      const pessoas = [...new Set([...v.ativos, ...citados.filter((p) => !v.ativos.includes(p))])].map((id) => ({
         id,
         nome: this.m.pessoas.get(id)!.nome,
         ativo: v.ativos.includes(id),
       }));
       return {
         status: 200,
-        json: { moeda: this.moeda(v.id), pessoas, gastos: gastos.map((g) => this.json(g)), acertos: [] },
+        json: {
+          moeda: this.moeda(v.id),
+          pessoas,
+          gastos: gastos.map((g) => this.json(g)),
+          acertos: acertos.map((a) => this.json(a)),
+        },
       };
     }
     if (metodo === 'DELETE' && alvo) {
@@ -139,6 +231,31 @@ export class Gastos {
     }
     if (metodo !== 'POST' || alvo) return ERRO_404;
     return this.lancar(v, eu, corpo as Corpo);
+  }
+
+  private acertar(v: ViagemSim, eu: string, c: CorpoAcerto): Resp {
+    if (typeof c !== 'object' || c === null || !UUID.test(c.id) || !MOEDAS.includes(c.moedaVista))
+      return erro(400, 'corpo_invalido');
+    if (!Number.isInteger(c.valor) || c.valor < 1 || c.valor > VALOR_MAX) return erro(400, 'valor_invalido');
+    if (!Number.isInteger(c.dividaVista) || c.dividaVista < 1) return erro(400, 'valor_invalido');
+    const { id, de, para, valor } = c;
+    if ((de !== eu && para !== eu) || de === para) return ERRO_404;
+    const ja = this.acertoPorId(id);
+    if (ja) {
+      if (ja.viagemId === v.id && ja.de === de && ja.para === para && ja.valor === valor)
+        return { status: 200, json: { acerto: this.json(ja) } };
+      return erro(409, 'acerto_ja_salvo', this.doPar(ja, eu) ? { acerto: this.json(ja) } : {});
+    }
+    if (!this.participou(v, de === eu ? para : de)) return ERRO_404;
+    const [divida, moeda] = [this.divida(v.id, de, para), this.moeda(v.id)];
+    if (divida !== c.dividaVista || moeda !== c.moedaVista) return erro(409, 'saldo_mudou', { divida, moeda });
+    if (this.acertos.filter((a) => a.viagemId === v.id).length >= ACERTOS_MAX) return erro(409, 'limite_de_acertos');
+    const agora = Date.now();
+    const a = this.porAcerto(v, {
+      ...{ id, de, para, moeda, valor, criadoPor: eu, criadoEm: agora },
+      dia: new Date(agora).toISOString().slice(0, 10),
+    });
+    return { status: 201, json: { acerto: this.json(a) } };
   }
 
   private lancar(v: ViagemSim, eu: string, c: Corpo): Resp {
@@ -188,12 +305,15 @@ export class Gastos {
   }
 }
 
-const ROTA = /^\/api\/viagens\/([^/]+)\/(gastos|cotacao)(?:\/([^/]+))?$/;
+const ROTA = /^\/api\/viagens\/([^/]+)\/(gastos|cotacao|acertos)(?:\/([^/]+))?$/;
+const ROTA_CONTAS = /^\/api\/viagens\/([^/]+)\/membros\/([^/]+)\/contas$/;
 /** Liga os gastos à API simulada. */
 export function simularGastos(m: MundoF10): Gastos {
   const g = new Gastos(m);
   const antes = m.responder.bind(m);
   m.responder = (metodo, caminho, corpo, req) => {
+    const c = ROTA_CONTAS.exec(caminho);
+    if (c) return g.responder(metodo, c[1]!, 'contas', c[2], corpo, '');
     const r = ROTA.exec(caminho);
     if (!r) return antes(metodo, caminho, corpo, req);
     return g.responder(metodo, r[1]!, r[2]!, r[3], corpo, req ? new URL(req.url()).search : '');
@@ -206,6 +326,9 @@ export const LER_GASTOS = /^GET \/api\/viagens\/[^/]+\/gastos$/;
 export const LANCAR = /^POST \/api\/viagens\/[^/]+\/gastos$/;
 export const EXCLUIR_GASTO = /^DELETE \/api\/viagens\/[^/]+\/gastos\/[^/]+$/;
 export const LER_COTACAO = /^GET \/api\/viagens\/[^/]+\/cotacao$/;
+export const MARCAR = /^POST \/api\/viagens\/[^/]+\/acertos$/;
+export const DESFAZER = /^DELETE \/api\/viagens\/[^/]+\/acertos\/[^/]+$/;
+export const LER_CONTAS = /^GET \/api\/viagens\/[^/]+\/membros\/[^/]+\/contas$/;
 
 // ---------- Tela ----------
 export const GASTOS = '/viagens/v1/gastos';

@@ -4,7 +4,8 @@ import type { Page, Request } from '@playwright/test';
 import { Gastos, simularGastos } from './f05-apoio';
 import { MundoF10 } from './f10-apoio';
 import { esperarLeitura } from './f16-navegar';
-import { autenticadorVirtual, contextoNovo, criarConta, expect, nomeUnico, TEM_BANCO, test } from './helpers';
+import { contas, NOMES, type Quem } from './f05-contrato-apoio';
+import { expect, TEM_BANCO, test } from './helpers';
 
 // F05, PR 1: a tela contra o servidor de verdade (wrangler dev) e o simulado dos testes de tela (f05-apoio.ts) contra o
 // mesmo servidor: os mesmos pedidos, com a mesma resposta. O câmbio é um servidor falso na 8794 (FRANKFURTER_URL), aberto
@@ -32,48 +33,6 @@ test.afterAll(async () => {
   cambio.closeAllConnections();
   await new Promise<void>((ok) => cambio.close(() => ok()));
 });
-
-const buscar = (page: Page, conta: string | null, metodo: string, caminho: string, corpo?: unknown) =>
-  page.evaluate(
-    async ({ conta, metodo, caminho, corpo }) => {
-      const r = await fetch(caminho, {
-        method: metodo,
-        headers: { ...(conta ? { 'X-Conta': conta } : {}), ...(corpo ? { 'content-type': 'application/json' } : {}) },
-        body: corpo,
-      });
-      const t = await r.text();
-      return { status: r.status, corpo: t ? (JSON.parse(t) as unknown) : null };
-    },
-    { conta, metodo, caminho, corpo: corpo === undefined ? null : JSON.stringify(corpo) },
-  );
-
-const NOMES = ['Ana', 'Beto', 'Caio'] as const;
-type Quem = (typeof NOMES)[number];
-/** Três contas; a Ana cria a viagem, e o Beto entra. O Caio fica de fora. */
-async function contas(browser: Parameters<typeof contextoNovo>[0]) {
-  const paginas = {} as Record<Quem, Page>;
-  const ids = {} as Record<Quem, string>;
-  const nomes = {} as Record<Quem, string>;
-  for (const quem of NOMES) {
-    const { page } = await contextoNovo(browser);
-    await page.setViewportSize({ width: 393, height: 852 });
-    await autenticadorVirtual(page);
-    await page.goto('/');
-    nomes[quem] = nomeUnico(quem);
-    await criarConta(page, nomes[quem]);
-    ids[quem] = ((await buscar(page, null, 'GET', '/api/me')).corpo as { id: string }).id;
-    paginas[quem] = page;
-  }
-  const pedir = (quem: Quem, metodo: string, caminho: string, corpo?: unknown) =>
-    buscar(paginas[quem], ids[quem], metodo, caminho, corpo);
-  const hoje = new Date().toISOString().slice(0, 10);
-  const criada = await pedir('Ana', 'POST', '/api/viagens', { nome: 'Praia', dataInicio: hoje, dataFim: hoje });
-  const viagem = (criada.corpo as { id: string }).id;
-  const convite = await pedir('Ana', 'POST', `/api/viagens/${viagem}/convites`);
-  const token = new URL((convite.corpo as { link: string }).link).searchParams.get('convite');
-  expect((await pedir('Beto', 'POST', '/api/convites/aceitar', { token })).status).toBe(200);
-  return { paginas, ids, nomes, pedir, viagem };
-}
 
 test('G1, G2, G8 e G9: na tela, com o servidor de verdade: €50,00 vira £41,86, o outro envolvido vê, e quem lançou exclui', async ({
   browser,
