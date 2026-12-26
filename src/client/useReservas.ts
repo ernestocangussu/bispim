@@ -83,6 +83,16 @@ export function useParteDaViagem<T>(
     }
   }, [listar, conta, viagemId, vivo, aoLer]);
 
+  /** Põe na lista o que uma escrita acabou de gravar, sem esperar a releitura. Peça a releitura logo em seguida. */
+  const ajustar = useCallback(
+    (mudar: (lista: T) => T) => {
+      if (!vivo.current || ultimaLida.current === null) return;
+      ultimaLida.current = mudar(ultimaLida.current);
+      setLista(ultimaLida.current);
+    },
+    [vivo],
+  );
+
   // Relê quando os membros ou os papéis mudam: "saiu da viagem" e quem pode editar dependem deles (P112).
   const chaveMembros = membros.map((m) => `${m.id}:${m.papel}`).join(' ');
   useEffect(() => {
@@ -132,7 +142,18 @@ export function useParteDaViagem<T>(
   // A primeira leitura só sai depois do primeiro desenho.
   const lendoAgora = lendo > 0 || (lista === null && !falhou);
 
-  return { lista, ultimaLida, falhou, desatualizada, lendo: lendoAgora, setDesatualizada, carregar, reler, aoPerder };
+  return {
+    lista,
+    ultimaLida,
+    falhou,
+    desatualizada,
+    lendo: lendoAgora,
+    setDesatualizada,
+    carregar,
+    reler,
+    ajustar,
+    aoPerder,
+  };
 }
 
 /** As reservas, iguais no iPhone e no computador. */

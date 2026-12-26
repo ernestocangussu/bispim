@@ -49,6 +49,8 @@ interface Props {
   ocupado: boolean;
   /** Passaram os 10 s do salvamento: a pessoa já pode fechar. */
   liberado: boolean;
+  /** Um aviso só desta folha, enquanto o salvamento não termina. */
+  espera: string | null;
   aoSalvar: (novo: NovoGasto, responder: (fim: FimDoGasto) => void) => Promise<void>;
   aoFechar: () => void;
   aoLimparErro: () => void;
@@ -97,6 +99,7 @@ export function DialogoGasto({
   dados,
   ocupado,
   liberado,
+  espera,
   aoSalvar,
   aoFechar,
   aoLimparErro,
@@ -286,6 +289,7 @@ export function DialogoGasto({
       pergunta={mudou}
       travada={salvando}
       foraFecha={false}
+      espera={espera}
       aoFechar={() => antesDeDescartar(aoFechar, PARTE)}
       pe={
         <div className="pe-do-gasto">

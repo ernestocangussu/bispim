@@ -3,6 +3,7 @@
 import { CONVITE_VALIDADE_MS } from '../shared/convite';
 import { CONVITES_PENDENTES_MAX, VIAGENS_MAX, type Papel } from '../shared/viagem';
 import { AGORA, apagarConvitesSemDireito, hashToken, PENDENTE } from './convite';
+import { temParAberto } from './saldos';
 
 export type Recusa =
   | 'nao_encontrado'
@@ -144,16 +145,10 @@ export async function editarViagem(
 }
 
 /**
- * A pessoa ?2 deve a alguém da viagem ?1, ou tem a receber (F05). Só os pares dela, que ela vê e pode resolver: com os dos
- * outros, a viagem ficaria presa para sempre se duas pessoas que saíram se devessem. É por par, e não pela soma: numa dívida
- * em círculo, a soma de cada um é zero.
+ * Quem pede deve a alguém da viagem, ou tem a receber (F05). Só os pares dele, que ele vê e pode resolver: com os dos
+ * outros, a viagem ficaria presa para sempre se duas pessoas que saíram se devessem.
  */
-const TENHO_SALDO = `EXISTS (
-  SELECT 1 FROM (
-    SELECT iif(g.pagador_id = ?2, p.user_id, g.pagador_id) AS outro, iif(g.pagador_id = ?2, p.valor, -p.valor) AS valor
-    FROM gasto g JOIN gasto_parte p ON p.gasto_id = g.id AND p.user_id <> g.pagador_id
-    WHERE g.viagem_id = ?1 AND g.excluido_em IS NULL AND ?2 IN (g.pagador_id, p.user_id)
-  ) GROUP BY outro HAVING sum(valor) <> 0)`;
+const TENHO_SALDO = temParAberto('?2');
 
 /**
  * Exclui a viagem e devolve as chaves no KV dos anexos que saíram com ela (para apagar depois da resposta).
@@ -168,7 +163,7 @@ export async function excluirViagem(
   const [leitura, anexos, apagou] = await db.batch([
     lerAcesso(db, viagemId, userId, `${ATIVOS} AS ativos`),
     db.prepare(`SELECT chave FROM anexo WHERE viagem_id = ?1 AND ${pode}`).bind(viagemId, userId),
-    // Membros, convites, reservas, anexos e gastos saem junto (FK em cascata).
+    // Membros, convites, reservas, anexos, gastos e pagamentos saem junto (FK em cascata).
     db.prepare(`DELETE FROM viagem WHERE id = ?1 AND ${pode}`).bind(viagemId, userId),
   ]);
   const acesso = primeira<Acesso & { ativos: number }>(leitura);

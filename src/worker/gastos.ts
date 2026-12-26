@@ -3,6 +3,7 @@
 // batch só explicam a recusa.
 import { converter, GASTOS_POR_VIAGEM_MAX, repartir, soDeQuemPagou, valorAceito } from '../shared/gasto';
 import type { Acerto, Gasto, Moeda } from '../shared/gasto';
+import { acertoDa, LINHA_DE_ACERTO, VEJO_ACERTO, type LinhaDeAcerto } from './acertos';
 import { AGORA } from './convite';
 import { cotacaoGravada } from './cotacao';
 import { ATIVO, comando } from './reservas';
@@ -19,8 +20,12 @@ const POSSO_MUDAR = `?2 IN (g.criado_por, g.pagador_id)`;
 /** Há gasto dividido valendo: alguém deve, ou deveu, a quem pagou. */
 const HA_DIVIDIDO = `EXISTS (SELECT 1 FROM gasto g JOIN gasto_parte p ON p.gasto_id = g.id AND p.user_id <> g.pagador_id
   WHERE g.viagem_id = ?1 AND g.excluido_em IS NULL)`;
-/** A moeda em que o grupo divide; nula enquanto dá para escolher, mesmo que `moeda_gastos` guarde a de um gasto excluído. */
-const MOEDA_DO_GRUPO = `(SELECT moeda_gastos FROM viagem WHERE id = ?1 AND ${HA_DIVIDIDO})`;
+const HA_ACERTO = `EXISTS (SELECT 1 FROM acerto WHERE viagem_id = ?1 AND cancelado_em IS NULL)`;
+/**
+ * A moeda em que o grupo divide, travada enquanto houver gasto dividido ou acerto valendo; nula enquanto dá para escolher,
+ * mesmo que `moeda_gastos` guarde a de um gasto excluído.
+ */
+const MOEDA_DO_GRUPO = `(SELECT moeda_gastos FROM viagem WHERE id = ?1 AND (${HA_DIVIDIDO} OR ${HA_ACERTO}))`;
 const QUANTOS = `(SELECT count(*) FROM gasto WHERE viagem_id = ?1 AND excluido_em IS NULL)`;
 
 interface Linha extends Omit<Gasto, 'informado' | 'partes' | 'excluido'> {
@@ -53,28 +58,32 @@ export async function souMembro(db: D1Database, viagemId: string, userId: string
 export interface GastosDaViagem {
   /** null: o próximo gasto dividido escolhe. */
   moeda: Moeda | null;
-  /** Os membros ativos e quem já saiu, se aparece num gasto que a pessoa vê. */
+  /** Os membros ativos e quem já saiu, se aparece num gasto ou num acerto que a pessoa vê. */
   pessoas: { id: string; nome: string; ativo: boolean }[];
   /** Só os da pessoa, do mais novo ao mais antigo, com os excluídos. */
   gastos: Gasto[];
+  /** Só os da pessoa, do mais novo ao mais antigo, com os desfeitos. */
   acertos: Acerto[];
 }
 
 /** null se a pessoa não é membro ativo. */
 export async function listarGastos(db: D1Database, viagemId: string, userId: string): Promise<GastosDaViagem | null> {
   const valores = [viagemId, userId];
-  const [acesso, pessoas, gastos] = await db.batch([
+  const [acesso, pessoas, gastos, acertos] = await db.batch([
     comando(db, `SELECT ${MOEDA_DO_GRUPO} AS moeda FROM ${ACESSO}`, valores),
     comando(
       db,
       `SELECT u.id, u.name AS nome, m.saiu_em IS NULL AS ativo FROM membro m JOIN "user" u ON u.id = m.user_id
-       WHERE m.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO}) AND (m.saiu_em IS NULL OR EXISTS (
+       WHERE m.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO}) AND (m.saiu_em IS NULL
+         OR EXISTS (SELECT 1 FROM acerto a WHERE ${VEJO_ACERTO} AND m.user_id IN (a.de, a.para))
+         OR EXISTS (
          SELECT 1 FROM gasto g WHERE ${VEJO} AND (m.user_id IN (g.pagador_id, g.criado_por, g.excluido_por)
            OR EXISTS (SELECT 1 FROM gasto_parte p WHERE p.gasto_id = g.id AND p.user_id = m.user_id))))
        ORDER BY m.entrou_em, m.user_id`,
       valores,
     ),
     comando(db, `${LINHA} ORDER BY g.dia DESC, g.criado_em DESC, g.id DESC`, valores),
+    comando(db, `${LINHA_DE_ACERTO} ORDER BY a.criado_em DESC, a.id DESC`, valores),
   ]);
   const eu = primeira<{ moeda: Moeda | null }>(acesso);
   if (!eu) return null;
@@ -85,7 +94,7 @@ export async function listarGastos(db: D1Database, viagemId: string, userId: str
       ativo: !!p.ativo,
     })),
     gastos: (gastos?.results as unknown as Linha[]).map(gastoDa),
-    acertos: [],
+    acertos: (acertos?.results as unknown as LinhaDeAcerto[]).map(acertoDa),
   };
 }
 

@@ -4,6 +4,9 @@
 const emLista = (itens: string[]) =>
   itens.length < 2 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`;
 
+/** Uma frase de saldo no meio de outra: "Você deve…" vira "você deve…"; o nome de alguém continua como é. */
+const noMeio = (saldo: string) => saldo.replace(/^(Você|Tudo) /, (inicio) => inicio.toLocaleLowerCase('pt-BR'));
+
 export const textos = {
   app: {
     titulo: 'Bispim',
@@ -169,6 +172,9 @@ export const textos = {
     total_mudou: 'O valor convertido mudou. Confira o novo e salve de novo.',
     moeda_do_grupo_mudou: 'O grupo já divide em outra moeda. Confira e salve de novo.',
     gasto_mudou: 'Este gasto mudou desde que você abriu. Nada foi excluído: confira e tente de novo.',
+    saldo_mudou: 'O saldo mudou, e nada foi gravado. Confira e marque de novo.',
+    acerto_ja_salvo: 'Este pagamento já tinha sido marcado, com outros dados.',
+    limite_de_acertos: 'Não dá para marcar mais pagamentos nesta viagem: ela chegou ao limite do app.',
     limite_de_reservas: 'A viagem já tem o máximo de 300 reservas.',
     limite_de_anexos: 'Limite de arquivos atingido: até 10 por reserva e 300 por viagem.',
     espaco_da_viagem: 'Os arquivos desta viagem já ocupam o máximo de 200 MB. Apague algum para enviar outro.',
@@ -779,6 +785,60 @@ export const textos = {
       `${feito} Não foi possível atualizar os gastos: toque em Carregar gastos de novo.`,
     // Os nomes do que se salvava, no aviso a quem saiu da tela.
     oGasto: (descricao: string) => `gasto ${descricao}`,
+    semRespostaConferindo: 'Sem resposta. Conferindo…',
+    // Quem deve a quem, e os pagamentos entre duas pessoas.
+    contas: 'Quem deve a quem',
+    voceDeve: (valor: string, nome: string) => `Você deve ${valor} a ${nome}`,
+    deveAVoce: (nome: string, valor: string) => `${nome} deve ${valor} a você`,
+    tudoCerto: 'Tudo certo',
+    tudoCertoCom: (nome: string) => `Tudo certo com ${nome}`,
+    par: {
+      titulo: (nome: string) => `Você e ${nome}`,
+      formam: 'O que forma este valor',
+      suaParte: 'sua parte',
+      parteDe: (nome: string) => `parte de ${nome}`,
+      menos: (valor: string) => `−${valor}`,
+    },
+    pagamento: {
+      marcar: 'Marcar como pago',
+      botaoMarcar: 'Marcar',
+      a: (nome: string) => `Pagamento a ${nome}`,
+      de: (nome: string) => `Pagamento de ${nome}`,
+      valor: (moeda: string) => `Quanto foi pago, em ${moeda.toLocaleLowerCase('pt-BR')}`,
+      soRegistra: 'O app só registra: o dinheiro vai por fora.',
+      onde: 'no pagamento',
+      confirmar: (valor: string) => `Marcar ${valor} como pago?`,
+      vocePagou: (valor: string, nome: string) => `Você pagou ${valor} a ${nome}.`,
+      pagouAVoce: (nome: string, valor: string) => `${nome} pagou ${valor} a você.`,
+      depois: (saldo: string) => `Depois disto, ${noMeio(saldo)}.`,
+      marcado: 'Pagamento marcado.',
+      marcadoEDesfeito: (nome: string) => `O pagamento foi marcado, e ${nome} já o desfez. Ele não conta mais.`,
+      marcadoPor: (nome: string) => `Marcado por ${nome}`,
+      marcadoPorVoce: 'Marcado por você',
+      saldoMudou: (saldo: string) => `O saldo mudou, e nada foi gravado. Agora, ${noMeio(saldo)}.`,
+      jaMarcado: (valor: string) =>
+        `O primeiro envio tinha chegado: o pagamento gravado é de ${valor}. O novo valor não foi gravado.`,
+      semResposta:
+        'Sem resposta do servidor. A lista foi atualizada, e o pagamento não está nela: marque de novo. Ele não entra duas vezes.',
+      desfazer: 'Desfazer pagamento',
+      botaoDesfazer: 'Desfazer',
+      confirmarDesfazer: (valor: string) => `Desfazer o pagamento de ${valor}?`,
+      efeitoDesfazer: 'O valor volta para as contas de vocês dois. O pagamento fica na lista, riscado, com o seu nome.',
+      desfeito: 'Pagamento desfeito.',
+      desfeitoPor: (nome: string) => `Desfeito por ${nome}`,
+      desfeitoPorVoce: 'Desfeito por você',
+      naoExiste: 'Este pagamento não está mais disponível para você.',
+      oPagamento: (valor: string) => `pagamento de ${valor}`,
+    },
+    // Na confirmação de remover alguém da viagem, ou de sair dela.
+    aoSair: {
+      conferindo: 'Conferindo as contas dos gastos…',
+      naoConferiu: 'Não deu para conferir as contas dos gastos.',
+      abertas: (saldos: string[]) => `Há contas abertas: ${emLista(saldos.map(noMeio))}.`,
+      comOutros: (nome: string) => `${nome} tem contas abertas com outras pessoas da viagem.`,
+      depoisDeRemover: 'Depois, você ainda pode marcar o pagamento em Gastos.',
+      depoisDeSair: 'Depois de sair, você não vê mais os gastos. Quem fica ainda pode marcar o pagamento.',
+    },
     form: {
       valor: 'Valor',
       moeda: 'Moeda',

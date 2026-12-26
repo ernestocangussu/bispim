@@ -21,6 +21,7 @@ import {
 } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { Capa } from './Capa';
+import { ContasAoSair } from './ContasAoSair';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
@@ -596,14 +597,17 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           titulo={textos.viagem.confirmarRemover(p.membro.nome)}
           texto={textos.viagem.efeitoRemover(p.membro.nome)}
           extra={
-            n > 0 && (
-              <div className="pilha-curta">
-                <p data-testid="convites-pendentes">{textos.viagem.pendentes(n)}</p>
-                <Botao tipo="suave" data-testid="cancelar-convites" ocupado={ocupado} onClick={cancelarTodos}>
-                  {textos.viagem.cancelarTodos}
-                </Botao>
-              </div>
-            )
+            <>
+              <ContasAoSair conta={conta} viagemId={id} alvo={p.membro} />
+              {n > 0 && (
+                <div className="pilha-curta">
+                  <p data-testid="convites-pendentes">{textos.viagem.pendentes(n)}</p>
+                  <Botao tipo="suave" data-testid="cancelar-convites" ocupado={ocupado} onClick={cancelarTodos}>
+                    {textos.viagem.cancelarTodos}
+                  </Botao>
+                </div>
+              )}
+            </>
           }
           rotulo={textos.viagem.botaoRemover}
           ocupado={ocupado}
@@ -630,6 +634,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         <Confirmacao
           titulo={textos.viagem.confirmarSair}
           texto={textos.viagem.efeitoSair}
+          extra={<ContasAoSair conta={conta} viagemId={id} alvo={null} />}
           rotulo={textos.viagem.botaoSair}
           ocupado={ocupado}
           aoConfirmar={sair}

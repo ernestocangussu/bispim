@@ -1,7 +1,8 @@
 // O que a tela de Gastos mostra (F05): ler e escrever valores, agrupar por dia e dizer quem vê.
-import { soDeQuemPagou, VALOR_MAX, type Gasto, type Moeda } from '../shared/gasto';
+import { saldosPorPar, soDeQuemPagou, VALOR_MAX, type Acerto, type Gasto, type Moeda } from '../shared/gasto';
 import { textos } from '../shared/textos';
-import { diaPorExtenso, diaPorExtensoComAno } from './datas';
+import type { GastosDaViagem } from './api';
+import { diaPorExtenso, diaPorExtensoComAno, hojeLocal } from './datas';
 
 const t = textos.gastos;
 
@@ -23,6 +24,9 @@ export const passaDoMaximo = (texto: string): boolean =>
   /^[1-9][\d.,]*$/.test(texto.trim()) && texto.replace(/[.,]\d{1,2}\s*$/, '').replace(/\D/g, '').length > 6;
 
 const formato = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** 4186 → "41,86", como a pessoa digitaria. */
+export const valorNoCampo = (valor: number): string => formato.format(valor / 100);
 
 /** 4186 em libras → "£41,86". */
 export const dinheiro = (valor: number, moeda: Moeda): string => `${t.simbolos[moeda]}${formato.format(valor / 100)}`;
@@ -48,14 +52,87 @@ export const diaEMes = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice
 export const tituloDoDiaDeGasto = (dia: string, hoje: string): string =>
   dia.slice(0, 4) === hoje.slice(0, 4) ? diaPorExtenso(dia) : diaPorExtensoComAno(dia);
 
-/** Os que valem, por dia, na ordem em que vieram (do mais novo ao mais antigo), e os excluídos à parte. */
-export function separarGastos(gastos: Gasto[]): { dias: { dia: string; gastos: Gasto[] }[]; excluidos: Gasto[] } {
-  const dias = new Map<string, Gasto[]>();
-  for (const g of gastos) if (!g.excluido) dias.set(g.dia, [...(dias.get(g.dia) ?? []), g]);
+/** Uma linha da lista: um gasto, ou um pagamento entre duas pessoas. */
+export type Lancamento = { gasto: Gasto; acerto?: never } | { acerto: Acerto; gasto?: never };
+
+const criadoEm = (l: Lancamento) => (l.gasto ?? l.acerto).criadoEm;
+
+/**
+ * Os gastos que valem e os pagamentos, com os desfeitos, por dia, do mais novo ao mais antigo; e os gastos excluídos à
+ * parte. O dia do pagamento é o de quando foi marcado, no fuso do aparelho.
+ */
+export function separarGastos({ gastos, acertos }: Pick<GastosDaViagem, 'gastos' | 'acertos'>): {
+  dias: { dia: string; lancamentos: Lancamento[] }[];
+  excluidos: Gasto[];
+} {
+  const dias = new Map<string, Lancamento[]>();
+  const por = (dia: string, l: Lancamento) => dias.set(dia, [...(dias.get(dia) ?? []), l]);
+  for (const gasto of gastos) if (!gasto.excluido) por(gasto.dia, { gasto });
+  for (const acerto of acertos) por(hojeLocal(acerto.criadoEm), { acerto });
   return {
-    dias: [...dias].map(([dia, doDia]) => ({ dia, gastos: doDia })),
+    dias: [...dias]
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([dia, doDia]) => ({ dia, lancamentos: doDia.sort((a, b) => criadoEm(b) - criadoEm(a)) })),
     excluidos: gastos.filter((g) => g.excluido),
   };
+}
+
+// ---- O que acabou de ser gravado, antes da releitura ----
+
+export function comGasto(lista: GastosDaViagem, novo: Gasto): GastosDaViagem {
+  const dividido = !soDeQuemPagou(novo.pagador, Object.keys(novo.partes));
+  return {
+    ...lista,
+    moeda: dividido && !novo.excluido ? novo.moedaTotal : lista.moeda,
+    gastos: [novo, ...lista.gastos.filter((g) => g.id !== novo.id)].sort(
+      (a, b) => b.dia.localeCompare(a.dia) || b.criadoEm - a.criadoEm,
+    ),
+  };
+}
+
+export const comAcerto = (lista: GastosDaViagem, novo: Acerto): GastosDaViagem => ({
+  ...lista,
+  acertos: [novo, ...lista.acertos.filter((a) => a.id !== novo.id)].sort((a, b) => b.criadoEm - a.criadoEm),
+});
+
+// ---- Quem deve a quem ----
+
+/** O nome de alguém da lista, dizendo se já saiu da viagem. */
+export function nomeNaLista(pessoas: GastosDaViagem['pessoas'], id: string): string {
+  const pessoa = pessoas.find((p) => p.id === id);
+  if (!pessoa) return textos.convites.exMembro;
+  return pessoa.ativo ? pessoa.nome : textos.reservas.exMembro(pessoa.nome);
+}
+
+/** Quem tem contas abertas com `eu`, na ordem de `pessoas`. `saldo` positivo: a pessoa deve a `eu`. */
+export function paresAbertos(lista: GastosDaViagem, eu: string): { id: string; nome: string; saldo: number }[] {
+  const saldos = saldosPorPar(eu, lista.gastos, lista.acertos);
+  return lista.pessoas
+    .filter((p) => Object.hasOwn(saldos, p.id))
+    .map((p) => ({ id: p.id, nome: nomeNaLista(lista.pessoas, p.id), saldo: saldos[p.id]! }));
+}
+
+/** "Você deve £20,00 a Ana", "Ana deve £20,00 a você" ou "Tudo certo com Ana". */
+export function fraseDoSaldo(saldo: number, nome: string, moeda: Moeda): string {
+  if (saldo === 0) return t.tudoCertoCom(nome);
+  const valor = dinheiro(Math.abs(saldo), moeda);
+  return saldo < 0 ? t.voceDeve(valor, nome) : t.deveAVoce(nome, valor);
+}
+
+/** Os gastos e pagamentos que formam o saldo de `eu` com `outro`, e quanto cada um soma a ele. */
+export function contasDoPar(
+  lista: Pick<GastosDaViagem, 'gastos' | 'acertos'>,
+  eu: string,
+  outro: string,
+): (Lancamento & { valor: number })[] {
+  // A mesma função do saldo, um lançamento por vez: a soma das linhas é sempre o total.
+  const sozinho = (gastos: Gasto[], acertos: Acerto[]) => saldosPorPar(eu, gastos, acertos)[outro] ?? 0;
+  return [
+    ...lista.gastos.map((gasto) => ({ gasto, valor: sozinho([gasto], []) })),
+    ...lista.acertos.map((acerto) => ({ acerto, valor: sozinho([], [acerto]) })),
+  ]
+    .filter((l) => l.valor !== 0)
+    .sort((a, b) => criadoEm(b) - criadoEm(a));
 }
 
 const NOMES_MAX = 4;
