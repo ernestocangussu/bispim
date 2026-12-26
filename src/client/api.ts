@@ -501,6 +501,8 @@ export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moe
 export interface NovoAcerto extends Pick<Acerto, 'id' | 'de' | 'para' | 'valor'> {
   /** Quanto `de` devia a `para` quando a folha abriu: se mudou, nada é gravado. */
   dividaVista: number;
+  /** Em que moeda. */
+  moedaVista: Moeda;
 }
 
 export interface Cotacao extends Taxas {

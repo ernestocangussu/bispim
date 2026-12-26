@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { soDeQuemPagou, type Acerto, type Gasto } from '../shared/gasto';
+import { soDeQuemPagou, type Acerto, type Gasto, type Moeda } from '../shared/gasto';
 import { textos } from '../shared/textos';
 import {
   criarAcerto,
@@ -293,9 +293,10 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         recusado: async (e) => {
           const { codigo, corpo } = e instanceof ErroApi ? e : { codigo: null, corpo: {} };
           if (codigo === 'saldo_mudou') {
-            const { divida } = corpo as { divida: number };
+            // A moeda do grupo também pode ter mudado; sem nenhuma, ninguém deve nada.
+            const { divida, moeda: agora } = corpo as { divida: number; moeda: Moeda | null };
             fechar();
-            erro(tp.saldoMudou(fraseDoSaldo(novo.de === conta ? -divida : divida, nomeDe(outro), moeda)));
+            erro(tp.saldoMudou(fraseDoSaldo(novo.de === conta ? -divida : divida, nomeDe(outro), agora ?? moeda)));
           } else if (codigo === 'acerto_ja_salvo') jaMarcado((corpo as { acerto?: Acerto }).acerto);
           else erro(mensagemDe(e));
           if (codigo === 'saldo_mudou' || codigo === 'acerto_ja_salvo' || codigo === 'nao_encontrado')

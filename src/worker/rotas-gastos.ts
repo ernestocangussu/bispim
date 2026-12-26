@@ -86,12 +86,13 @@ async function lerNovo(req: Request, userId: string): Promise<NovoGasto | ErroDe
 }
 
 async function lerNovoAcerto(req: Request): Promise<NovoAcerto | 'corpo_invalido' | 'valor_invalido'> {
-  const corpo = await lerCampos(req, ['id', 'de', 'para', 'valor', 'dividaVista']);
+  const corpo = await lerCampos(req, ['id', 'de', 'para', 'valor', 'dividaVista', 'moedaVista']);
   if (!corpo) return 'corpo_invalido';
-  const { id, de, para, valor, dividaVista } = corpo;
+  const { id, de, para, valor, dividaVista, moedaVista } = corpo;
   if (typeof id !== 'string' || !UUID.test(id) || !idAceito(de) || !idAceito(para)) return 'corpo_invalido';
+  if (!ehMoeda(moedaVista)) return 'corpo_invalido';
   if (!valorAceito(valor) || !Number.isSafeInteger(dividaVista) || (dividaVista as number) < 1) return 'valor_invalido';
-  return { id, de, para, valor, dividaVista: dividaVista as number };
+  return { id, de, para, valor, dividaVista: dividaVista as number, moedaVista };
 }
 
 export function registrarRotasGastos(rotas: Hono<ComSessao>) {

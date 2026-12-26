@@ -90,7 +90,7 @@ export function DialogoAcerto({
   async function marcar(valor: number) {
     if (ocupado) return;
     fase.current = 'salvando';
-    await aoMarcar({ id: idDoAcerto, de, para, valor, dividaVista: divida });
+    await aoMarcar({ id: idDoAcerto, de, para, valor, dividaVista: divida, moedaVista: moeda });
     // Se a folha continua aberta, a mensagem dela diz por quê.
     if (fase.current === 'salvando') fase.current = 'aberto';
     setConfirmando(null);

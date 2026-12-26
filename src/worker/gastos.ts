@@ -7,6 +7,7 @@ import { acertoDa, LINHA_DE_ACERTO, VEJO_ACERTO, type LinhaDeAcerto } from './ac
 import { AGORA } from './convite';
 import { cotacaoGravada } from './cotacao';
 import { ATIVO, comando } from './reservas';
+import { MOEDA_DO_GRUPO } from './saldos';
 import { ACESSO, mudou, primeira } from './viagens';
 
 const QUEM = `SELECT 1 AS membro FROM ${ACESSO}`;
@@ -17,15 +18,6 @@ const VEJO = `g.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
 /** Quem exclui, entre os que veem. */
 const POSSO_MUDAR = `?2 IN (g.criado_por, g.pagador_id)`;
 
-/** Há gasto dividido valendo: alguém deve, ou deveu, a quem pagou. */
-const HA_DIVIDIDO = `EXISTS (SELECT 1 FROM gasto g JOIN gasto_parte p ON p.gasto_id = g.id AND p.user_id <> g.pagador_id
-  WHERE g.viagem_id = ?1 AND g.excluido_em IS NULL)`;
-const HA_ACERTO = `EXISTS (SELECT 1 FROM acerto WHERE viagem_id = ?1 AND cancelado_em IS NULL)`;
-/**
- * A moeda em que o grupo divide, travada enquanto houver gasto dividido ou acerto valendo; nula enquanto dá para escolher,
- * mesmo que `moeda_gastos` guarde a de um gasto excluído.
- */
-const MOEDA_DO_GRUPO = `(SELECT moeda_gastos FROM viagem WHERE id = ?1 AND (${HA_DIVIDIDO} OR ${HA_ACERTO}))`;
 const QUANTOS = `(SELECT count(*) FROM gasto WHERE viagem_id = ?1 AND excluido_em IS NULL)`;
 
 interface Linha extends Omit<Gasto, 'informado' | 'partes' | 'excluido'> {

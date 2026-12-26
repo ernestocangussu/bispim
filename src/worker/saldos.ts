@@ -1,4 +1,4 @@
-// A dívida entre duas pessoas, em SQL (F05). É a mesma conta de `saldosPorPar` (src/shared/gasto.ts): mudou uma, muda a
+// A dívida entre duas pessoas e a moeda dela, em SQL (F05). A dívida é a mesma conta de `saldosPorPar` (src/shared/gasto.ts): mudou uma, muda a
 // outra. Gastos excluídos e pagamentos desfeitos não contam. Nenhum saldo é gravado.
 
 /** Uma linha por parte de gasto e por pagamento da viagem ?1 entre `pessoa` e `outro`. `valor` positivo: `outro` deve a ela. */
@@ -22,3 +22,13 @@ export const temParAberto = (pessoa: string, menos?: string) => `EXISTS (
 /** Quanto `de` deve a `para` na viagem ?1; negativo se é `para` quem deve. */
 export const dividaDe = (de: string, para: string) =>
   `(SELECT coalesce(sum(valor), 0) FROM ${movimentos(para)} WHERE outro = ${de})`;
+
+/** Há gasto dividido valendo: alguém deve, ou deveu, a quem pagou. */
+const HA_DIVIDIDO = `EXISTS (SELECT 1 FROM gasto g JOIN gasto_parte p ON p.gasto_id = g.id AND p.user_id <> g.pagador_id
+  WHERE g.viagem_id = ?1 AND g.excluido_em IS NULL)`;
+const HA_ACERTO = `EXISTS (SELECT 1 FROM acerto WHERE viagem_id = ?1 AND cancelado_em IS NULL)`;
+/**
+ * A moeda em que o grupo divide, travada enquanto houver gasto dividido ou acerto valendo; nula enquanto dá para escolher,
+ * mesmo que `moeda_gastos` guarde a de um gasto excluído.
+ */
+export const MOEDA_DO_GRUPO = `(SELECT moeda_gastos FROM viagem WHERE id = ?1 AND (${HA_DIVIDIDO} OR ${HA_ACERTO}))`;
