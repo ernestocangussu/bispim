@@ -1832,6 +1832,7 @@
   }
   .abas > div {
     display: flex;
+    width: 31.75rem;
     max-width: 100%;
     padding: 0.25rem;
     border-radius: 2rem;
@@ -1839,17 +1840,16 @@
   }
   .abas a {
     display: flex;
-    flex: 1 1 6.25rem;
+    /* Cada aba tem a largura do nome mais uma parte igual da sobra: com a letra grande, "Reservas" cabe em uma linha. */
+    flex: 1 1 auto;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 0.125rem;
-    width: 6.25rem;
     min-width: 0;
     min-height: max(44px, 3.375rem);
     border-radius: 1.75rem;
-    /* O teto fica acima do tamanho padrão do iPhone (12,75 px): com a letra grande, "Reservas" cabe em uma linha. */
-    font-size: min(0.75rem, 13px);
+    font-size: 0.75rem;
     font-weight: 600;
     line-height: 1.2;
   }
