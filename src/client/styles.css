@@ -1140,6 +1140,67 @@
     gap: 0.8125rem;
   }
 
+  /* ---- Gastos ---- */
+
+  /* Com a letra grande ou a descrição longa, o valor desce, à direita. */
+  .gasto-alto {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 0.75rem;
+  }
+  .gasto-alto > .linha-titulo {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+  .gasto-pago {
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .gasto-excluido :is(.linha-titulo, .gasto-pago) {
+    color: var(--ink2);
+    text-decoration: line-through;
+  }
+  .parte-do-gasto {
+    min-height: max(44px, 2.75rem);
+  }
+  .form-gasto {
+    gap: 1rem;
+  }
+  .campo-valor .campo input {
+    font-size: 1.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .moedas button {
+    flex-basis: 0;
+  }
+  /* O valor convertido e o botão de digitá-lo; com a letra grande, um embaixo do outro. */
+  .gasto-conversao {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem 0.75rem;
+  }
+  .gasto-convertido {
+    padding-inline: 0.25rem;
+    font-weight: 600;
+  }
+  .pessoas-do-gasto {
+    margin-top: 0.375rem;
+    padding: 0.25rem 1rem;
+  }
+  .pessoas-do-gasto > .opcao + .opcao {
+    border-top: 0.5px solid var(--lin);
+  }
+  .pe-do-gasto {
+    display: grid;
+    gap: 0.5rem;
+    text-align: center;
+  }
+
   /* ---- Mensagens ---- */
 
   .mensagens {
@@ -1763,7 +1824,7 @@
     inset: auto 0 var(--faixa);
     display: flex;
     justify-content: center;
-    /* Dos lados, em px: com a letra grande, as quatro abas precisam da largura. */
+    /* Dos lados, em px: com a letra grande, as cinco abas precisam da largura. */
     padding: 1rem calc(12px + env(safe-area-inset-right)) var(--beira) calc(12px + env(safe-area-inset-left));
     /* O que rola por baixo some antes de chegar ao pé. Só a barra recebe o toque. */
     background: linear-gradient(transparent, var(--bg) 85%);
@@ -2237,9 +2298,10 @@
   }
 
   .folha {
-    inset: auto 0 var(--faixa);
+    /* `--teclado` e `--perdeu` só existem com um campo em uso (useTeclado.ts): o pé da folha fica acima do teclado. */
+    inset: auto 0 max(var(--faixa), var(--teclado, 0px));
     width: 100%;
-    max-height: calc(100dvh - max(env(safe-area-inset-top), 0.5rem) - 0.75rem - var(--faixa));
+    max-height: calc(100dvh - max(env(safe-area-inset-top), 0.5rem) - 0.75rem - max(var(--faixa), var(--perdeu, 0px)));
     margin: 0;
     animation: sobe 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
   }

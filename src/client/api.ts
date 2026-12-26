@@ -2,6 +2,7 @@
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
+import type { Acerto, Gasto, Moeda, Taxas } from '../shared/gasto';
 import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
 import type { Ponto } from '../shared/rota-maps';
@@ -71,6 +72,8 @@ export class ErroApi extends Error {
     readonly codigo: string | null = null,
     /** Só no 409 `nota_mudou` (F10, PR 6): a nota de agora; null, se foi apagada. */
     readonly nota: string | null = null,
+    /** O corpo inteiro da recusa, para o que mais ela disser (ex.: `total`, nos gastos). */
+    readonly corpo: Readonly<Record<string, unknown>> = {},
   ) {
     super(mensagem);
   }
@@ -156,7 +159,7 @@ function lerCorpoErro(texto: string): CorpoErro {
   }
 }
 
-interface CorpoErro {
+interface CorpoErro extends Record<string, unknown> {
   erro?: unknown;
   mensagem?: unknown;
   nota?: unknown;
@@ -176,6 +179,7 @@ function erroDoStatus(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTel
     status,
     typeof corpoErro.erro === 'string' ? corpoErro.erro : null,
     typeof corpoErro.nota === 'string' ? corpoErro.nota : null,
+    corpoErro,
   );
 }
 
@@ -193,8 +197,15 @@ async function erroDaResposta(resposta: Response, ouvinte: SessaoNaTela | null):
 /**
  * `conta`: a conta que a tela mostra (P64). Vai no `X-Conta`; com a sessão de outra conta a API responde 409
  * `conta_mudou` sem gravar nada. É a da tela, não a lida agora: senão a conferência não protege nada.
+ * `limiteMs`: sem resposta até lá, é como se a rede tivesse caído.
  */
-async function pedir<T>(conta: string | null, metodo: string, caminho: string, corpo?: unknown): Promise<T> {
+async function pedir<T>(
+  conta: string | null,
+  metodo: string,
+  caminho: string,
+  corpo?: unknown,
+  limiteMs?: number,
+): Promise<T> {
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
   const cabecalhos: Record<string, string> = {};
@@ -209,6 +220,7 @@ async function pedir<T>(conta: string | null, metodo: string, caminho: string, c
       cache: 'no-store',
       headers: cabecalhos,
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      signal: limiteMs === undefined ? undefined : AbortSignal.timeout(limiteMs),
     });
   } catch {
     // fetch só rejeita por falha de rede. Numa escrita, ela pode ter sido gravada.
@@ -462,6 +474,48 @@ export const lerTrechos = (conta: string, id: string) => pedir<TemposDeTransport
 /** `de` e `para`: ids de itens. Os pontos são os que o servidor tem: a `chave` da resposta diz quais. */
 export const pedirTrecho = (conta: string, id: string, de: string, para: string) =>
   pedir<RespostaDoTrecho>(conta, 'POST', `${rota(id)}/trechos`, { de, para });
+
+// ---- Gastos (F05) ----
+
+/** Os da pessoa: os outros não aparecem nem como contagem. */
+export interface GastosDaViagem {
+  /** Em que o grupo divide; null: o próximo gasto dividido escolhe. */
+  moeda: Moeda | null;
+  /** Os membros ativos e quem já saiu, se está num gasto da lista. */
+  pessoas: PessoaReserva[];
+  /** Do mais novo ao mais antigo, com os excluídos. */
+  gastos: Gasto[];
+  acertos: Acerto[];
+}
+
+export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moeda' | 'valor' | 'pagador'> {
+  pessoas: string[];
+  moedaGrupo: Moeda | null;
+  /** O que a tela mostrou que seria dividido. */
+  total: number;
+  /** O total foi digitado. */
+  informado: boolean;
+}
+
+export interface Cotacao extends Taxas {
+  /** O dia útil em que a taxa foi publicada. */
+  taxaDia: string;
+}
+
+/** Quanto a tela espera por um pedido de gasto. Depois disso, vale a resposta perdida (F05, G12). */
+export const ESPERA_DO_GASTO_MS = 10_000;
+
+const rotaGastos = (id: string) => `${rota(id)}/gastos`;
+
+export const listarGastos = (conta: string, id: string) =>
+  pedir<GastosDaViagem>(conta, 'GET', rotaGastos(id), undefined, ESPERA_DO_GASTO_MS);
+/** Repetir o pedido com o mesmo `id` não duplica: volta o gasto gravado, talvez já excluído por alguém. */
+export const criarGasto = (conta: string, id: string, gasto: NovoGasto) =>
+  pedir<{ gasto: Gasto }>(conta, 'POST', rotaGastos(id), gasto, ESPERA_DO_GASTO_MS);
+export const excluirGasto = (conta: string, id: string, gastoId: string, rev: number) =>
+  pedir<void>(conta, 'DELETE', `${rotaGastos(id)}/${encodeURIComponent(gastoId)}`, { rev }, ESPERA_DO_GASTO_MS);
+export const lerCotacao = (conta: string, id: string, dia: string) =>
+  pedir<Cotacao>(conta, 'GET', `${rota(id)}/cotacao?dia=${encodeURIComponent(dia)}`, undefined, ESPERA_DO_GASTO_MS);
 
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>
