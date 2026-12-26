@@ -19,6 +19,7 @@ import {
   exigir,
   hash,
   kvCom,
+  kvQueGuardaPedaco,
   linhaAnexo,
   linhaReserva,
   lista,
@@ -200,34 +201,36 @@ describe('C10: tamanho', () => {
     exigir(r, 411, 'tamanho_ausente');
   });
 
-  it('C10: corpo que termina antes do Content-Length (conexão cortada) → nada no D1 nem no KV', async () => {
-    const c = await comReserva();
-    const curto = new ReadableStream<Uint8Array>({
+  /** Envia um corpo que não bate com o Content-Length: 400, e o pedaço que ficou no KV é apagado antes da resposta. */
+  async function envioRecusado(corpo: ReadableStream<Uint8Array>, declarado: number) {
+    const { kv, passos } = kvQueGuardaPedaco();
+    const e = envCom(kv);
+    const c = await comReserva(e);
+    c.autor.enviar = viaApp(e, () => passos.push({ passo: 'respondeu' }));
+    const r = await nadaMuda(() =>
+      bruto(c.autor, 'POST', `${R(c.viagem, c.reserva)}/anexos?nome=c.pdf`, corpo, {
+        'Content-Length': String(declarado),
+      }),
+    );
+    exigir(r, 400, 'tamanho_errado');
+    const chave = passos[0]?.chave;
+    expect(chave, 'o envio chegou ao KV').toEqual(expect.any(String));
+    expect(passos).toEqual([{ passo: 'gravou', chave }, { passo: 'apagou', chave }, { passo: 'respondeu' }]);
+  }
+  const corpoDe = (n: number) =>
+    new ReadableStream<Uint8Array>({
       start(ctl) {
-        ctl.enqueue(bytesAleatorios(500));
+        ctl.enqueue(bytesAleatorios(n));
         ctl.close();
       },
     });
-    const r1 = await nadaMuda(() =>
-      bruto(c.autor, 'POST', `${R(c.viagem, c.reserva)}/anexos?nome=c.pdf`, curto, { 'Content-Length': '1000' }),
-    );
-    expect(r1.status, r1.texto).not.toBe(201);
-    if (r1.json && r1.status === 400) expect(r1.json).toEqual({ erro: 'tamanho_errado' });
-    // Mais bytes do que o declarado também não grava (bytes diferentes do Content-Length).
-    const longo = new ReadableStream<Uint8Array>({
-      start(ctl) {
-        ctl.enqueue(bytesAleatorios(1500));
-        ctl.close();
-      },
-    });
-    const r2 = await nadaMuda(() =>
-      bruto(c.autor, 'POST', `${R(c.viagem, c.reserva)}/anexos?nome=l.pdf`, longo, { 'Content-Length': '1000' }),
-    );
-    expect(r2.status, r2.texto).not.toBe(201);
-  });
 
-  it('B5: sem internet no meio do envio (o fluxo dá erro) → nada gravado', async () => {
-    const c = await comReserva();
+  it('C10: corpo que termina antes do Content-Length (conexão cortada) → 400, nada no D1 nem no KV', () =>
+    envioRecusado(corpoDe(500), 1000));
+
+  it('C10: corpo maior que o Content-Length → 400, nada no D1 nem no KV', () => envioRecusado(corpoDe(1500), 1000));
+
+  it('B5: sem internet no meio do envio (o fluxo dá erro) → 400, nada gravado', () => {
     let n = 0;
     const cortado = new ReadableStream<Uint8Array>({
       pull(ctl) {
@@ -235,12 +238,7 @@ describe('C10: tamanho', () => {
         else ctl.error(new Error('conexão perdida'));
       },
     });
-    const r = await nadaMuda(() =>
-      bruto(c.autor, 'POST', `${R(c.viagem, c.reserva)}/anexos?nome=cortado.pdf`, cortado, {
-        'Content-Length': '10000',
-      }).catch((e: unknown) => ({ status: 0, texto: String(e), json: null })),
-    );
-    expect(r.status).not.toBe(201);
+    return envioRecusado(cortado, 10_000);
   });
 
   it('B4: arquivo de 0 byte → 400 arquivo_vazio, nada no KV', async () => {

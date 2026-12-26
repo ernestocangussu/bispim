@@ -6,6 +6,7 @@ declare global {
       DB: D1Database;
       BETTER_AUTH_SECRET: string;
       TEST_MIGRATIONS: D1Migration[];
+      KV_RECUSADOS: KVNamespace;
     }
   }
 }

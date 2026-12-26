@@ -23,6 +23,8 @@ function projeto(nome: string, rpId: string, origin: string) {
         // Ambiente vazio = produção (a raiz do wrangler.jsonc), mesmo com CLOUDFLARE_ENV definido.
         wrangler: { configPath: './wrangler.jsonc', environment: '' },
         miniflare: {
+          // Só dos testes: recebe os envios que o KV recusa no meio (f03-apoio.ts, `kvQueGuardaPedaco`).
+          kvNamespaces: ['KV_RECUSADOS'],
           bindings: {
             RP_ID: rpId,
             ORIGIN: origin,
