@@ -76,6 +76,8 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
   });
   /** Depois dos 10 s do salvamento, a pessoa pode ter fechado aquela folha e aberto outra. */
   const folhaAberta = (chave: number) => naTela.current?.tipo === 'novo' && naTela.current.chave === chave;
+  /** A folha cujo salvamento pode ter gravado sem a tela saber. */
+  const incerta = useRef<number | null>(null);
   const [verExcluidos, setVerExcluidos] = useState(false);
 
   function limparMensagens() {
@@ -91,18 +93,25 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
   function fechar() {
     erro(null);
     setPedido(null);
+    if (incerta.current === null || !folhaAberta(incerta.current)) return;
+    // O gasto descartado pode estar gravado: até a releitura dar certo, a lista não vale.
+    incerta.current = null;
+    setDesatualizada(true);
+    void reler();
   }
 
   // ---- Escritas ----
 
   /** Relê os gastos; null se não deu (e, se a viagem sumiu, avisa quem a abriu). */
   async function lerGastos(): Promise<GastosDaViagem | null> {
+    const antes = ultimaLida.current;
     try {
       return await carregar();
     } catch (e) {
       if (!vivo.current || telaSemConta(e)) return null;
       if (e instanceof ErroApi && e.status === 404) aoPerder.current();
-      else setDesatualizada(true);
+      // Se outra leitura, mais nova, já deu certo (a do descarte), a lista vale.
+      else if (ultimaLida.current === antes) setDesatualizada(true);
       return null;
     }
   }
@@ -136,11 +145,16 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
   function salvar(chave: number, novo: NovoGasto, responder: (fim: FimDoGasto) => void): Promise<void> {
     return escrever(async () => {
       let gravado: Gasto;
+      const antes = incerta.current;
+      // Desde o envio: depois dos 10 s, a folha pode ser descartada antes do fim.
+      incerta.current = chave;
       try {
         gravado = (await gravar(() => criarGasto(conta, viagemId, novo), t.oGasto(novo.descricao))).gasto;
       } catch (e) {
         if (!vivo.current || telaSemConta(e)) return;
         if (!incerto(e)) {
+          // Um envio anterior desta folha continua incerto.
+          if (incerta.current === chave) incerta.current = antes;
           await recusado(e, responder);
           return;
         }
@@ -159,6 +173,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         }
         gravado = achado;
       }
+      incerta.current = null;
       responder('salvo');
       if (!vivo.current) return;
       if (folhaAberta(chave)) setPedido(null);
@@ -305,7 +320,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         <Botao icone="plus" data-testid="novo-gasto" onClick={() => abrir({ tipo: 'novo', chave: ++folhas.current })}>
           {t.novo}
         </Botao>
-        {dias.length === 0 && (
+        {dias.length === 0 && !desatualizada && (
           <div data-testid="sem-gastos" className="nada">
             <Icone nome="wallet" />
             <p className="nada-titulo">{t.nenhum}</p>
