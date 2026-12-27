@@ -26,11 +26,22 @@ export interface Gasto {
   partes: Record<string, number>;
   excluido: { por: string; em: number } | null;
 }
+export interface Acerto {
+  id: string;
+  de: string;
+  para: string;
+  moeda: Moeda;
+  valor: number;
+  dia: string;
+  criadoPor: string;
+  criadoEm: number;
+  cancelado: { por: string; em: number } | null;
+}
 export interface Lista {
   moeda: Moeda | null;
   pessoas: { id: string; nome: string; ativo: boolean }[];
   gastos: Gasto[];
-  acertos: unknown[];
+  acertos: Acerto[];
 }
 
 /** O dia, em UTC, a `n` dias de hoje. */
@@ -112,6 +123,7 @@ export const estado = async () => ({
   ...(await foto()),
   gasto: await tudo('SELECT * FROM gasto ORDER BY id'),
   parte: await tudo('SELECT * FROM gasto_parte ORDER BY gasto_id, user_id'),
+  acerto: await tudo('SELECT * FROM acerto ORDER BY id'),
   cotacao: await cotacoes(),
 });
 /** Executa e exige que nada tenha mudado no banco. */
@@ -129,8 +141,8 @@ export const noBanco = async (viagem: string) =>
   ).results;
 
 /**
- * O que vale sempre, depois de qualquer ordem: a soma das partes é o total, e os gastos divididos valendo estão todos na
- * mesma moeda, que é a da viagem. Devolve a moeda dita pela API.
+ * O que vale sempre, depois de qualquer ordem: a soma das partes é o total, e os gastos divididos e os acertos valendo
+ * estão todos na mesma moeda, que é a da viagem. Devolve a moeda dita pela API.
  */
 export async function coerente(p: Pessoa, viagem: string, rotulo = ''): Promise<Moeda | null> {
   const { results } = await env.DB.prepare(
@@ -141,8 +153,12 @@ export async function coerente(p: Pessoa, viagem: string, rotulo = ''): Promise<
     .bind(viagem)
     .all<{ id: string; moeda_total: Moeda; total: number; excluido_em: number | null; soma: number; outros: number }>();
   for (const g of results) expect(g.soma, `${rotulo}: soma das partes de ${g.id}`).toBe(g.total);
-  const moedas = [...new Set(results.filter((g) => g.excluido_em === null && g.outros > 0).map((g) => g.moeda_total))];
-  expect(moedas.length, `${rotulo}: moedas dos divididos: ${moedas.join()}`).toBeLessThanOrEqual(1);
+  const acertos = await env.DB.prepare('SELECT moeda FROM acerto WHERE viagem_id = ? AND cancelado_em IS NULL')
+    .bind(viagem)
+    .all<{ moeda: Moeda }>();
+  const divididos = results.filter((g) => g.excluido_em === null && g.outros > 0).map((g) => g.moeda_total);
+  const moedas = [...new Set([...divididos, ...acertos.results.map((a) => a.moeda)])];
+  expect(moedas.length, `${rotulo}: moedas dos divididos e dos acertos: ${moedas.join()}`).toBeLessThanOrEqual(1);
   const { moeda } = await ler(p, viagem);
   expect(moeda, `${rotulo}: moeda da viagem`).toBe(moedas[0] ?? null);
   return moeda;

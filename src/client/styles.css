@@ -1162,6 +1162,24 @@
     color: var(--ink2);
     text-decoration: line-through;
   }
+  /* O fio começa no texto, depois do avatar. */
+  .saldos > li + li::before {
+    left: 3.9375rem;
+  }
+  .tudo-certo {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-weight: 500;
+  }
+  .contas-ao-sair {
+    display: grid;
+    gap: 0.5rem;
+    color: var(--ink);
+  }
+  .contas-ao-sair:empty {
+    display: none;
+  }
   .parte-do-gasto {
     min-height: max(44px, 2.75rem);
   }

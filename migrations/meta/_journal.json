@@ -120,6 +120,13 @@
       "when": 1798296113600,
       "tag": "0016_gastos",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798314643251,
+      "tag": "0017_acertos",
+      "breakpoints": true
     }
   ]
 }

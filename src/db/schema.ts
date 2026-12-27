@@ -441,5 +441,32 @@ export const gastoParte = sqliteTable(
   (t) => [primaryKey({ columns: [t.gastoId, t.userId] })],
 );
 
+// Pagamento entre duas pessoas do grupo (F05): `de` enviou `valor` a `para`. Não se edita; desfazer só marca a linha.
+export const acerto = sqliteTable(
+  'acerto',
+  {
+    id: text('id').primaryKey(), // UUID criado no aparelho: repetir o pedido não duplica
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    de: text('de')
+      .notNull()
+      .references(() => user.id),
+    para: text('para')
+      .notNull()
+      .references(() => user.id),
+    moeda: text('moeda').notNull(), // a do grupo, posta pelo servidor
+    valor: integer('valor').notNull(),
+    dia: text('dia').notNull(), // AAAA-MM-DD, em UTC
+    criadoPor: text('criado_por')
+      .notNull()
+      .references(() => user.id),
+    criadoEm: integer('criado_em').notNull(),
+    canceladoEm: integer('cancelado_em'),
+    canceladoPor: text('cancelado_por').references(() => user.id),
+  },
+  (t) => [index('acerto_viagem_id_idx').on(t.viagemId)],
+);
+
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

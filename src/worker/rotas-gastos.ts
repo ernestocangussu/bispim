@@ -1,9 +1,10 @@
-// Rotas /api/viagens/:id/gastos e /api/viagens/:id/cotacao (F05). Registradas no roteador das viagens, que já aplica
+// Rotas /api/viagens/:id/gastos, /cotacao, /acertos e /membros/:userId/contas (F05). Registradas no roteador das viagens, que já aplica
 // semCache, exigirOrigem e exigirSessao (com o X-Conta), nesta ordem. Quem não é da viagem recebe 404 com qualquer pedido.
 import type { Context, Hono } from 'hono';
 import { DESCRICAO_MAX, diaAceito, ehMoeda, soDeQuemPagou, valorAceito } from '../shared/gasto';
 import { conferirNome } from '../shared/nome';
 import { MEMBROS_MAX } from '../shared/viagem';
+import { contasComOutros, desfazerAcerto, marcarAcerto, type NovoAcerto, type RecusaAcerto } from './acertos';
 import { cotacaoDoDia } from './cotacao';
 import {
   excluirGasto,
@@ -33,6 +34,13 @@ const STATUS_DE_EXCLUIR = {
   corpo_invalido: 400,
   gasto_mudou: 409,
 } as const satisfies Record<RecusaDeExcluirGasto, number>;
+
+const STATUS_DE_ACERTO = {
+  nao_encontrado: 404,
+  saldo_mudou: 409,
+  acerto_ja_salvo: 409,
+  limite_de_acertos: 409,
+} as const satisfies Record<RecusaAcerto['erro'], number>;
 
 type C = Context<ComSessao>;
 type ErroDeDados =
@@ -77,6 +85,16 @@ async function lerNovo(req: Request, userId: string): Promise<NovoGasto | ErroDe
   return { id, descricao: descricao.nome, dia, moeda, valor, pagador, pessoas, moedaGrupo, total, informado };
 }
 
+async function lerNovoAcerto(req: Request): Promise<NovoAcerto | 'corpo_invalido' | 'valor_invalido'> {
+  const corpo = await lerCampos(req, ['id', 'de', 'para', 'valor', 'dividaVista', 'moedaVista']);
+  if (!corpo) return 'corpo_invalido';
+  const { id, de, para, valor, dividaVista, moedaVista } = corpo;
+  if (typeof id !== 'string' || !UUID.test(id) || !idAceito(de) || !idAceito(para)) return 'corpo_invalido';
+  if (!ehMoeda(moedaVista)) return 'corpo_invalido';
+  if (!valorAceito(valor) || !Number.isSafeInteger(dividaVista) || (dividaVista as number) < 1) return 'valor_invalido';
+  return { id, de, para, valor, dividaVista: dividaVista as number, moedaVista };
+}
+
 export function registrarRotasGastos(rotas: Hono<ComSessao>) {
   const ids = (c: C) => [c.req.param('id')!, c.get('userId')] as const;
   const naoEncontrado = (c: C) => c.json({ erro: 'nao_encontrado' }, 404);
@@ -115,5 +133,25 @@ export function registrarRotasGastos(rotas: Hono<ComSessao>) {
       Number.isSafeInteger(rev) ? (rev as number) : null,
     );
     return recusa ? c.json({ erro: recusa }, STATUS_DE_EXCLUIR[recusa]) : c.body(null, 204);
+  });
+
+  // ---- Acertos ----
+
+  rotas.post('/:id/acertos', async (c) => {
+    const novo = await lerNovoAcerto(c.req.raw);
+    if (typeof novo === 'string')
+      return (await souMembro(c.env.DB, ...ids(c))) ? c.json({ erro: novo }, 400) : naoEncontrado(c);
+    const resultado = await marcarAcerto(c.env.DB, ...ids(c), novo);
+    if ('erro' in resultado) return c.json(resultado, STATUS_DE_ACERTO[resultado.erro]);
+    return c.json({ acerto: resultado.acerto }, resultado.criado ? 201 : 200);
+  });
+
+  rotas.delete('/:id/acertos/:acertoId', async (c) =>
+    (await desfazerAcerto(c.env.DB, ...ids(c), c.req.param('acertoId'))) ? c.body(null, 204) : naoEncontrado(c),
+  );
+
+  rotas.get('/:id/membros/:userId/contas', async (c) => {
+    const abertasComOutros = await contasComOutros(c.env.DB, ...ids(c), c.req.param('userId'));
+    return abertasComOutros === null ? naoEncontrado(c) : c.json({ abertasComOutros });
   });
 }

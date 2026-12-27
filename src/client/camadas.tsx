@@ -57,16 +57,19 @@ export function useTelaOcupada(): boolean {
 
 /**
  * Erro e aviso. Cada camada tem o seu lugar para eles, e só o da mais alta mostra: com uma folha ou confirmação aberta,
- * a mensagem por baixo dela não seria vista. Sem `camada`, é o lugar da tela.
+ * a mensagem por baixo dela não seria vista. Sem `camada`, é o lugar da tela. `espera`: um aviso só desta camada, que some
+ * com ela.
  */
-export function Mensagens({ camada = null }: { camada?: string | null }) {
-  const { erro, aviso, topo } = useContext(NaTelaContext);
+export function Mensagens({ camada = null, espera = null }: { camada?: string | null; espera?: string | null }) {
+  const { erro, aviso: deTodos, topo } = useContext(NaTelaContext);
+  const aviso = espera ?? deTodos;
   if (camada !== topo || (!erro && !aviso)) return null;
   return (
     <div className="mensagens">
       {aviso && (
         <div className="mensagem">
-          <Icone nome="check" />
+          {/* Uma espera não é um sucesso. */}
+          <Icone nome={espera ? 'circle-alert' : 'check'} />
           <p data-testid="aviso" role="status">
             {aviso}
           </p>
@@ -120,6 +123,8 @@ interface CamadaProps {
   testidFechar?: string;
   /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
   aoFechar: () => void;
+  /** Um aviso só desta camada, enquanto a ação dela não termina. */
+  espera?: string | null;
   /** Botões fixos no pé, sempre à vista. */
   pe?: ReactNode;
   /** id do texto que explica a camada. */
@@ -144,6 +149,7 @@ export function Camada({
   voltarFecha = true,
   testidFechar = 'fechar-folha',
   aoFechar,
+  espera,
   pe,
   descricao,
   children,
@@ -266,7 +272,7 @@ export function Camada({
             </BotaoRedondo>
           )}
         </header>
-        <Mensagens camada={id} />
+        <Mensagens camada={id} espera={espera} />
         <div className="camada-corpo">{children}</div>
         {pe && <footer className="camada-pe">{pe}</footer>}
       </div>
@@ -287,6 +293,8 @@ interface ConfirmacaoProps {
   ocupado: boolean;
   /** A ação demorou: já dá para fechar, mas não para confirmar de novo. */
   liberada?: boolean;
+  /** Um aviso só desta confirmação, enquanto a ação não termina. */
+  espera?: string | null;
   /** O que se confirma apaga ou tira algo: o botão fica vermelho. */
   perigo?: boolean;
   aoConfirmar: () => void;
@@ -306,6 +314,7 @@ export function Confirmacao({
   voltarFecha,
   ocupado,
   liberada = false,
+  espera,
   perigo = true,
   aoConfirmar,
   aoCancelar,
@@ -322,6 +331,7 @@ export function Confirmacao({
       foraFecha={false}
       voltarFecha={voltarFecha}
       aoFechar={aoCancelar}
+      espera={espera}
       pe={
         <>
           <Botao tipo="suave" data-testid="cancelar" data-foco-inicial ocupado={travada} onClick={aoCancelar}>

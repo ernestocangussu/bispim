@@ -481,10 +481,11 @@ export const pedirTrecho = (conta: string, id: string, de: string, para: string)
 export interface GastosDaViagem {
   /** Em que o grupo divide; null: o próximo gasto dividido escolhe. */
   moeda: Moeda | null;
-  /** Os membros ativos e quem já saiu, se está num gasto da lista. */
+  /** Os membros ativos e quem já saiu, se está num gasto ou num acerto da lista. */
   pessoas: PessoaReserva[];
   /** Do mais novo ao mais antigo, com os excluídos. */
   gastos: Gasto[];
+  /** Também do mais novo ao mais antigo, com os desfeitos. */
   acertos: Acerto[];
 }
 
@@ -495,6 +496,13 @@ export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moe
   total: number;
   /** O total foi digitado. */
   informado: boolean;
+}
+
+export interface NovoAcerto extends Pick<Acerto, 'id' | 'de' | 'para' | 'valor'> {
+  /** Quanto `de` devia a `para` quando a folha abriu: se mudou, nada é gravado. */
+  dividaVista: number;
+  /** Em que moeda. */
+  moedaVista: Moeda;
 }
 
 export interface Cotacao extends Taxas {
@@ -514,6 +522,20 @@ export const criarGasto = (conta: string, id: string, gasto: NovoGasto) =>
   pedir<{ gasto: Gasto }>(conta, 'POST', rotaGastos(id), gasto, ESPERA_DO_GASTO_MS);
 export const excluirGasto = (conta: string, id: string, gastoId: string, rev: number) =>
   pedir<void>(conta, 'DELETE', `${rotaGastos(id)}/${encodeURIComponent(gastoId)}`, { rev }, ESPERA_DO_GASTO_MS);
+/** Repetir o pedido com o mesmo `id` não duplica: volta o acerto gravado, talvez já desfeito por alguém. */
+export const criarAcerto = (conta: string, id: string, acerto: NovoAcerto) =>
+  pedir<{ acerto: Acerto }>(conta, 'POST', `${rota(id)}/acertos`, acerto, ESPERA_DO_GASTO_MS);
+export const desfazerAcerto = (conta: string, id: string, acertoId: string) =>
+  pedir<void>(conta, 'DELETE', `${rota(id)}/acertos/${encodeURIComponent(acertoId)}`, undefined, ESPERA_DO_GASTO_MS);
+/** Só para o criador, sobre outro membro ativo: ele tem contas abertas com alguém que não é quem pede? */
+export const lerContasDoMembro = (conta: string, id: string, userId: string) =>
+  pedir<{ abertasComOutros: boolean }>(
+    conta,
+    'GET',
+    `${rota(id)}/membros/${encodeURIComponent(userId)}/contas`,
+    undefined,
+    ESPERA_DO_GASTO_MS,
+  );
 export const lerCotacao = (conta: string, id: string, dia: string) =>
   pedir<Cotacao>(conta, 'GET', `${rota(id)}/cotacao?dia=${encodeURIComponent(dia)}`, undefined, ESPERA_DO_GASTO_MS);
 

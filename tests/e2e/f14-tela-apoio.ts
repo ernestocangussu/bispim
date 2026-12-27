@@ -236,6 +236,13 @@ export class Mundo {
       eu.nome = c.nome.trim();
       return { status: 200, json: { id: eu.id, nome: eu.nome } };
     }
+    // As contas de quem vai ser removido (F05, PR 2), sem gastos: nada aberto. Com gastos, em f05-apoio.
+    const doContas = /^\/api\/viagens\/([^/]+)\/membros\/([^/]+)\/contas$/.exec(caminho);
+    if (doContas) {
+      const v = this.viagemPorId(doContas[1]!);
+      const pode = v?.criadorId === eu.id && doContas[2] !== eu.id && v.ativos.includes(doContas[2]!);
+      return metodo === 'GET' && pode ? { status: 200, json: { abertasComOutros: false } } : ERRO_404;
+    }
     let m = caminho.match(/^\/api\/pessoas(?:\/([^/]+))?$/);
     if (m) {
       if (!this.dono) return ERRO_404;
