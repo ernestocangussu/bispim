@@ -1183,6 +1183,14 @@
   .parte-do-gasto {
     min-height: max(44px, 2.75rem);
   }
+  .mudanca-do-gasto {
+    overflow-wrap: anywhere;
+  }
+  .mudanca-do-gasto b {
+    color: var(--ink);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
   .form-gasto {
     gap: 1rem;
   }

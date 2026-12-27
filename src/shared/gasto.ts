@@ -4,8 +4,10 @@ import { dataValida } from './viagem';
 export const MOEDAS = ['GBP', 'EUR', 'BRL'] as const;
 export type Moeda = (typeof MOEDAS)[number];
 
-export const GASTOS_POR_VIAGEM_MAX = 300; // os excluídos não contam
+export const GASTOS_POR_VIAGEM_MAX = 300; // com os excluídos: eles também vão na lista
 export const ACERTOS_POR_VIAGEM_MAX = 200;
+/** Versões guardadas de um gasto. Cheio, ele ainda pode ser excluído. */
+export const MUDANCAS_POR_GASTO_MAX = 100;
 export const VALOR_MAX = 99_999_999;
 export const DESCRICAO_MAX = 80;
 
@@ -34,7 +36,39 @@ export interface Gasto {
   criadoEm: number;
   /** Quanto cabe a cada pessoa da divisão, em `moedaTotal`. */
   partes: Record<string, number>;
+  /** Alguém já corrigiu o gasto. */
+  editado: boolean;
   excluido: { por: string; em: number } | null;
+}
+
+/** O que uma correção pode mudar, e o que o histórico guarda. */
+export type DadosDoGasto = Pick<
+  Gasto,
+  'pagador' | 'descricao' | 'dia' | 'moeda' | 'valor' | 'moedaTotal' | 'total' | 'taxaDia' | 'informado' | 'partes'
+>;
+
+/** Uma mudança no gasto. */
+export interface VersaoDoGasto {
+  /** A de antes da mudança. */
+  rev: number;
+  acao: 'editou' | 'excluiu' | 'restaurou';
+  por: string;
+  em: number;
+  /** null se a pessoa não estava no gasto antes; `depois`, se não ficou nele. */
+  antes: DadosDoGasto | null;
+  depois: DadosDoGasto | null;
+}
+
+/** Um gasto de que tiraram a pessoa, como era quando ela ainda estava nele. */
+export interface GastoTirado extends Pick<Gasto, 'descricao' | 'dia' | 'moeda' | 'total'> {
+  gastoId: string;
+  por: string;
+  porNome: string;
+  em: number;
+  /** Era a pessoa que tinha pagado. */
+  pagou: boolean;
+  /** null se ela não dividia. */
+  parte: number | null;
 }
 
 export interface Acerto {
@@ -109,7 +143,7 @@ export function repartir(total: number, pessoas: string[], pesos: number[], idDo
  * Quanto cada pessoa deve a `eu` (positivo) ou `eu` a ela (negativo). Quem está quite não aparece. Ignora os gastos
  * excluídos e os acertos desfeitos.
  */
-export function saldosPorPar(eu: string, gastos: Gasto[], acertos: Acerto[]): Record<string, number> {
+export function saldosPorPar(eu: string, gastos: Omit<Gasto, 'editado'>[], acertos: Acerto[]): Record<string, number> {
   const saldos = new Map<string, number>();
   const somar = (pessoa: string, valor: number) => saldos.set(pessoa, (saldos.get(pessoa) ?? 0) + valor);
   for (const g of gastos) {

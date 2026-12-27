@@ -1,20 +1,21 @@
-// Rotas /api/viagens/:id/gastos, /cotacao, /acertos e /membros/:userId/contas (F05). Registradas no roteador das viagens, que já aplica
-// semCache, exigirOrigem e exigirSessao (com o X-Conta), nesta ordem. Quem não é da viagem recebe 404 com qualquer pedido.
+// Rotas /api/viagens/:id/gastos (com /:gastoId, /restaurar e /versoes), /cotacao, /acertos e /membros/:userId/contas (F05).
+// Registradas no roteador das viagens, que já aplica semCache, exigirOrigem e exigirSessao (com o X-Conta), nesta ordem. Quem não é da viagem recebe 404 com qualquer pedido.
 import type { Context, Hono } from 'hono';
 import { DESCRICAO_MAX, diaAceito, ehMoeda, soDeQuemPagou, valorAceito } from '../shared/gasto';
 import { conferirNome } from '../shared/nome';
 import { MEMBROS_MAX } from '../shared/viagem';
 import { contasComOutros, desfazerAcerto, marcarAcerto, type NovoAcerto, type RecusaAcerto } from './acertos';
 import { cotacaoDoDia } from './cotacao';
+import { lancarGasto, listarGastos, souMembro, type PedidoDeGasto } from './gastos';
 import {
+  editarGasto,
   excluirGasto,
-  lancarGasto,
-  listarGastos,
-  souMembro,
-  type NovoGasto,
+  recusaDeAcesso,
+  restaurarGasto,
+  versoesDoGasto,
   type RecusaDeExcluirGasto,
-  type RecusaGasto,
-} from './gastos';
+  type RecusaDeMudar,
+} from './mudancas-gasto';
 import { depois, idAceito, lerCampos, type ComSessao } from './pedido';
 
 const STATUS = {
@@ -26,7 +27,10 @@ const STATUS = {
   gasto_ja_salvo: 409,
   total_mudou: 409,
   moeda_do_grupo_mudou: 409,
-} as const satisfies Record<RecusaGasto['erro'], number>;
+  sem_permissao: 403,
+  gasto_mudou: 409,
+  limite_de_mudancas: 409,
+} as const satisfies Record<RecusaDeMudar['erro'], number>;
 
 const STATUS_DE_EXCLUIR = {
   nao_encontrado: 404,
@@ -52,8 +56,9 @@ type ErroDeDados =
   | 'voce_nao_esta_no_gasto';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ehUuid = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
+const ehRev = (rev: unknown): rev is number => Number.isSafeInteger(rev);
 const CAMPOS = [
-  'id',
   'descricao',
   'dia',
   'moeda',
@@ -65,11 +70,19 @@ const CAMPOS = [
   'informado',
 ] as const;
 
-async function lerNovo(req: Request, userId: string): Promise<NovoGasto | ErroDeDados> {
-  const corpo = await lerCampos(req, CAMPOS);
+/** Lançar leva o `id`; corrigir, a `rev` que a pessoa viu. */
+async function lerPedido<Chave extends 'id' | 'rev', Valor>(
+  req: Request,
+  userId: string,
+  chave: Chave,
+  ehValor: (bruto: unknown) => bruto is Valor,
+): Promise<{ chave: Valor; pedido: PedidoDeGasto } | ErroDeDados> {
+  const corpo = await lerCampos<Chave | (typeof CAMPOS)[number]>(req, [chave, ...CAMPOS]);
   if (!corpo) return 'corpo_invalido';
-  const { id, dia, moeda, valor, pagador, pessoas, moedaGrupo = null, total, informado } = corpo;
-  if (typeof id !== 'string' || !UUID.test(id) || !ehMoeda(moeda) || !idAceito(pagador)) return 'corpo_invalido';
+  const valorDaChave = corpo[chave];
+  const { dia, moeda, valor, pagador, pessoas, total, informado } = corpo;
+  const moedaGrupo: unknown = corpo.moedaGrupo ?? null;
+  if (!ehValor(valorDaChave) || !ehMoeda(moeda) || !idAceito(pagador)) return 'corpo_invalido';
   if (moedaGrupo !== null && !ehMoeda(moedaGrupo)) return 'corpo_invalido';
   if (typeof informado !== 'boolean' || typeof valor !== 'number' || typeof total !== 'number') return 'corpo_invalido';
   if (!Array.isArray(pessoas) || pessoas.length > MEMBROS_MAX || !pessoas.every(idAceito)) return 'corpo_invalido';
@@ -82,17 +95,26 @@ async function lerNovo(req: Request, userId: string): Promise<NovoGasto | ErroDe
   if (pagador !== userId && !pessoas.includes(userId)) return 'voce_nao_esta_no_gasto';
   // Só o gasto de uma pessoa só não precisa dizer em que moeda o grupo divide.
   if (moedaGrupo === null && !soDeQuemPagou(pagador, pessoas)) return 'corpo_invalido';
-  return { id, descricao: descricao.nome, dia, moeda, valor, pagador, pessoas, moedaGrupo, total, informado };
+  return {
+    chave: valorDaChave,
+    pedido: { descricao: descricao.nome, dia, moeda, valor, pagador, pessoas, moedaGrupo, total, informado },
+  };
 }
 
 async function lerNovoAcerto(req: Request): Promise<NovoAcerto | 'corpo_invalido' | 'valor_invalido'> {
   const corpo = await lerCampos(req, ['id', 'de', 'para', 'valor', 'dividaVista', 'moedaVista']);
   if (!corpo) return 'corpo_invalido';
   const { id, de, para, valor, dividaVista, moedaVista } = corpo;
-  if (typeof id !== 'string' || !UUID.test(id) || !idAceito(de) || !idAceito(para)) return 'corpo_invalido';
+  if (!ehUuid(id) || !idAceito(de) || !idAceito(para)) return 'corpo_invalido';
   if (!ehMoeda(moedaVista)) return 'corpo_invalido';
   if (!valorAceito(valor) || !Number.isSafeInteger(dividaVista) || (dividaVista as number) < 1) return 'valor_invalido';
   return { id, de, para, valor, dividaVista: dividaVista as number, moedaVista };
+}
+
+/** A do corpo `{rev}`; null se ele não vale. */
+async function lerRev(c: C): Promise<number | null> {
+  const rev = (await lerCampos(c.req.raw, ['rev']))?.rev;
+  return ehRev(rev) ? rev : null;
 }
 
 export function registrarRotasGastos(rotas: Hono<ComSessao>) {
@@ -116,23 +138,44 @@ export function registrarRotasGastos(rotas: Hono<ComSessao>) {
   });
 
   rotas.post('/:id/gastos', async (c) => {
-    const novo = await lerNovo(c.req.raw, c.get('userId'));
+    const novo = await lerPedido(c.req.raw, c.get('userId'), 'id', ehUuid);
     if (typeof novo === 'string')
       return (await souMembro(c.env.DB, ...ids(c))) ? c.json({ erro: novo }, 400) : naoEncontrado(c);
-    const resultado = await lancarGasto(c.env.DB, ...ids(c), novo);
+    const resultado = await lancarGasto(c.env.DB, ...ids(c), { ...novo.pedido, id: novo.chave });
     if ('erro' in resultado) return c.json(resultado, STATUS[resultado.erro]);
     return c.json({ gasto: resultado.gasto }, resultado.criado ? 201 : 200);
   });
 
   rotas.delete('/:id/gastos/:gastoId', async (c) => {
-    const rev = (await lerCampos(c.req.raw, ['rev']))?.rev;
-    const recusa = await excluirGasto(
-      c.env.DB,
-      ...ids(c),
-      c.req.param('gastoId'),
-      Number.isSafeInteger(rev) ? (rev as number) : null,
-    );
+    const recusa = await excluirGasto(c.env.DB, ...ids(c), c.req.param('gastoId'), await lerRev(c));
     return recusa ? c.json({ erro: recusa }, STATUS_DE_EXCLUIR[recusa]) : c.body(null, 204);
+  });
+
+  /** O corpo não vale: antes de dizer por quê, quem não vê o gasto recebe 404, e quem não pode mudá-lo, 403. */
+  async function recusarCorpo(c: C, gastoId: string, erro: ErroDeDados) {
+    const recusa = await recusaDeAcesso(c.env.DB, ...ids(c), gastoId);
+    return recusa ? c.json({ erro: recusa }, STATUS[recusa]) : c.json({ erro }, 400);
+  }
+
+  rotas.put('/:id/gastos/:gastoId', async (c) => {
+    const gastoId = c.req.param('gastoId');
+    const novo = await lerPedido(c.req.raw, c.get('userId'), 'rev', ehRev);
+    if (typeof novo === 'string') return recusarCorpo(c, gastoId, novo);
+    const resultado = await editarGasto(c.env.DB, ...ids(c), gastoId, novo.chave, novo.pedido);
+    return 'erro' in resultado ? c.json(resultado, STATUS[resultado.erro]) : c.json(resultado);
+  });
+
+  rotas.post('/:id/gastos/:gastoId/restaurar', async (c) => {
+    const gastoId = c.req.param('gastoId');
+    const rev = await lerRev(c);
+    if (rev === null) return recusarCorpo(c, gastoId, 'corpo_invalido');
+    const resultado = await restaurarGasto(c.env.DB, ...ids(c), gastoId, rev);
+    return 'erro' in resultado ? c.json(resultado, STATUS[resultado.erro]) : c.json(resultado);
+  });
+
+  rotas.get('/:id/gastos/:gastoId/versoes', async (c) => {
+    const historico = await versoesDoGasto(c.env.DB, ...ids(c), c.req.param('gastoId'));
+    return historico ? c.json(historico) : naoEncontrado(c);
   });
 
   // ---- Acertos ----

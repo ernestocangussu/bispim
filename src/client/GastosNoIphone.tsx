@@ -1,22 +1,26 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { soDeQuemPagou, type Acerto, type Gasto, type Moeda } from '../shared/gasto';
+import { soDeQuemPagou, type Acerto, type Gasto, type GastoTirado, type Moeda } from '../shared/gasto';
 import { textos } from '../shared/textos';
 import {
   criarAcerto,
   criarGasto,
   desfazerAcerto,
+  editarGasto,
   ErroApi,
   ErroRespostaPerdida,
   ErroSemConexao,
   ESPERA_DO_GASTO_MS,
   excluirGasto,
+  lerVersoes,
   listarGastos,
   mensagemDe,
+  restaurarGasto,
   type GastosDaViagem,
   type NovoAcerto,
   type NovoGasto,
 } from './api';
 import { Camada, Confirmacao } from './camadas';
+import { DetalheDoGasto } from './DetalheDoGasto';
 import { DialogoAcerto, type DividaDoPar } from './DialogoAcerto';
 import { DialogoGasto, type FimDoGasto } from './DialogoGasto';
 import { diaPorExtensoComAno, hojeLocal } from './datas';
@@ -28,9 +32,11 @@ import {
   diaEMes,
   dinheiro,
   fraseDoSaldo,
+  mesmoGasto,
   minhaParte,
   nomeNaLista,
   paresAbertos,
+  quando,
   separarGastos,
   tituloDoDiaDeGasto,
   type Lancamento,
@@ -55,29 +61,20 @@ type Pedido =
   /** `chave`: uma por folha aberta. O fim de um salvamento só fecha a folha que o pediu. */
   | { tipo: 'novo'; chave: number }
   | { tipo: 'ver'; id: string }
-  | { tipo: 'excluir'; gasto: Gasto }
+  | { tipo: 'editar'; chave: number; gasto: Gasto }
+  | { tipo: 'excluir' | 'restaurar'; gasto: Gasto }
   /** As contas com uma pessoa. */
   | { tipo: 'par'; outro: string }
   | ({ tipo: 'acertar'; chave: number; outro: string } & DividaDoPar)
   | { tipo: 'verAcerto'; id: string }
   | { tipo: 'desfazer'; acerto: Acerto };
 
-/** O que a confirmação aberta tira das contas. */
-const alvoDe = (p: Pedido | null) => (p?.tipo === 'excluir' ? p.gasto.id : p?.tipo === 'desfazer' ? p.acerto.id : null);
+/** De que é a confirmação aberta. */
+const alvoDe = (p: Pedido | null) =>
+  p?.tipo === 'excluir' || p?.tipo === 'restaurar' ? p.gasto.id : p?.tipo === 'desfazer' ? p.acerto.id : null;
 
 /** O servidor pode ter gravado: a resposta se perdeu, ou o erro não veio do app. */
 const incerto = (e: unknown) => e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status >= 500);
-
-/** O gasto gravado é o que a folha mandou? */
-const mesmoGasto = (g: Gasto, novo: NovoGasto) =>
-  g.descricao === novo.descricao &&
-  g.dia === novo.dia &&
-  g.moeda === novo.moeda &&
-  g.valor === novo.valor &&
-  g.pagador === novo.pagador &&
-  g.total === novo.total &&
-  (novo.moedaGrupo === null || g.moedaTotal === novo.moedaGrupo) &&
-  Object.keys(g.partes).sort().join() === [...novo.pessoas].sort().join();
 
 /** O acerto gravado é o que a folha mandou? */
 const mesmoAcerto = (a: Acerto, novo: NovoAcerto) => a.de === novo.de && a.para === novo.para && a.valor === novo.valor;
@@ -85,17 +82,20 @@ const mesmoAcerto = (a: Acerto, novo: NovoAcerto) => a.de === novo.de && a.para 
 /** Diz que o servidor respondeu: daí em diante, só falta a releitura. */
 type Chegou = () => void;
 
-/** Algo novo que uma folha manda gravar (um gasto, um pagamento). */
+/** O que uma folha manda gravar: um gasto, novo ou corrigido, ou um pagamento. */
 interface Envio<T> {
   /** A da folha. */
   chave: number;
   id: string;
   oQue: string;
   mandar: () => Promise<T>;
+  /** Onde procurar o que pode ter sido gravado. */
   naLista: (lida: GastosDaViagem) => T[];
   igual: (gravado: T) => boolean;
   /** O id já existe com outros dados. */
-  jaSalvo: (gravado: T) => void;
+  jaSalvo: (gravado: T) => void | Promise<void>;
+  /** Resposta perdida, e a releitura não traz o que se corrigia: devolve se cuidou disso. */
+  sumiu?: (lida: GastosDaViagem) => boolean;
   recusado: (e: unknown) => Promise<void>;
   /** Não gravou: a pessoa manda de novo. */
   semResposta: string;
@@ -103,8 +103,8 @@ interface Envio<T> {
 
 /**
  * Aba Gastos do iPhone (F05): quem deve a quem, os gastos em que a pessoa está e os pagamentos dela, por dia, e as folhas
- * para lançar e para marcar um pagamento. Quem lançou e quem pagou excluem; os outros não veem o botão, e a proteção de
- * verdade é o servidor.
+ * para lançar, corrigir e marcar um pagamento. Quem lançou e quem pagou corrigem, excluem e restauram; os outros não veem os
+ * botões, e a proteção de verdade é o servidor.
  */
 export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura }: Props) {
   const { conta, viagemId } = leitura;
@@ -130,7 +130,10 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
   });
   /** Depois dos 10 s do salvamento, a pessoa pode ter fechado aquela folha e aberto outra. */
   const folhaAberta = (chave: number) =>
-    (naTela.current?.tipo === 'novo' || naTela.current?.tipo === 'acertar') && naTela.current.chave === chave;
+    naTela.current !== null && 'chave' in naTela.current && naTela.current.chave === chave;
+  /** Se a folha ou a confirmação de onde a escrita saiu já não está aberta, a mensagem diz do que é. */
+  const mensagemSobre = (nome: string, mensagem: string, aberta: boolean) =>
+    aberta ? mensagem : t.sobre(nome, mensagem);
   /** A folha cujo salvamento pode ter gravado sem a tela saber. */
   const incerta = useRef<number | null>(null);
   const [verExcluidos, setVerExcluidos] = useState(false);
@@ -233,41 +236,63 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       if (!vivo.current) return null;
       const achado = lida && envio.naLista(lida).find((x) => x.id === envio.id);
       if (!achado) {
+        if (lida && envio.sumiu?.(lida)) return null;
         if (folhaAberta(chave)) erro(lida ? envio.semResposta : textos.viagem.semRespostaSemAtualizar);
         else if (!lida) erro(textos.viagem.confiraSeSalvou(oQue, nomeDaViagem));
         return null;
       }
       seSair(null);
       if (envio.igual(achado)) return achado;
-      envio.jaSalvo(achado);
+      await envio.jaSalvo(achado);
       return null;
     }
   }
 
-  function salvar(chave: number, novo: NovoGasto, responder: (fim: FimDoGasto) => void): Promise<void> {
+  /** `rev` null: um gasto novo. Senão, corrige o que tem o id de `novo`. */
+  function salvar(
+    chave: number,
+    novo: NovoGasto,
+    rev: number | null,
+    responder: (fim: FimDoGasto) => void,
+  ): Promise<void> {
+    const { id, ...dados } = novo;
+    const folha = { chave, novo, rev, responder };
     return escrever(async (chegou) => {
       const gravado = await enviar<Gasto>(chegou, {
         chave,
-        id: novo.id,
+        id,
         oQue: t.oGasto(novo.descricao),
-        mandar: async () => (await criarGasto(conta, viagemId, novo)).gasto,
-        naLista: (lida) => lida.gastos,
+        mandar: async () =>
+          (rev === null
+            ? await criarGasto(conta, viagemId, novo)
+            : await editarGasto(conta, viagemId, id, { ...dados, rev })
+          ).gasto,
+        // O gasto que se corrige já estava na lista: só com outra `rev` ele diz algo da correção.
+        naLista: (lida) => lida.gastos.filter((g) => g.rev !== rev),
         igual: (g) => mesmoGasto(g, novo),
-        jaSalvo: (g) => jaSalvo(g, responder),
-        recusado: (e) => recusado(e, responder),
-        semResposta: t.semRespostaCriar,
+        jaSalvo: (g) => (rev === null ? jaSalvo(g, folha) : mudouAntes(g, folha)),
+        sumiu: (lida) => {
+          if (rev === null || lida.gastos.some((g) => g.id === id)) return false;
+          perdido(folha);
+          return true;
+        },
+        recusado: (e) => recusado(e, folha),
+        semResposta: rev === null ? t.semRespostaCriar : t.semRespostaEditar,
       });
       if (!gravado) return;
       incerta.current = null;
       responder('salvo');
       if (!vivo.current) return;
-      if (folhaAberta(chave)) setPedido(null);
+      const aberta = folhaAberta(chave);
+      if (aberta) setPedido(null);
       if (!gravado.excluido) {
-        await terminar(t.salvo, (l) => comGasto(l, gravado));
+        const feito = rev === null ? t.salvo : t.atualizado;
+        await terminar(mensagemSobre(novo.descricao, feito, aberta), (l) => comGasto(l, gravado));
         return;
       }
       await lerGastos();
-      if (vivo.current) aviso(t.salvoEExcluido(nomeOuVoce(gravado.excluido.por)));
+      if (vivo.current)
+        aviso(mensagemSobre(novo.descricao, t.salvoEExcluido(nomeOuVoce(gravado.excluido.por)), aberta));
     });
   }
 
@@ -317,20 +342,62 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
     });
   }
 
-  function jaSalvo(gravado: Gasto | undefined, responder: (fim: FimDoGasto) => void) {
+  /** Uma folha de gasto que mandou salvar. */
+  interface Folha {
+    chave: number;
+    novo: NovoGasto;
+    rev: number | null;
+    responder: (fim: FimDoGasto) => void;
+  }
+
+  function jaSalvo(gravado: Gasto | undefined, { chave, novo, responder }: Folha) {
     responder('ja_salvo');
-    erro(
-      gravado
-        ? t.jaSalvoComo(gravado.descricao, dinheiro(gravado.valor, gravado.moeda))
-        : textos.errosApi.gasto_ja_salvo,
-    );
+    if (!folhaAberta(chave)) erro(t.sobre(novo.descricao, textos.errosApi.gasto_ja_salvo));
+    else if (gravado) erro(t.jaSalvoComo(gravado.descricao, dinheiro(gravado.valor, gravado.moeda)));
+    else erro(textos.errosApi.gasto_ja_salvo);
+  }
+
+  /** O gasto mudou com a folha aberta: ela mostra quem mudou e como ele está, e mantém o texto. */
+  async function mudouAntes(agora: Gasto, { chave, novo, responder }: Folha) {
+    ajustar((l) => comGasto(l, agora));
+    if (!folhaAberta(chave)) {
+      erro(t.sobre(novo.descricao, textos.errosApi.gasto_mudou));
+      return;
+    }
+    let por = null;
+    if (!agora.excluido) {
+      try {
+        const { versoes, pessoas } = await lerVersoes(conta, viagemId, agora.id);
+        por = pessoas.find((p) => p.id === versoes[0]?.por) ?? null;
+      } catch {
+        // Sem o histórico, o aviso não diz quem foi.
+      }
+    }
+    if (vivo.current) responder({ conflito: agora, por });
+  }
+
+  /** O gasto que se corrigia não é mais da pessoa. */
+  function perdido({ chave, novo }: Folha) {
+    if (folhaAberta(chave)) setPedido(null);
+    if (incerta.current === chave) incerta.current = null;
+    erro(t.sobre(novo.descricao, t.naoExiste));
   }
 
   /** O servidor recusou: a folha continua com o texto e, no que der, já mostra o que mudou. */
-  async function recusado(e: unknown, responder: (fim: FimDoGasto) => void) {
+  async function recusado(e: unknown, folha: Folha) {
+    const { responder, novo, rev } = folha;
     const { codigo, corpo } = e instanceof ErroApi ? e : { codigo: null, corpo: {} };
     const mensagem = mensagemDe(e);
-    if (codigo === 'sem_cotacao') {
+    if (rev !== null && codigo === 'nao_encontrado') {
+      perdido(folha);
+      await lerGastos();
+    } else if (!folhaAberta(folha.chave)) {
+      erro(t.sobre(novo.descricao, mensagem));
+      await lerGastos();
+    } else if (codigo === 'gasto_mudou') {
+      await mudouAntes((corpo as { gasto: Gasto }).gasto, folha);
+      await lerGastos();
+    } else if (codigo === 'sem_cotacao') {
       // A folha pede o valor convertido e diz por quê.
       responder('sem_cotacao');
     } else if (codigo === 'total_mudou') {
@@ -343,68 +410,81 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       erro(t.moedaMudou(t.moedas[moeda]));
       await lerGastos();
     } else if (codigo === 'gasto_ja_salvo') {
-      jaSalvo((corpo as { gasto?: Gasto }).gasto, responder);
+      jaSalvo((corpo as { gasto?: Gasto }).gasto, folha);
       await lerGastos();
     } else if (codigo === 'descricao_invalida') responder({ campo: 'descricao', mensagem });
     else if (codigo === 'valor_invalido') responder({ campo: 'valor', mensagem });
     else if (codigo === 'dia_invalido') responder({ campo: 'dia', mensagem: t.form.diaInvalido });
     else {
       erro(mensagem);
-      // Alguém saiu, ou a própria pessoa deixou de ver a viagem.
-      if (codigo === 'pessoa_saiu' || codigo === 'nao_encontrado') await lerGastos();
+      // Alguém saiu, a própria pessoa deixou de ver a viagem, ou o gasto passou a outra pessoa.
+      if (codigo === 'pessoa_saiu' || codigo === 'nao_encontrado' || codigo === 'sem_permissao') await lerGastos();
     }
   }
 
-  /** Tira das contas o que está na confirmação aberta: exclui um gasto, ou desfaz um pagamento. */
-  function tirar(o: {
+  /** Faz o que está na confirmação aberta: exclui ou restaura um gasto, ou desfaz um pagamento. */
+  function confirmado(o: {
     id: string;
+    /** No começo de uma mensagem. */
+    nome: string;
     oQue: string;
-    mandar: () => Promise<void>;
-    /** Já está fora das contas? null: não está mais na lista. */
-    fora: (lida: GastosDaViagem) => boolean | null;
+    /** Devolve como a lista fica. */
+    mandar: () => Promise<(lista: GastosDaViagem) => GastosDaViagem>;
+    /** Já está como se quer? null: não está mais na lista. */
+    pronto: (lida: GastosDaViagem) => boolean | null;
     feito: string;
     naoExiste: string;
+    mensagem?: (e: unknown) => string;
   }) {
+    const mensagemDoErro = o.mensagem ?? mensagemDe;
     // Depois dos 10 s, a pessoa pode ter fechado a confirmação e aberto outra coisa.
+    const aberta = () => alvoDe(naTela.current) === o.id;
+    const sobre = (mensagem: string) => mensagemSobre(o.nome, mensagem, aberta());
     const fecharConfirmacao = () => {
-      if (alvoDe(naTela.current) === o.id) setPedido(null);
+      if (aberta()) setPedido(null);
     };
     void escrever(async (chegou) => {
+      let mudar: ((lista: GastosDaViagem) => GastosDaViagem) | undefined;
       try {
-        await gravar(o.mandar, o.oQue);
+        mudar = await gravar(o.mandar, o.oQue);
         chegou();
       } catch (e) {
         if (!vivo.current || telaSemConta(e)) return;
         if (e instanceof ErroSemConexao) {
-          erro(mensagemDe(e));
+          erro(sobre(mensagemDe(e)));
           return;
         }
         if (!incerto(e)) chegou();
         const lida = await lerGastos();
         if (!vivo.current) return;
-        const fora = lida && o.fora(lida);
-        if (!fora) {
-          const sumiu = lida !== null && fora === null;
+        const pronto = lida && o.pronto(lida);
+        if (!pronto) {
+          const sumiu = lida !== null && pronto === null;
+          if (sumiu) erro(sobre(o.naoExiste));
+          else erro(sobre(!lida && incerto(e) ? textos.viagem.semRespostaSemAtualizar : mensagemDoErro(e)));
           // Com a resposta perdida, dá para tentar de novo daqui; nas recusas, a tela estava velha.
           if (!incerto(e) || sumiu) fecharConfirmacao();
-          if (sumiu) erro(o.naoExiste);
-          else erro(!lida && incerto(e) ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
           return;
         }
         seSair(null);
       }
       if (!vivo.current) return;
+      const feito = sobre(o.feito);
       fecharConfirmacao();
-      await terminar(o.feito);
+      await terminar(feito, mudar);
     });
   }
 
   const excluir = (g: Gasto) =>
-    tirar({
+    confirmado({
       id: g.id,
+      nome: g.descricao,
       oQue: t.oGasto(g.descricao),
-      mandar: () => excluirGasto(conta, viagemId, g.id, g.rev),
-      fora: (lida) => {
+      mandar: async () => {
+        await excluirGasto(conta, viagemId, g.id, g.rev);
+        return (l) => comGasto(l, { ...g, rev: g.rev + 1, excluido: { por: conta, em: Date.now() } });
+      },
+      pronto: (lida) => {
         const agora = lida.gastos.find((x) => x.id === g.id);
         return agora ? agora.excluido !== null : null;
       },
@@ -412,12 +492,37 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       naoExiste: t.naoExiste,
     });
 
+  const restaurar = (g: Gasto) =>
+    confirmado({
+      id: g.id,
+      nome: g.descricao,
+      oQue: t.oGasto(g.descricao),
+      mandar: async () => {
+        const { gasto } = await restaurarGasto(conta, viagemId, g.id, g.rev);
+        return (l) => comGasto(l, gasto);
+      },
+      pronto: (lida) => {
+        const agora = lida.gastos.find((x) => x.id === g.id);
+        return agora ? agora.excluido === null : null;
+      },
+      feito: t.restaurado,
+      naoExiste: t.naoExiste,
+      mensagem: (e) =>
+        e instanceof ErroApi && e.codigo === 'moeda_do_grupo_mudou'
+          ? t.restaurarOutraMoeda(t.moedas[g.moedaTotal], t.moedas[(e.corpo as Pick<Gasto, 'moeda'>).moeda])
+          : mensagemDe(e),
+    });
+
   const desfazer = (a: Acerto) =>
-    tirar({
+    confirmado({
       id: a.id,
+      nome: tp.nome(dinheiro(a.valor, a.moeda)),
       oQue: tp.oPagamento(dinheiro(a.valor, a.moeda)),
-      mandar: () => desfazerAcerto(conta, viagemId, a.id),
-      fora: (lida) => {
+      mandar: async () => {
+        await desfazerAcerto(conta, viagemId, a.id);
+        return (l) => comAcerto(l, { ...a, cancelado: { por: conta, em: Date.now() } });
+      },
+      pronto: (lida) => {
         const agora = lida.acertos.find((x) => x.id === a.id);
         return agora ? agora.cancelado !== null : null;
       },
@@ -441,6 +546,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         </span>
         <span className="linha-sub">
           {pagou(g)} · {minhaParte(g, conta)}
+          {g.editado && ` · ${t.editado}`}
         </span>
         {total && <span className="linha-sub">{total}</span>}
         {g.excluido && (
@@ -489,7 +595,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
           tabIndex={0}
           data-testid={g ? `gasto-${id}` : `acerto-${id}`}
           aria-haspopup="dialog"
-          className="linha"
+          className={`linha ${g?.excluido ? 'gasto-excluido' : ''}`}
           onClick={() => abrir({ tipo: g ? 'ver' : 'verAcerto', id })}
         >
           {g ? textoDoGasto(g) : textoDoAcerto(a)}
@@ -498,6 +604,26 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       </li>
     );
   }
+
+  /** Só o que a pessoa viu até sair do gasto. Não abre nada: ele não é mais dela. */
+  const linhaDoTirado = (g: GastoTirado) => (
+    <li key={g.gastoId} data-testid={`gasto-tirado-${g.gastoId}`} className="linha">
+      <span className="linha-texto">
+        <strong className="linha-titulo">{t.tirados.linha(g.porNome, g.descricao)}</strong>
+        <span className="linha-sub">
+          {[
+            diaEMes(g.dia),
+            dinheiro(g.total, g.moeda),
+            g.pagou && t.tirados.vocePagou,
+            g.parte === null ? t.tirados.naoDividia : t.suaParte(dinheiro(g.parte, g.moeda)),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        <span className="linha-sub">{quando(g.em)}</span>
+      </span>
+    </li>
+  );
 
   /** Uma pessoa por linha; quem está quite não aparece. */
   function saldos({ moeda }: GastosDaViagem, pares: ReturnType<typeof paresAbertos>) {
@@ -667,22 +793,22 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
             >
               {t.excluidos(excluidos.length)}
             </Botao>
-            {verExcluidos && (
-              <ul className="grupo linhas">
-                {excluidos.map((g) => (
-                  <li key={g.id} data-testid={`gasto-${g.id}`} className="linha gasto-excluido">
-                    {textoDoGasto(g)}
-                  </li>
-                ))}
-              </ul>
-            )}
+            {verExcluidos && <ul className="grupo linhas">{excluidos.map((gasto) => linhaDe({ gasto }))}</ul>}
+          </section>
+        )}
+        {lista.tirados.length > 0 && (
+          <section aria-labelledby="gastos-tirados">
+            <h3 id="gastos-tirados" className="titulo-lista titulo-bloco">
+              {t.tirados.titulo}
+            </h3>
+            <ul className="grupo linhas">{lista.tirados.map(linhaDoTirado)}</ul>
           </section>
         )}
       </>
     );
   }
 
-  const visto = pedido?.tipo === 'ver' ? lista?.gastos.find((g) => g.id === pedido.id && !g.excluido) : undefined;
+  const visto = pedido?.tipo === 'ver' ? lista?.gastos.find((g) => g.id === pedido.id) : undefined;
   const acertoVisto =
     pedido?.tipo === 'verAcerto' ? lista?.acertos.find((a) => a.id === pedido.id && !a.cancelado) : undefined;
   /** Só na camada de onde a escrita saiu. */
@@ -698,66 +824,40 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
     >
       {conteudo()}
 
-      {pedido?.tipo === 'novo' && lista && (
+      {(pedido?.tipo === 'novo' || pedido?.tipo === 'editar') && lista && (
         <DialogoGasto
           key={pedido.chave}
           conta={conta}
           viagemId={viagemId}
           dados={lista}
+          gasto={pedido.tipo === 'editar' ? pedido.gasto : undefined}
           ocupado={ocupado}
           liberado={liberado}
           espera={espera}
-          aoSalvar={(novo, responder) => salvar(pedido.chave, novo, responder)}
+          aoSalvar={(novo, rev, responder) => salvar(pedido.chave, novo, rev, responder)}
           aoFechar={fechar}
           aoLimparErro={() => erro(null)}
           aoPerderViagem={() => aoPerder.current()}
         />
       )}
 
-      {visto && (
-        <Camada
-          tipo="folha"
-          alca
-          titulo={visto.descricao}
-          testid="detalhe-gasto"
+      {visto && lista && (
+        <DetalheDoGasto
+          key={visto.id}
+          gasto={visto}
+          conta={conta}
+          viagemId={viagemId}
+          pessoas={lista.pessoas}
           aoFechar={fechar}
-          pe={
-            (visto.criadoPor === conta || visto.pagador === conta) && (
-              <Botao tipo="perigo" data-testid="excluir-gasto" onClick={() => abrir({ tipo: 'excluir', gasto: visto })}>
-                {t.excluir}
-              </Botao>
-            )
-          }
-        >
-          <div className="pilha">
-            <div>
-              <p className="titulo-grande">{dinheiro(visto.valor, visto.moeda)}</p>
-              {convertido(visto) && <p>{convertido(visto)}</p>}
-              <p className="leve">
-                {pagou(visto)} · {diaPorExtensoComAno(visto.dia)}
-              </p>
-            </div>
-            <section aria-labelledby="divisao-do-gasto">
-              <h3 id="divisao-do-gasto" className="titulo-lista titulo-bloco">
-                {t.divisao}
-              </h3>
-              <ul className="grupo linhas">
-                {Object.entries(visto.partes).map(([id, valor]) => (
-                  <li key={id} className="linha parte-do-gasto">
-                    <span className="linha-texto">
-                      {nomeDe(id)}
-                      {id === conta && ` (${textos.viagem.voce})`}
-                    </span>
-                    <span className="gasto-pago">{dinheiro(valor, visto.moedaTotal)}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            <p className="leve">
-              {visto.criadoPor === conta ? t.lancadoPorVoce : t.lancadoPor(nomeDe(visto.criadoPor))}
-            </p>
-          </div>
-        </Camada>
+          aoEditar={() => abrir({ tipo: 'editar', chave: ++folhas.current, gasto: visto })}
+          aoExcluir={() => abrir({ tipo: 'excluir', gasto: visto })}
+          aoRestaurar={() => abrir({ tipo: 'restaurar', gasto: visto })}
+          aoSumir={() => {
+            setPedido(null);
+            erro(t.sobre(visto.descricao, t.naoExiste));
+            void reler();
+          }}
+        />
       )}
 
       {pedido?.tipo === 'excluir' && (
@@ -773,6 +873,24 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
           liberada={liberado}
           espera={espera}
           aoConfirmar={() => excluir(pedido.gasto)}
+          aoCancelar={fechar}
+        />
+      )}
+
+      {pedido?.tipo === 'restaurar' && (
+        <Confirmacao
+          titulo={t.confirmarRestaurar(pedido.gasto.descricao)}
+          texto={
+            soDeQuemPagou(pedido.gasto.pagador, Object.keys(pedido.gasto.partes))
+              ? t.efeitoRestaurarSoSeu
+              : t.efeitoRestaurar
+          }
+          rotulo={t.botaoRestaurar}
+          perigo={false}
+          ocupado={ocupado}
+          liberada={liberado}
+          espera={espera}
+          aoConfirmar={() => restaurar(pedido.gasto)}
           aoCancelar={fechar}
         />
       )}

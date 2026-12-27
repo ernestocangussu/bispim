@@ -167,11 +167,12 @@ export const textos = {
     voce_nao_esta_no_gasto: 'Você precisa ter pago ou estar na divisão.',
     pessoa_saiu: 'Alguém deste gasto não participa mais da viagem. Confira quem pagou e quem divide, e salve de novo.',
     sem_cotacao: 'Não há cotação para este dia agora. Digite o valor convertido.',
-    limite_de_gastos: 'Não dá para lançar mais gastos nesta viagem: ela chegou ao limite do app.',
+    limite_de_gastos: 'Não dá para lançar mais gastos nesta viagem: ela chegou a 300, contando os excluídos.',
+    limite_de_mudancas: 'Nada foi gravado: este gasto já chegou ao máximo de 100 mudanças.',
     gasto_ja_salvo: 'Este gasto já tinha sido salvo, com outros dados.',
     total_mudou: 'O valor convertido mudou. Confira o novo e salve de novo.',
     moeda_do_grupo_mudou: 'O grupo já divide em outra moeda. Confira e salve de novo.',
-    gasto_mudou: 'Este gasto mudou desde que você abriu. Nada foi excluído: confira e tente de novo.',
+    gasto_mudou: 'Este gasto mudou desde que você abriu. Nada foi gravado: confira e tente de novo.',
     saldo_mudou: 'O saldo mudou, e nada foi gravado. Confira e marque de novo.',
     acerto_ja_salvo: 'Este pagamento já tinha sido marcado, com outros dados.',
     limite_de_acertos: 'Não dá para marcar mais pagamentos nesta viagem: ela chegou ao limite do app.',
@@ -742,6 +743,7 @@ export const textos = {
   // Gastos do grupo (F05), no iPhone.
   gastos: {
     novo: 'Novo gasto',
+    editar: 'Editar gasto',
     nenhum: 'Nenhum gasto ainda.',
     soEnvolvidos: 'Cada gasto só aparece para quem pagou e para quem divide.',
     carregando: 'Carregando gastos…',
@@ -754,6 +756,7 @@ export const textos = {
     suaParte: (valor: string) => `sua parte ${valor}`,
     soSeu: 'só seu',
     naoDivide: 'você não divide',
+    editado: 'editado',
     convertido: (valor: string, dia: string) => `≈ ${valor} · cotação de ${dia}`,
     informado: (valor: string) => `${valor} · valor informado`,
     excluidos: (n: number) => `Excluídos (${n})`,
@@ -772,11 +775,73 @@ export const textos = {
     efeitoExcluirSoSeu: 'O gasto fica em Excluídos, que só você vê.',
     excluido: 'Gasto excluído.',
     salvo: 'Gasto salvo.',
+    atualizado: 'Gasto atualizado.',
+    restaurar: 'Restaurar gasto',
+    botaoRestaurar: 'Restaurar',
+    confirmarRestaurar: (descricao: string) => `Restaurar ${descricao}?`,
+    efeitoRestaurar: 'O gasto volta para as contas de todos os envolvidos, como estava.',
+    efeitoRestaurarSoSeu: 'O gasto volta para a sua lista, como estava.',
+    restaurado: 'Gasto restaurado.',
+    restaurarOutraMoeda: (deste: string, grupo: string) =>
+      `Não dá para restaurar: este gasto foi dividido em ${deste.toLocaleLowerCase('pt-BR')}, e o grupo agora divide em ${grupo.toLocaleLowerCase('pt-BR')}.`,
+    // Um resultado que chega com outra coisa na tela diz de que gasto é.
+    sobre: (nome: string, mensagem: string) => `${nome}: ${mensagem}`,
+    /** "26/12, às 14:30" */
+    quando: (dia: string, hora: string) => `${dia}, às ${hora}`,
+    historico: {
+      titulo: 'Histórico',
+      carregando: 'Carregando o histórico…',
+      falhou: 'Não foi possível carregar o histórico.',
+      deNovo: 'Tentar de novo',
+      nenhuma: 'Nenhuma mudança até agora.',
+      voce: 'Você',
+      acoes: { editou: 'editou', excluiu: 'excluiu', restaurou: 'restaurou' },
+      incluiu: 'incluiu você',
+      tirou: 'tirou você',
+      mudanca: (antes: string, depois: string) => `${antes} → ${depois}`,
+      campos: {
+        descricao: 'Descrição',
+        valor: 'Valor',
+        convertido: 'Convertido',
+        dia: 'Dia',
+        pagador: 'Quem pagou',
+        divisao: 'Dividido entre',
+        parte: 'Sua parte',
+      },
+      semConversao: 'sem conversão',
+      foraDaDivisao: 'fora da divisão',
+    },
+    tirados: {
+      titulo: 'Você não está mais nestes gastos',
+      linha: (nome: string, descricao: string) => `${nome} tirou você de ${descricao}`,
+      vocePagou: 'você tinha pagado',
+      naoDividia: 'você não dividia',
+    },
+    // Alguém mudou o gasto com a folha aberta.
+    conflito: {
+      mudou: 'Este gasto mudou enquanto você editava.',
+      mudouPor: (nome: string) => `${nome} mudou este gasto enquanto você editava.`,
+      mudouPorVoce: 'Você mudou este gasto em outro lugar.',
+      agora: (gasto: string) => `Agora está assim: ${gasto}.`,
+      porCima: 'O que você digitou continua aqui. Se salvar de novo, ele entra no lugar.',
+      excluido: (nome: string) => `${nome} excluiu este gasto. Não dá mais para salvar.`,
+      excluidoPorVoce: 'Você excluiu este gasto em outro lugar. Não dá mais para salvar.',
+      entre: (nomes: string[]) => `dividido entre ${emLista(nomes)}`,
+    },
+    // O mesmo dia, moeda e valor de outro gasto.
+    repetido: {
+      titulo: 'Este gasto já foi lançado?',
+      texto: (descricao: string, valor: string, pagou: string) =>
+        `${descricao}, de ${valor}, já está na lista no mesmo dia. ${pagou}. Se for outro gasto, pode salvar.`,
+      salvar: 'Salvar',
+      voltar: 'Voltar',
+    },
     // Repetido por causa de uma resposta perdida, e alguém já tinha excluído.
     salvoEExcluido: (nome: string) => `O gasto foi salvo, e ${nome} já o excluiu. Está em Excluídos.`,
     naoExiste: 'Este gasto não está mais disponível para você.',
     semRespostaCriar:
       'Sem resposta do servidor. A lista foi atualizada, e o gasto não está nela: salve de novo. Ele não entra duas vezes.',
+    semRespostaEditar: 'Sem resposta do servidor. A lista foi atualizada, e a mudança não está nela: salve de novo.',
     jaSalvoComo: (descricao: string, valor: string) =>
       `O primeiro envio tinha chegado: ${descricao}, ${valor}, já está na lista. Se salvar agora, entra outro gasto.`,
     moedaMudou: (moeda: string) =>
@@ -829,6 +894,7 @@ export const textos = {
       desfeitoPorVoce: 'Desfeito por você',
       naoExiste: 'Este pagamento não está mais disponível para você.',
       oPagamento: (valor: string) => `pagamento de ${valor}`,
+      nome: (valor: string) => `Pagamento de ${valor}`,
     },
     // Na confirmação de remover alguém da viagem, ou de sair dela.
     aoSair: {
@@ -856,6 +922,9 @@ export const textos = {
       semCotacao: 'Não há cotação para este dia agora. Digite quanto deu na moeda do grupo.',
       salvar: 'Salvar gasto',
       onde: 'no gasto novo',
+      ondeEditar: 'no gasto aberto',
+      totalDeAntes: (valor: string) => `Antes: ${valor}, digitado`,
+      confiraTotal: 'Digite o novo valor convertido ou use a cotação.',
       valorInvalido: 'Digite o valor, como 12,50.',
       valorAlto: 'O valor pode ser no máximo 999.999,99.',
       descricaoVazia: 'Digite a descrição.',

@@ -1,8 +1,16 @@
 // O que a tela de Gastos mostra (F05): ler e escrever valores, agrupar por dia e dizer quem vê.
-import { saldosPorPar, soDeQuemPagou, VALOR_MAX, type Acerto, type Gasto, type Moeda } from '../shared/gasto';
+import {
+  saldosPorPar,
+  soDeQuemPagou,
+  VALOR_MAX,
+  type Acerto,
+  type DadosDoGasto,
+  type Gasto,
+  type Moeda,
+} from '../shared/gasto';
 import { textos } from '../shared/textos';
-import type { GastosDaViagem } from './api';
-import { diaPorExtenso, diaPorExtensoComAno, hojeLocal } from './datas';
+import type { GastosDaViagem, NovoGasto } from './api';
+import { diaPorExtenso, diaPorExtensoComAno, formatarData, hojeLocal } from './datas';
 
 const t = textos.gastos;
 
@@ -39,7 +47,7 @@ export function minhaParte(g: Gasto, eu: string): string {
 }
 
 /** "£41,86 · valor informado" ou "≈ £41,86 · cotação de 24/12"; null se não houve conversão. */
-export function convertido(g: Gasto): string | null {
+export function convertido(g: Pick<Gasto, 'moeda' | 'moedaTotal' | 'total' | 'informado' | 'taxaDia'>): string | null {
   if (g.moeda === g.moedaTotal) return null;
   const total = dinheiro(g.total, g.moedaTotal);
   return g.informado || g.taxaDia === null ? t.informado(total) : t.convertido(total, diaEMes(g.taxaDia));
@@ -47,6 +55,13 @@ export function convertido(g: Gasto): string | null {
 
 /** AAAA-MM-DD para "24/12". */
 export const diaEMes = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+
+/** Um instante, na hora do aparelho: "26/12, às 14:30". */
+export function quando(ms: number): string {
+  const d = new Date(ms);
+  const hora = [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  return t.quando(diaEMes(hojeLocal(ms)), hora);
+}
 
 /** O dia no alto de um bloco; com o ano, se não é o de agora. */
 export const tituloDoDiaDeGasto = (dia: string, hoje: string): string =>
@@ -75,6 +90,68 @@ export function separarGastos({ gastos, acertos }: Pick<GastosDaViagem, 'gastos'
       .map(([dia, doDia]) => ({ dia, lancamentos: doDia.sort((a, b) => criadoEm(b) - criadoEm(a)) })),
     excluidos: gastos.filter((g) => g.excluido),
   };
+}
+
+// ---- Corrigir ----
+
+/** O gasto gravado é o que a folha manda? */
+export const mesmoGasto = (g: Gasto, novo: Omit<NovoGasto, 'id'>): boolean =>
+  g.descricao === novo.descricao &&
+  g.dia === novo.dia &&
+  g.moeda === novo.moeda &&
+  g.valor === novo.valor &&
+  g.pagador === novo.pagador &&
+  g.total === novo.total &&
+  g.informado === novo.informado &&
+  (novo.moedaGrupo === null || g.moedaTotal === novo.moedaGrupo) &&
+  Object.keys(g.partes).sort().join() === [...novo.pessoas].sort().join();
+
+type DiaEValor = Pick<Gasto, 'id' | 'dia' | 'moeda' | 'valor'>;
+
+/**
+ * Um gasto valendo, que não é o próprio, com o mesmo dia, moeda e valor (F05, B7). `antes`: o que se corrige; se nada disso
+ * mudou nele, não há o que avisar.
+ */
+export function gastoRepetido(gastos: Gasto[], novo: DiaEValor, antes: DiaEValor | null): Gasto | null {
+  const igual = (g: DiaEValor) => g.dia === novo.dia && g.moeda === novo.moeda && g.valor === novo.valor;
+  if (antes && igual(antes)) return null;
+  return gastos.find((g) => g.id !== novo.id && !g.excluido && igual(g)) ?? null;
+}
+
+type CampoDoHistorico = keyof typeof t.historico.campos;
+
+/** O que uma mudança trocou, na ordem da tela. Sem um dos lados, só o valor e a parte de `eu` do outro. */
+export function oQueMudou(
+  antes: DadosDoGasto | null,
+  depois: DadosDoGasto | null,
+  eu: string,
+  nomeDe: (id: string) => string,
+): { campo: CampoDoHistorico; texto: string }[] {
+  const h = t.historico;
+  const valor = (g: DadosDoGasto) => dinheiro(g.valor, g.moeda);
+  const parte = (g: DadosDoGasto) =>
+    Object.hasOwn(g.partes, eu) ? dinheiro(g.partes[eu]!, g.moedaTotal) : h.foraDaDivisao;
+  const so = antes ?? depois;
+  if (!antes || !depois) {
+    if (!so) return [];
+    return [
+      { campo: 'valor', texto: valor(so) },
+      { campo: 'parte', texto: parte(so) },
+    ];
+  }
+  const campos: [CampoDoHistorico, (g: DadosDoGasto) => string][] = [
+    ['descricao', (g) => g.descricao],
+    ['valor', valor],
+    ['convertido', (g) => convertido(g) ?? h.semConversao],
+    ['dia', (g) => formatarData(g.dia)],
+    ['pagador', (g) => nomeDe(g.pagador)],
+    ['divisao', (g) => Object.keys(g.partes).sort().map(nomeDe).join(', ')],
+    ['parte', parte],
+  ];
+  return campos
+    .map(([campo, ler]) => ({ campo, de: ler(antes), para: ler(depois) }))
+    .filter(({ de, para }) => de !== para)
+    .map(({ campo, de, para }) => ({ campo, texto: h.mudanca(de, para) }));
 }
 
 // ---- O que acabou de ser gravado, antes da releitura ----

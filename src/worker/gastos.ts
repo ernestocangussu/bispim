@@ -1,8 +1,8 @@
-// Gastos do grupo (F05). Só quem pagou e quem está na divisão veem um gasto, e nem o criador da viagem vê os outros: o
+// Gastos do grupo (F05): ler e lançar; corrigir, excluir e restaurar estão em mudancas-gasto.ts. Só quem pagou e quem está na divisão veem um gasto, e nem o criador da viagem vê os outros: o
 // filtro está no SQL de cada comando. Como no resto do app, a permissão é conferida no mesmo SQL que grava; as leituras do
 // batch só explicam a recusa.
 import { converter, GASTOS_POR_VIAGEM_MAX, repartir, soDeQuemPagou, valorAceito } from '../shared/gasto';
-import type { Acerto, Gasto, Moeda } from '../shared/gasto';
+import type { Acerto, DadosDoGasto, Gasto, GastoTirado, Moeda } from '../shared/gasto';
 import { acertoDa, LINHA_DE_ACERTO, VEJO_ACERTO, type LinhaDeAcerto } from './acertos';
 import { AGORA } from './convite';
 import { cotacaoGravada } from './cotacao';
@@ -12,34 +12,55 @@ import { ACESSO, mudou, primeira } from './viagens';
 
 const QUEM = `SELECT 1 AS membro FROM ${ACESSO}`;
 
+const PARTE_MINHA = (dados: string) => `json_extract(${dados}, '$.partes.' || json_quote(?2))`;
+
 /** A pessoa ?2, membro ativo da viagem ?1, está no gasto `g`: pagou ou está na divisão. */
-const VEJO = `g.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
+export const VEJO = `g.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})
   AND (g.pagador_id = ?2 OR EXISTS (SELECT 1 FROM gasto_parte minha WHERE minha.gasto_id = g.id AND minha.user_id = ?2))`;
-/** Quem exclui, entre os que veem. */
-const POSSO_MUDAR = `?2 IN (g.criado_por, g.pagador_id)`;
+/** Estes dados de um gasto (JSON de DadosDoGasto) têm a pessoa ?2, como quem pagou ou na divisão. */
+export const ESTAVA = (dados: string) =>
+  `(json_extract(${dados}, '$.pagador') = ?2 OR ${PARTE_MINHA(dados)} IS NOT NULL)`;
 
-const QUANTOS = `(SELECT count(*) FROM gasto WHERE viagem_id = ?1 AND excluido_em IS NULL)`;
+const QUANTOS = `(SELECT count(*) FROM gasto WHERE viagem_id = ?1)`;
+const TIRADOS_MAX = 20;
 
-interface Linha extends Omit<Gasto, 'informado' | 'partes' | 'excluido'> {
+export interface Linha extends Omit<Gasto, 'informado' | 'editado' | 'partes' | 'excluido'> {
   informado: number;
+  editado: number;
   /** JSON. */
   partes: string;
   excluidoPor: string | null;
   excluidoEm: number | null;
 }
 
-const LINHA = `SELECT g.id, g.criado_por AS criadoPor, g.pagador_id AS pagador, g.descricao, g.dia, g.moeda, g.valor,
+export const LINHA = `SELECT g.id, g.criado_por AS criadoPor, g.pagador_id AS pagador, g.descricao, g.dia, g.moeda, g.valor,
     g.moeda_total AS moedaTotal, g.total, g.taxa_dia AS taxaDia, g.total_informado AS informado, g.rev,
     g.criado_em AS criadoEm, g.excluido_por AS excluidoPor, g.excluido_em AS excluidoEm,
+    EXISTS (SELECT 1 FROM gasto_versao e WHERE e.gasto_id = g.id AND e.acao = 'editou') AS editado,
     (SELECT json_group_object(p.user_id, p.valor) FROM gasto_parte p WHERE p.gasto_id = g.id) AS partes
   FROM gasto g WHERE ${VEJO}`;
 
-const gastoDa = ({ informado, partes, excluidoPor, excluidoEm, ...resto }: Linha): Gasto => ({
+export const gastoDa = ({ informado, editado, partes, excluidoPor, excluidoEm, ...resto }: Linha): Gasto => ({
   ...resto,
   informado: !!informado,
+  editado: !!editado,
   partes: JSON.parse(partes) as Record<string, number>,
   excluido: excluidoPor !== null && excluidoEm !== null ? { por: excluidoPor, em: excluidoEm } : null,
 });
+
+/**
+ * Os gastos de que tiraram a pessoa: a última versão em que ela estava, com quem a tirou. Nada do que veio depois. Sem o
+ * acesso à viagem, nenhuma linha.
+ */
+const TIRADOS = `SELECT g.id AS gastoId, v.por, u.name AS porNome, v.em, json_extract(v.dados, '$.descricao') AS descricao,
+    json_extract(v.dados, '$.dia') AS dia, json_extract(v.dados, '$.moedaTotal') AS moeda,
+    json_extract(v.dados, '$.total') AS total, json_extract(v.dados, '$.pagador') = ?2 AS pagou,
+    ${PARTE_MINHA('v.dados')} AS parte
+  FROM gasto g JOIN gasto_versao v ON v.gasto_id = g.id JOIN "user" u ON u.id = v.por
+  WHERE g.viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO}) AND g.pagador_id <> ?2
+    AND NOT EXISTS (SELECT 1 FROM gasto_parte p WHERE p.gasto_id = g.id AND p.user_id = ?2)
+    AND v.rev = (SELECT max(x.rev) FROM gasto_versao x WHERE x.gasto_id = g.id AND ${ESTAVA('x.dados')})
+  ORDER BY v.em DESC, g.id LIMIT ${TIRADOS_MAX}`;
 
 export async function souMembro(db: D1Database, viagemId: string, userId: string): Promise<boolean> {
   return (await comando(db, QUEM, [viagemId, userId]).first()) !== null;
@@ -56,12 +77,14 @@ export interface GastosDaViagem {
   gastos: Gasto[];
   /** Só os da pessoa, do mais novo ao mais antigo, com os desfeitos. */
   acertos: Acerto[];
+  /** Os gastos de que tiraram a pessoa, do mais novo ao mais antigo. Fora das contas. */
+  tirados: GastoTirado[];
 }
 
 /** null se a pessoa não é membro ativo. */
 export async function listarGastos(db: D1Database, viagemId: string, userId: string): Promise<GastosDaViagem | null> {
   const valores = [viagemId, userId];
-  const [acesso, pessoas, gastos, acertos] = await db.batch([
+  const [acesso, pessoas, gastos, acertos, tirados] = await db.batch([
     comando(db, `SELECT ${MOEDA_DO_GRUPO} AS moeda FROM ${ACESSO}`, valores),
     comando(
       db,
@@ -76,6 +99,7 @@ export async function listarGastos(db: D1Database, viagemId: string, userId: str
     ),
     comando(db, `${LINHA} ORDER BY g.dia DESC, g.criado_em DESC, g.id DESC`, valores),
     comando(db, `${LINHA_DE_ACERTO} ORDER BY a.criado_em DESC, a.id DESC`, valores),
+    comando(db, TIRADOS, valores),
   ]);
   const eu = primeira<{ moeda: Moeda | null }>(acesso);
   if (!eu) return null;
@@ -87,6 +111,10 @@ export async function listarGastos(db: D1Database, viagemId: string, userId: str
     })),
     gastos: (gastos?.results as unknown as Linha[]).map(gastoDa),
     acertos: (acertos?.results as unknown as LinhaDeAcerto[]).map(acertoDa),
+    tirados: (tirados?.results as (Omit<GastoTirado, 'pagou'> & { pagou: number })[]).map((x) => ({
+      ...x,
+      pagou: !!x.pagou,
+    })),
   };
 }
 
@@ -112,10 +140,56 @@ export type RecusaGasto =
   | { erro: 'total_mudou'; total: number; taxaDia: string | null }
   | { erro: 'moeda_do_grupo_mudou'; moeda: Moeda };
 
-/** O gasto gravado é o que este pedido lançaria? */
-function mesmoPedido(g: Gasto, novo: NovoGasto, moedaTotal: Moeda, informado: boolean, userId: string): boolean {
+/** O que um pedido divide, e em que moeda. */
+export interface Conversao extends Pick<Gasto, 'moedaTotal' | 'taxaDia' | 'informado'> {
+  dividido: boolean;
+  /** A conta não dá o que a tela mostrou, ou não dá para fazer. As outras recusas vêm antes desta. */
+  recusa: RecusaGasto | null;
+}
+
+/** O pedido sem o id: o mesmo ao lançar e ao corrigir. */
+export type PedidoDeGasto = Omit<NovoGasto, 'id'>;
+
+/** `gravado`: o gasto que se corrige. Se ele foi convertido pela cotação e nada do que faz a conta mudou, vale a dele. */
+export async function conferirTotal(db: D1Database, novo: PedidoDeGasto, gravado?: DadosDoGasto): Promise<Conversao> {
+  const dividido = !soDeQuemPagou(novo.pagador, novo.pessoas);
+  const moedaTotal = dividido && novo.moedaGrupo ? novo.moedaGrupo : novo.moeda;
+  const conta = { dividido, moedaTotal, taxaDia: null, informado: false, recusa: null };
+  const mudou = (total: number, taxaDia: string | null): RecusaGasto | null =>
+    total === novo.total ? null : { erro: 'total_mudou', total, taxaDia };
+
+  if (moedaTotal === novo.moeda) return { ...conta, recusa: mudou(novo.valor, null) };
+  if (novo.informado) return { ...conta, informado: true };
+  if (
+    gravado?.informado === false &&
+    gravado.valor === novo.valor &&
+    gravado.moeda === novo.moeda &&
+    gravado.dia === novo.dia &&
+    gravado.moedaTotal === moedaTotal
+  ) {
+    const { total, taxaDia } = gravado;
+    return { ...conta, taxaDia, recusa: mudou(total, taxaDia) };
+  }
+  // A cotação gravada não muda mais: pode ser lida antes do lote.
+  const cotacao = await cotacaoGravada(db, novo.dia);
+  if (!cotacao) return { ...conta, recusa: { erro: 'sem_cotacao' } };
+  const { taxaDia } = cotacao;
+  const total = converter(novo.valor, novo.moeda, moedaTotal, cotacao);
+  return { ...conta, taxaDia, recusa: valorAceito(total) ? mudou(total, taxaDia) : { erro: 'valor_invalido' } };
+}
+
+/** Quanto cabe a cada pessoa. */
+export const partesDe = ({ total, pessoas }: PedidoDeGasto, id: string) =>
+  repartir(
+    total,
+    pessoas,
+    pessoas.map(() => 1),
+    id,
+  );
+
+/** O gasto gravado é o que este pedido deixaria? */
+export function mesmoGasto(g: Gasto, novo: PedidoDeGasto, { moedaTotal, informado }: Conversao): boolean {
   return (
-    g.criadoPor === userId &&
     g.pagador === novo.pagador &&
     g.descricao === novo.descricao &&
     g.dia === novo.dia &&
@@ -139,32 +213,8 @@ export async function lancarGasto(
   userId: string,
   novo: NovoGasto,
 ): Promise<{ gasto: Gasto; criado: boolean } | RecusaGasto> {
-  const dividido = !soDeQuemPagou(novo.pagador, novo.pessoas);
-  const moedaTotal = dividido && novo.moedaGrupo ? novo.moedaGrupo : novo.moeda;
-  const converte = moedaTotal !== novo.moeda;
-  const informado = converte && novo.informado;
-
-  // Do que não depende da viagem. As outras recusas vêm antes desta: a moeda do grupo pode ter mudado.
-  let previa: RecusaGasto | null = null;
-  let taxaDia: string | null = null;
-  if (!converte) {
-    if (novo.total !== novo.valor) previa = { erro: 'total_mudou', total: novo.valor, taxaDia };
-  } else if (!informado) {
-    // A cotação gravada não muda mais: pode ser lida antes do lote.
-    const cotacao = await cotacaoGravada(db, novo.dia);
-    const total = cotacao && converter(novo.valor, novo.moeda, moedaTotal, cotacao);
-    taxaDia = cotacao?.taxaDia ?? null;
-    if (total === null) previa = { erro: 'sem_cotacao' };
-    else if (!valorAceito(total)) previa = { erro: 'valor_invalido' };
-    else if (total !== novo.total) previa = { erro: 'total_mudou', total, taxaDia };
-  }
-
-  const partes = repartir(
-    novo.total,
-    novo.pessoas,
-    novo.pessoas.map(() => 1),
-    novo.id,
-  );
+  const conversao = await conferirTotal(db, novo);
+  const { dividido, moedaTotal, taxaDia, informado, recusa: previa } = conversao;
   const valores = [
     viagemId,
     userId,
@@ -178,7 +228,7 @@ export async function lancarGasto(
     novo.total,
     taxaDia,
     Number(informado),
-    JSON.stringify(partes),
+    JSON.stringify(partesDe(novo, novo.id)),
     JSON.stringify([novo.pagador, ...novo.pessoas]),
   ];
   const todosAtivos = `NOT EXISTS (SELECT 1 FROM json_each(?14) j WHERE NOT ${ATIVO('j.value')})`;
@@ -230,7 +280,7 @@ export async function lancarGasto(
     if (!linha) return { erro: 'gasto_ja_salvo' };
     const gasto = gastoDa(linha);
     if (!previa && mudou(resultados[0])) return { gasto, criado: true };
-    return mesmoPedido(gasto, novo, moedaTotal, informado, userId)
+    return gasto.criadoPor === userId && mesmoGasto(gasto, novo, conversao)
       ? { gasto, criado: false }
       : { erro: 'gasto_ja_salvo', gasto };
   }
@@ -238,37 +288,4 @@ export async function lancarGasto(
   if (dividido && estado.moeda !== null && estado.moeda !== moedaTotal)
     return { erro: 'moeda_do_grupo_mudou', moeda: estado.moeda };
   return previa ?? { erro: 'limite_de_gastos' };
-}
-
-// ---- Excluir ----
-
-export type RecusaDeExcluirGasto = 'nao_encontrado' | 'sem_permissao' | 'corpo_invalido' | 'gasto_mudou';
-
-/** Marca o gasto como excluído: ele sai das contas e continua no banco. `rev` null: o corpo do pedido não vale. */
-export async function excluirGasto(
-  db: D1Database,
-  viagemId: string,
-  userId: string,
-  gastoId: string,
-  rev: number | null,
-): Promise<RecusaDeExcluirGasto | null> {
-  const valores = [viagemId, userId, gastoId, rev];
-  const [leitura, excluiu] = await db.batch([
-    comando(
-      db,
-      `SELECT ${POSSO_MUDAR} AS posso, g.excluido_em IS NOT NULL AS excluido FROM gasto g WHERE g.id = ?3 AND ${VEJO}`,
-      valores,
-    ),
-    comando(
-      db,
-      `UPDATE gasto AS g SET excluido_em = ${AGORA}, excluido_por = ?2, atualizado_em = ${AGORA}
-       WHERE g.id = ?3 AND g.rev = ?4 AND g.excluido_em IS NULL AND ${POSSO_MUDAR} AND ${VEJO}`,
-      valores,
-    ),
-  ]);
-  const gasto = primeira<{ posso: number; excluido: number }>(leitura);
-  if (!gasto) return 'nao_encontrado';
-  if (!gasto.posso) return 'sem_permissao';
-  if (rev === null) return 'corpo_invalido';
-  return gasto.excluido || mudou(excluiu) ? null : 'gasto_mudou';
 }
