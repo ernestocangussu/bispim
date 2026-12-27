@@ -66,11 +66,18 @@ async function contraste(page: Page, onde: string) {
     if (!a) return null;
     const { top, bottom } = a.getBoundingClientRect();
     const donos = [...a.querySelectorAll<HTMLElement>('[data-testid]')].map((e) => e.dataset.testid!);
-    return { top, bottom, donos };
+    // Os textos sem `data-testid` próprio, cortados como em `contrastes`.
+    const textos: string[] = [];
+    const passo = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+    while (passo.nextNode()) textos.push(passo.currentNode.textContent!.trim().slice(0, 40));
+    return { top, bottom, donos, textos };
   });
   const naFolha = (await page.locator('dialog[open]').count()) > 0;
   const medidas = (await (naFolha ? contrastes : contrastesForaDaBarra)(page)).filter(
-    (x) => !area?.donos.includes(x.dono) || (x.y >= area.top - 0.5 && x.fim <= area.bottom + 0.5),
+    (x) =>
+      !area ||
+      !(area.donos.includes(x.dono) || area.textos.includes(x.o)) ||
+      (x.y >= area.top - 0.5 && x.fim <= area.bottom + 0.5),
   );
   expect(medidas.length, onde).toBeGreaterThan(3);
   expect

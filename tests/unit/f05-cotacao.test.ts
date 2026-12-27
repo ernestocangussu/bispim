@@ -275,6 +275,29 @@ describe('P459: a trava dos 15%', () => {
     },
   );
 
+  it('P472 e P468: a trava olha a gravada cujo taxaDia está a até 10 dias do pedido, com o dia dela onde estiver', async () => {
+    // [taxaDia, dia] da gravada, em dias contados do pedido; a taxa nova é 30% maior: só passa sem gravada por perto.
+    for (const [taxa, gravada, recusa] of [
+      [-10, -10, true],
+      [-10, -1, true],
+      [10, 10, true],
+      [10, 20, true],
+      [-11, -11, false],
+      [-11, -1, false],
+      [11, 11, false],
+      [11, 21, false],
+    ] as const) {
+      await env.DB.prepare('DELETE FROM cotacao').run();
+      await gravarCotacao(dia(-100 + gravada), 837_180, 6_123_450, dia(-100 + taxa));
+      cambio((d) => ({ date: d, GBP: 0.83718 * 1.3, BRL: 6.12345 * 1.3 }));
+      const r = await pedir(dia(-100));
+      const rotulo = `taxaDia a ${taxa}, dia a ${gravada}`;
+      if (recusa) exigir(r, 503, 'sem_cotacao', rotulo);
+      else exigir(r, 200, undefined, rotulo);
+      vi.restoreAllMocks();
+    }
+  });
+
   it('P459: a recusa vale como sem_cotacao também no lançamento, e o valor informado entra', async () => {
     await base(-1);
     await recusa(await lerCom(1.5));

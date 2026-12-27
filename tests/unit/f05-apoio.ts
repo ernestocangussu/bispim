@@ -25,6 +25,36 @@ export interface Gasto {
   criadoEm: number;
   partes: Record<string, number>;
   excluido: { por: string; em: number } | null;
+  editado: boolean;
+}
+/** O gasto como fica guardado numa versão (`gasto_versao.dados`). */
+export type Dados = Pick<
+  Gasto,
+  'pagador' | 'descricao' | 'dia' | 'moeda' | 'valor' | 'moedaTotal' | 'total' | 'taxaDia' | 'informado' | 'partes'
+>;
+export interface Versao {
+  rev: number;
+  acao: 'editou' | 'excluiu' | 'restaurou';
+  por: string;
+  em: number;
+  antes: Dados | null;
+  depois: Dados | null;
+}
+export interface Versoes {
+  pessoas: { id: string; nome: string }[];
+  versoes: Versao[];
+}
+export interface Tirado {
+  gastoId: string;
+  por: string;
+  porNome: string;
+  em: number;
+  descricao: string;
+  dia: string;
+  moeda: Moeda;
+  total: number;
+  pagou: boolean;
+  parte: number | null;
 }
 export interface Acerto {
   id: string;
@@ -42,6 +72,7 @@ export interface Lista {
   pessoas: { id: string; nome: string; ativo: boolean }[];
   gastos: Gasto[];
   acertos: Acerto[];
+  tirados: Tirado[];
 }
 
 /** O dia, em UTC, a `n` dias de hoje. */
@@ -111,6 +142,32 @@ export async function lancar(
 }
 export const apagar = (p: Pessoa, viagem: string, gasto: string, rev: unknown = 1) =>
   p.pedir('DELETE', G(viagem, gasto), { rev });
+/** Corpo do PUT que deixa o gasto como está (`pessoas` são as da divisão), com o que mudar em `extra`. */
+export function corpoDe(g: Gasto, extra: Record<string, unknown> = {}) {
+  const { descricao, dia: d, moeda, valor, pagador, partes, moedaTotal, total, informado, rev } = g;
+  return {
+    ...{ descricao, dia: d, moeda, valor, pagador, pessoas: Object.keys(partes) },
+    ...{ moedaGrupo: moedaTotal, total, informado, rev, ...extra },
+  };
+}
+export const mudar = (p: Pessoa, viagem: string, gasto: string, c: unknown) => p.pedir('PUT', G(viagem, gasto), c);
+/** Edita e exige 200. */
+export async function editar(p: Pessoa, viagem: string, g: Gasto, extra: Record<string, unknown> = {}): Promise<Gasto> {
+  const r = await mudar(p, viagem, g.id, corpoDe(g, extra));
+  exigir(r, 200);
+  return r.json!.gasto as Gasto;
+}
+export const voltar = (p: Pessoa, viagem: string, gasto: string, rev: unknown) =>
+  p.pedir('POST', `${G(viagem, gasto)}/restaurar`, { rev });
+export const pedirVersoes = (p: Pessoa, viagem: string, gasto: string) => p.pedir('GET', `${G(viagem, gasto)}/versoes`);
+export async function versoes(p: Pessoa, viagem: string, gasto: string): Promise<Versoes> {
+  const r = await pedirVersoes(p, viagem, gasto);
+  exigir(r, 200);
+  return r.json as unknown as Versoes;
+}
+/** O gasto de agora, como a pessoa o lê. */
+export const umGasto = async (p: Pessoa, viagem: string, id: string) =>
+  (await ler(p, viagem)).gastos.find((g) => g.id === id)!;
 export async function ler(p: Pessoa, viagem: string): Promise<Lista> {
   const r = await p.pedir('GET', G(viagem));
   exigir(r, 200);
@@ -123,6 +180,7 @@ export const estado = async () => ({
   ...(await foto()),
   gasto: await tudo('SELECT * FROM gasto ORDER BY id'),
   parte: await tudo('SELECT * FROM gasto_parte ORDER BY gasto_id, user_id'),
+  versao: await tudo('SELECT * FROM gasto_versao ORDER BY gasto_id, rev'),
   acerto: await tudo('SELECT * FROM acerto ORDER BY id'),
   cotacao: await cotacoes(),
 });
@@ -139,6 +197,33 @@ export const noBanco = async (viagem: string) =>
       .bind(viagem)
       .all<Record<string, unknown>>()
   ).results;
+
+export const versoesNoBanco = async (gasto: string) =>
+  (
+    await env.DB.prepare('SELECT * FROM gasto_versao WHERE gasto_id = ? ORDER BY rev')
+      .bind(gasto)
+      .all<{ rev: number; acao: string; por: string; em: number; dados: string }>()
+  ).results;
+/**
+ * O histórico inteiro de um gasto criado e mudado pela API: uma versão por mudança, de 1 até a `rev` de agora menos 1, e em
+ * cada uma as partes somam o total dela (nunca o total de uma edição com as partes de outra).
+ */
+export async function historicoInteiro(gasto: string, rotulo = ''): Promise<string[]> {
+  const agora = await env.DB.prepare('SELECT rev FROM gasto WHERE id = ?').bind(gasto).first<{ rev: number }>();
+  const linhas = await versoesNoBanco(gasto);
+  expect(
+    linhas.map((v) => v.rev),
+    `${rotulo}: uma versão por mudança`,
+  ).toEqual(Array.from({ length: agora!.rev - 1 }, (_, i) => i + 1));
+  for (const v of linhas) {
+    const d = JSON.parse(v.dados) as Dados;
+    expect(
+      Object.values(d.partes).reduce((a, b) => a + b, 0),
+      `${rotulo}: partes da versão ${v.rev}`,
+    ).toBe(d.total);
+  }
+  return linhas.map((v) => v.acao);
+}
 
 /**
  * O que vale sempre, depois de qualquer ordem: a soma das partes é o total, e os gastos divididos e os acertos valendo

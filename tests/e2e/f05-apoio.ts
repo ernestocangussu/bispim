@@ -25,6 +25,16 @@ export interface GastoSim {
   criadoEm: number;
   partes: Record<string, number>;
   excluido: { por: string; em: number } | null;
+  editado: boolean;
+}
+/** O gasto de antes de uma mudança (`gasto_versao`, PR 3). */
+interface VersaoSim {
+  gastoId: string;
+  rev: number;
+  acao: 'editou' | 'excluiu' | 'restaurou';
+  por: string;
+  em: number;
+  dados: ReturnType<typeof dadosDe>;
 }
 export interface AcertoSim {
   id: string;
@@ -66,15 +76,23 @@ interface CorpoAcerto {
 }
 
 const erro = (status: number, codigo: string, mais: object = {}): Resp => ({ status, json: { erro: codigo, ...mais } });
+const dadosDe = (g: GastoSim) => {
+  const { pagador, descricao, dia, moeda, valor, moedaTotal, total, taxaDia, informado, partes } = g;
+  return { pagador, descricao, dia, moeda, valor, moedaTotal, total, taxaDia, informado, partes };
+};
 const MOEDAS = ['GBP', 'EUR', 'BRL'];
 const VALOR_MAX = 99_999_999;
 const ACERTOS_MAX = 200;
+const GASTOS_MAX = 300;
+const MUDANCAS_MAX = 100;
+const TIRADOS_MAX = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Os gastos de um mundo simulado. `simularGastos` o liga às rotas. */
 export class Gastos {
   lista: GastoSim[] = [];
   acertos: AcertoSim[] = [];
+  versoes: VersaoSim[] = [];
   /** Cotação por dia; dia que não está aqui responde 503. */
   cotacoes: Record<string, CotacaoSim> = {};
   private relogio = Date.parse('2027-06-01T12:00:00Z');
@@ -101,6 +119,7 @@ export class Gastos {
       criadoEm: (this.relogio += 1000),
       partes: this.repartir(total, pessoas),
       excluido: null,
+      editado: false,
       ...resto,
     };
     this.lista.push(g);
@@ -109,8 +128,60 @@ export class Gastos {
   porId(id: string): GastoSim | undefined {
     return this.lista.find((g) => g.id === id);
   }
+  /** Guarda como o gasto estava e sobe a `rev`. Chame antes de mudar. */
+  private guardar(g: GastoSim, acao: VersaoSim['acao'], por: string): number {
+    const em = (this.relogio += 1000);
+    this.versoes.push({ gastoId: g.id, rev: g.rev, acao, por, em, dados: dadosDe(g) });
+    g.rev++;
+    return em;
+  }
+  private versoesDe = (id: string) => this.versoes.filter((v) => v.gastoId === id);
   excluir(id: string, por: string): void {
-    this.porId(id)!.excluido = { por, em: (this.relogio += 1000) };
+    const g = this.porId(id)!;
+    g.excluido = { por, em: this.guardar(g, 'excluiu', por) };
+  }
+  restaurar(id: string, por: string): void {
+    const g = this.porId(id)!;
+    this.guardar(g, 'restaurou', por);
+    g.excluido = null;
+  }
+  /** Muda o gasto, como se `por` o tivesse editado. Sem `total`, sem conversão. */
+  editar(id: string, por: string, o: Partial<GastoSim> & { pessoas?: string[] }): GastoSim {
+    const g = this.porId(id)!;
+    const { pessoas = Object.keys(g.partes), ...resto } = o;
+    this.guardar(g, 'editou', por);
+    Object.assign(g, { total: o.valor ?? g.total }, resto, { editado: true });
+    g.partes = this.repartir(g.total, pessoas);
+    return g;
+  }
+  /** Os gastos em que a pessoa já esteve e não está mais, pela última versão em que estava. */
+  private tirados(v: ViagemSim, eu: string) {
+    return this.lista
+      .filter((g) => g.viagemId === v.id && !this.visivel(g, eu))
+      .flatMap((g) => this.versoesDe(g.id).findLast((x) => this.visivel(x.dados, eu)) ?? [])
+      .sort((a, b) => b.em - a.em)
+      .slice(0, TIRADOS_MAX)
+      .map(({ gastoId, por, em, dados: d }) => ({
+        ...{ gastoId, por, porNome: this.m.pessoas.get(por)!.nome, em, descricao: d.descricao, dia: d.dia },
+        ...{ moeda: d.moedaTotal, total: d.total, pagou: d.pagador === eu, parte: d.partes[eu] ?? null },
+      }));
+  }
+  private historico(g: GastoSim, eu: string): Resp {
+    const todas = this.versoesDe(g.id);
+    const ver = (d: VersaoSim['dados']) => (this.visivel(d, eu) ? d : null);
+    const versoes = todas
+      .map(({ rev, acao, por, em, dados }, i) => ({
+        ...{ rev, acao, por, em },
+        ...{ antes: ver(dados), depois: ver(todas[i + 1]?.dados ?? dadosDe(g)) },
+      }))
+      .filter((x) => x.antes || x.depois)
+      .reverse();
+    const citados = versoes.flatMap((x) => [
+      x.por,
+      ...[x.antes, x.depois].flatMap((d) => (d ? [d.pagador, ...Object.keys(d.partes)] : [])),
+    ]);
+    const pessoas = [...new Set(citados)].map((id) => ({ id, nome: this.m.pessoas.get(id)!.nome }));
+    return { status: 200, json: { pessoas, versoes } };
   }
   /** Põe um acerto pronto. Padrão: a Bia enviou £5,00 à Ana. */
   porAcerto(v: ViagemSim, o: Partial<AcertoSim> & { id: string }): AcertoSim {
@@ -163,14 +234,22 @@ export class Gastos {
       null
     );
   }
-  private visivel = (g: GastoSim, eu: string) => g.pagador === eu || eu in g.partes;
+  private visivel = (g: Pick<GastoSim, 'pagador' | 'partes'>, eu: string) => g.pagador === eu || eu in g.partes;
   private doPar = (a: AcertoSim, eu: string) => a.de === eu || a.para === eu;
   private json<T extends GastoSim | AcertoSim>(g: T): Omit<T, 'viagemId'> {
     const { viagemId: _, ...resto } = g;
     return resto;
   }
 
-  responder(metodo: string, viagemId: string, sub: string, alvo: string | undefined, corpo: unknown, busca: string) {
+  responder(
+    metodo: string,
+    viagemId: string,
+    sub: string,
+    alvo: string | undefined,
+    corpo: unknown,
+    busca: string,
+    fim = '',
+  ) {
     const eu = this.m.eu?.id;
     if (!eu) return erro(401, 'sem_sessao');
     const v = this.m.viagemPorId(viagemId);
@@ -217,19 +296,26 @@ export class Gastos {
           pessoas,
           gastos: gastos.map((g) => this.json(g)),
           acertos: acertos.map((a) => this.json(a)),
+          tirados: this.tirados(v, eu),
         },
       };
     }
-    if (metodo === 'DELETE' && alvo) {
+    if (alvo) {
       const g = this.porId(alvo);
       if (!g || g.viagemId !== v.id || !this.visivel(g, eu)) return ERRO_404;
-      if (eu !== g.criadoPor && eu !== g.pagador) return erro(403, 'sem_permissao');
+      const pode = eu === g.criadoPor || eu === g.pagador;
+      if (metodo === 'GET' && fim === 'versoes') return this.historico(g, eu);
+      if (metodo === 'PUT' && !fim) return this.corrigir(v, eu, g, pode, corpo as Corpo & { rev: number });
+      const rev = (corpo as { rev?: number } | null)?.rev;
+      if (metodo === 'POST' && fim === 'restaurar') return this.voltar(v, eu, g, pode, rev);
+      if (metodo !== 'DELETE' || fim) return ERRO_404;
+      if (!pode) return erro(403, 'sem_permissao');
       if (g.excluido) return { status: 204 };
-      if ((corpo as { rev?: number } | null)?.rev !== g.rev) return erro(409, 'gasto_mudou');
+      if (rev !== g.rev) return erro(409, 'gasto_mudou');
       this.excluir(g.id, eu);
       return { status: 204 };
     }
-    if (metodo !== 'POST' || alvo) return ERRO_404;
+    if (metodo !== 'POST') return ERRO_404;
     return this.lancar(v, eu, corpo as Corpo);
   }
 
@@ -259,53 +345,109 @@ export class Gastos {
   }
 
   private lancar(v: ViagemSim, eu: string, c: Corpo): Resp {
-    if (typeof c !== 'object' || c === null || !MOEDAS.includes(c.moeda)) return erro(400, 'corpo_invalido');
-    const descricao = typeof c.descricao === 'string' ? c.descricao.trim() : '';
-    if (!descricao || descricao.length > 80) return erro(400, 'descricao_invalida');
-    if (!Number.isInteger(c.valor) || c.valor < 1 || c.valor > 99_999_999) return erro(400, 'valor_invalido');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.dia)) return erro(400, 'dia_invalido');
-    if (c.pessoas.length === 0) return erro(400, 'sem_pessoas');
-    if (c.pagador !== eu && !c.pessoas.includes(eu)) return erro(400, 'voce_nao_esta_no_gasto');
+    const invalido = this.invalido(eu, c);
+    if (invalido) return invalido;
     const ja = this.porId(c.id);
     if (ja) {
-      const igual =
-        ja.criadoPor === eu &&
-        ja.viagemId === v.id &&
-        ja.descricao === descricao &&
-        ja.dia === c.dia &&
-        ja.moeda === c.moeda &&
-        ja.valor === c.valor &&
-        ja.pagador === c.pagador &&
-        Object.keys(ja.partes).sort().join() === [...c.pessoas].sort().join();
-      if (igual) return { status: 200, json: { gasto: this.json(ja) } };
+      if (ja.criadoPor === eu && ja.viagemId === v.id && this.igual(ja, c))
+        return { status: 200, json: { gasto: this.json(ja) } };
       return erro(409, 'gasto_ja_salvo', this.visivel(ja, eu) ? { gasto: this.json(ja) } : {});
     }
-    if ([c.pagador, ...c.pessoas].some((p) => !v.ativos.includes(p))) return erro(409, 'pessoa_saiu');
-    const soMeu = c.pessoas.length === 1 && c.pessoas[0] === c.pagador;
-    const moedaTotal = soMeu ? c.moeda : c.moedaGrupo!;
-    const doGrupo = this.moeda(v.id);
-    if (!soMeu && doGrupo && doGrupo !== moedaTotal) return erro(409, 'moeda_do_grupo_mudou', { moeda: doGrupo });
-    let [total, taxaDia, informado] = [c.valor, null as string | null, false];
-    if (moedaTotal !== c.moeda && c.informado) [total, informado] = [c.total, true];
-    else if (moedaTotal !== c.moeda) {
-      const t = this.cotacoes[c.dia];
-      if (!t) return erro(409, 'sem_cotacao');
-      const e6 = { EUR: 1_000_000, GBP: t.gbpE6, BRL: t.brlE6 };
-      total = Math.floor((2 * c.valor * e6[moedaTotal] + e6[c.moeda]) / (2 * e6[c.moeda]));
-      taxaDia = t.taxaDia;
-    }
-    if (total < 1) return erro(400, 'valor_invalido');
-    if (!soMeu && total !== c.total) return erro(409, 'total_mudou', { total, taxaDia });
+    if (this.lista.filter((g) => g.viagemId === v.id).length >= GASTOS_MAX) return erro(409, 'limite_de_gastos');
+    const conta = this.converter(v, c);
+    if ('status' in conta) return conta;
     const { id, dia, moeda, valor, pagador, pessoas } = c;
     const g = this.por(v, {
-      ...{ id, criadoPor: eu, pagador, descricao, dia, moeda, valor, moedaTotal, total, taxaDia, informado, pessoas },
+      ...{ id, criadoPor: eu, pagador, descricao: c.descricao.trim(), dia, moeda, valor, pessoas, ...conta },
       criadoEm: Date.now(),
     });
     return { status: 201, json: { gasto: this.json(g) } };
   }
+
+  /** `PUT` (PR 3), pela ordem das recusas da spec. */
+  private corrigir(v: ViagemSim, eu: string, g: GastoSim, pode: boolean, c: Corpo & { rev: number }): Resp {
+    const agora = () => ({ gasto: this.json(g) });
+    const ultima = this.versoesDe(g.id).at(-1);
+    const minha = ultima?.por === eu && ultima.acao === 'editou' && ultima.rev === c?.rev;
+    if (minha && !this.invalido(eu, c) && this.igual(g, c) && (!c.informado || c.total === g.total))
+      return { status: 200, json: agora() };
+    if (!pode) return erro(403, 'sem_permissao');
+    if (!Number.isInteger(c?.rev)) return erro(400, 'corpo_invalido');
+    const invalido = this.invalido(eu, c);
+    if (invalido) return invalido;
+    if (g.excluido || c.rev !== g.rev) return erro(409, 'gasto_mudou', agora());
+    if (this.versoesDe(g.id).length >= MUDANCAS_MAX) return erro(409, 'limite_de_mudancas');
+    const conta = this.converter(v, c, g);
+    if ('status' in conta) return conta;
+    const { dia, moeda, valor, pagador, pessoas } = c;
+    this.editar(g.id, eu, { descricao: c.descricao.trim(), dia, moeda, valor, pagador, pessoas, ...conta });
+    return { status: 200, json: agora() };
+  }
+
+  private voltar(v: ViagemSim, eu: string, g: GastoSim, pode: boolean, rev: unknown): Resp {
+    const agora = () => ({ gasto: this.json(g) });
+    if (!pode) return erro(403, 'sem_permissao');
+    if (!Number.isInteger(rev)) return erro(400, 'corpo_invalido');
+    const ultima = this.versoesDe(g.id).at(-1);
+    if (ultima?.por === eu && ultima.acao === 'restaurou' && ultima.rev === rev) return { status: 200, json: agora() };
+    if (!g.excluido || g.rev !== rev) return erro(409, 'gasto_mudou', agora());
+    if (this.versoesDe(g.id).length >= MUDANCAS_MAX) return erro(409, 'limite_de_mudancas');
+    const doGrupo = this.moeda(v.id);
+    if (!this.soMeu(g) && doGrupo && doGrupo !== g.moedaTotal)
+      return erro(409, 'moeda_do_grupo_mudou', { moeda: doGrupo });
+    this.restaurar(g.id, eu);
+    return { status: 200, json: agora() };
+  }
+
+  private invalido(eu: string, c: Corpo): Resp {
+    if (typeof c !== 'object' || c === null || !MOEDAS.includes(c.moeda)) return erro(400, 'corpo_invalido');
+    const descricao = typeof c.descricao === 'string' ? c.descricao.trim() : '';
+    if (!descricao || descricao.length > 80) return erro(400, 'descricao_invalida');
+    if (!Number.isInteger(c.valor) || c.valor < 1 || c.valor > VALOR_MAX) return erro(400, 'valor_invalido');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.dia)) return erro(400, 'dia_invalido');
+    if (c.pessoas.length === 0) return erro(400, 'sem_pessoas');
+    if (c.pagador !== eu && !c.pessoas.includes(eu)) return erro(400, 'voce_nao_esta_no_gasto');
+    return null;
+  }
+  private igual = (g: GastoSim, c: Corpo) =>
+    g.descricao === c.descricao.trim() &&
+    g.dia === c.dia &&
+    g.moeda === c.moeda &&
+    g.valor === c.valor &&
+    g.pagador === c.pagador &&
+    Object.keys(g.partes).sort().join() === [...c.pessoas].sort().join();
+
+  /** Quem pode entrar, a moeda do grupo e o total. `g`: o gasto de agora, ao editar. */
+  private converter(
+    v: ViagemSim,
+    c: Corpo,
+    g?: GastoSim,
+  ): NonNullable<Resp> | Pick<GastoSim, 'moedaTotal' | 'total' | 'taxaDia' | 'informado'> {
+    const recusa = (codigo: string, mais: object = {}) => erro(409, codigo, mais)!;
+    const pode = (p: string) => v.ativos.includes(p) || (g !== undefined && this.visivel(g, p));
+    if (![c.pagador, ...c.pessoas].every(pode)) return recusa('pessoa_saiu');
+    const soMeu = c.pessoas.length === 1 && c.pessoas[0] === c.pagador;
+    const moedaTotal = soMeu ? c.moeda : c.moedaGrupo!;
+    const doGrupo = this.moeda(v.id);
+    if (!soMeu && doGrupo && doGrupo !== moedaTotal) return recusa('moeda_do_grupo_mudou', { moeda: doGrupo });
+    let [total, taxaDia, informado] = [c.valor, null as string | null, false];
+    const mesma = g && g.valor === c.valor && g.moeda === c.moeda && g.dia === c.dia && g.moedaTotal === moedaTotal;
+    if (moedaTotal !== c.moeda && c.informado) [total, informado] = [c.total, true];
+    else if (mesma && !g.informado) [total, taxaDia] = [g.total, g.taxaDia];
+    else if (moedaTotal !== c.moeda) {
+      const t = this.cotacoes[c.dia];
+      if (!t) return recusa('sem_cotacao');
+      const e6 = { EUR: 1_000_000, GBP: t.gbpE6, BRL: t.brlE6 };
+      total = Math.floor((2 * c.valor * e6[moedaTotal] + e6[c.moeda]) / (2 * e6[c.moeda]));
+      taxaDia = t.taxaDia;
+    }
+    if (total < 1) return erro(400, 'valor_invalido')!;
+    if (!soMeu && total !== c.total) return recusa('total_mudou', { total, taxaDia });
+    return { moedaTotal, total, taxaDia, informado };
+  }
 }
 
-const ROTA = /^\/api\/viagens\/([^/]+)\/(gastos|cotacao|acertos)(?:\/([^/]+))?$/;
+const ROTA = /^\/api\/viagens\/([^/]+)\/(gastos|cotacao|acertos)(?:\/([^/]+))?(?:\/(restaurar|versoes))?$/;
 const ROTA_CONTAS = /^\/api\/viagens\/([^/]+)\/membros\/([^/]+)\/contas$/;
 /** Liga os gastos à API simulada. */
 export function simularGastos(m: MundoF10): Gastos {
@@ -315,8 +457,8 @@ export function simularGastos(m: MundoF10): Gastos {
     const c = ROTA_CONTAS.exec(caminho);
     if (c) return g.responder(metodo, c[1]!, 'contas', c[2], corpo, '');
     const r = ROTA.exec(caminho);
-    if (!r) return antes(metodo, caminho, corpo, req);
-    return g.responder(metodo, r[1]!, r[2]!, r[3], corpo, req ? new URL(req.url()).search : '');
+    if (!r || (r[4] && r[2] !== 'gastos')) return antes(metodo, caminho, corpo, req);
+    return g.responder(metodo, r[1]!, r[2]!, r[3], corpo, req ? new URL(req.url()).search : '', r[4]);
   };
   return g;
 }
@@ -325,6 +467,9 @@ export function simularGastos(m: MundoF10): Gastos {
 export const LER_GASTOS = /^GET \/api\/viagens\/[^/]+\/gastos$/;
 export const LANCAR = /^POST \/api\/viagens\/[^/]+\/gastos$/;
 export const EXCLUIR_GASTO = /^DELETE \/api\/viagens\/[^/]+\/gastos\/[^/]+$/;
+export const EDITAR_GASTO = /^PUT \/api\/viagens\/[^/]+\/gastos\/[^/]+$/;
+export const RESTAURAR = /^POST \/api\/viagens\/[^/]+\/gastos\/[^/]+\/restaurar$/;
+export const LER_VERSOES = /^GET \/api\/viagens\/[^/]+\/gastos\/[^/]+\/versoes$/;
 export const LER_COTACAO = /^GET \/api\/viagens\/[^/]+\/cotacao$/;
 export const MARCAR = /^POST \/api\/viagens\/[^/]+\/acertos$/;
 export const DESFAZER = /^DELETE \/api\/viagens\/[^/]+\/acertos\/[^/]+$/;
@@ -376,5 +521,24 @@ export async function abrirDetalhe(page: Page, id: string): Promise<Locator> {
   await expect(detalhe(page)).toBeVisible();
   await esperarParada(page);
   return detalhe(page);
+}
+/** Do gasto na lista até a folha "Editar gasto". */
+export async function abrirEdicaoGasto(page: Page, id: string): Promise<Locator> {
+  await abrirDetalhe(page, id);
+  await page.getByTestId('editar-gasto').click();
+  await expect(folhaGasto(page)).toBeVisible();
+  await esperarParada(page);
+  return folhaGasto(page);
+}
+/** Do gasto em "Excluídos" até a pergunta de restaurar. */
+export async function perguntarRestaurar(page: Page, id: string): Promise<void> {
+  await page
+    .getByTestId('gastos-excluidos')
+    .getByText(/^Excluídos \(/)
+    .click();
+  await abrirDetalhe(page, id);
+  await page.getByTestId('restaurar-gasto').click();
+  await expect(page.getByTestId('confirmar')).toBeVisible();
+  await esperarParada(page);
 }
 export { esperarLeitura };
