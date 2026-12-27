@@ -57,6 +57,8 @@ export function useParteDaViagem<T>(
   // Leituras a caminho, com qualquer fim.
   const [lendo, setLendo] = useState(0);
   const ultima = useRef(0);
+  /** O número da última leitura que deu certo e valeu. */
+  const ultimaBoa = useRef(0);
   /** A lista mais nova, já antes de a tela a desenhar. */
   const ultimaLida = useRef<T | null>(null);
   const aoPerder = useRef(aoPerderViagem);
@@ -71,6 +73,7 @@ export function useParteDaViagem<T>(
     try {
       const lida = await listar(conta, viagemId);
       if (vivo.current && numero === ultima.current) {
+        ultimaBoa.current = numero;
         ultimaLida.current = lida;
         setLista(lida);
         setFalhou(false);
@@ -109,8 +112,10 @@ export function useParteDaViagem<T>(
   /** Relê o que já está na tela. 'velha': a releitura falhou; 'fim': a tela saiu ou a viagem sumiu (404). */
   async function reler(): Promise<Releitura> {
     if (!ligada) return 'ok';
+    const leitura = carregar();
+    const numero = ultima.current;
     try {
-      await carregar();
+      await leitura;
       return 'ok';
     } catch (e) {
       if (!vivo.current || telaSemConta(e)) return 'fim';
@@ -118,6 +123,8 @@ export function useParteDaViagem<T>(
         aoPerder.current();
         return 'fim';
       }
+      // Uma leitura pedida depois desta já deu certo: a tela está em dia (P476).
+      if (numero < ultimaBoa.current) return 'ok';
       setDesatualizada(true);
       // Pode ter tomado o lugar da primeira leitura: sem isto, a tela ficaria em "Carregando".
       setFalhou(true);
