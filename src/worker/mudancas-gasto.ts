@@ -104,12 +104,9 @@ export async function editarGasto(
   // O gasto na `rev` que a pessoa viu: é dele que a conversão pode ser mantida.
   const visto = g.rev === rev ? g : repetida && (JSON.parse(repetida.dados) as DadosDoGasto);
   const conversao = visto && (await conferirTotal(db, novo, visto));
+  // Compara com o gravado, também no total, e não com a conta: a cotação do dia pode não estar mais no banco.
   const jaFeito = (de: ReturnType<typeof lerAgora>): boolean =>
-    de.g !== null &&
-    de.repetida !== null &&
-    !de.g.excluido &&
-    conversao?.recusa === null &&
-    mesmoGasto(de.g, novo, conversao);
+    de.g !== null && de.repetida !== null && !de.g.excluido && !!conversao && mesmoGasto(de.g, novo, conversao);
   // Antes da permissão: quem passou o gasto a outra pessoa pode já não ter a de repetir.
   if (jaFeito({ g, repetida })) return { gasto: g };
   if (!posso(g, userId)) return { erro: 'sem_permissao' };

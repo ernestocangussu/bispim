@@ -536,6 +536,38 @@ describe('Repetição', () => {
     expect([r.status, r.json]).toEqual([409, { erro: 'gasto_mudou', gasto: depois }]);
   });
 
+  it('G26: com a cotação apagada, só o total ou só a descrição diferente do gravado não é repetição: gasto_mudou', async () => {
+    const { viagem, ana, gasto } = await emEuro();
+    const c = corpoDe(gasto, { descricao: 'Outra', valor: 10_000, total: 8372 });
+    const a = await mudar(ana, viagem, gasto.id, c);
+    exigir(a, 200);
+    await env.DB.prepare('DELETE FROM cotacao').run();
+    for (const extra of [{ total: 8373 }, { total: 4186 }, { descricao: 'Mais outra' }]) {
+      const r = await nadaMuda(() => mudar(ana, viagem, gasto.id, { ...c, ...extra }), JSON.stringify(extra));
+      expect([r.status, r.json], JSON.stringify(extra)).toEqual([409, { erro: 'gasto_mudou', ...a.json }]);
+    }
+    expect(await historicoInteiro(gasto.id)).toEqual(['editou']);
+  });
+
+  for (const [nome, extra, taxaDia] of [
+    ['o dia', { dia: dia(-2), total: 4250 }, dia(-3)],
+    // 5000 / 6,12345 × 0,83718 = 683,59.
+    ['a moeda', { moeda: 'BRL', total: 684 }, dia(-1)],
+  ] as const)
+    it(`G26: com a cotação apagada, repetir a edição que trocou ${nome}: 200 com o mesmo gasto e uma versão só`, async () => {
+      const { viagem, ana, gasto } = await emEuro();
+      await gravarCotacao(dia(-2), 850_000, 6_123_450, dia(-3));
+      const c = corpoDe(gasto, extra);
+      const a = await mudar(ana, viagem, gasto.id, c);
+      exigir(a, 200);
+      expect(a.json!.gasto).toMatchObject({ ...extra, taxaDia, informado: false });
+      await env.DB.prepare('DELETE FROM cotacao').run();
+      const b = await nadaMuda(() => mudar(ana, viagem, gasto.id, c));
+      exigir(b, 200);
+      expect(b.json).toEqual(a.json);
+      expect(await historicoInteiro(gasto.id)).toEqual(['editou']);
+    });
+
   it('Esclarecido em 27/12: quem deixou de poder editar pela própria edição também repete com sucesso', async () => {
     const { viagem, ana, beto } = await dupla();
     const g = await lancar(ana, viagem, [ana, beto], { pagador: beto.id });
