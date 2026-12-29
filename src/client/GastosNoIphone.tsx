@@ -97,6 +97,8 @@ interface Envio<T> {
   /** Resposta perdida, e a releitura não traz o que se corrigia: devolve se cuidou disso. */
   sumiu?: (lida: GastosDaViagem) => boolean;
   recusado: (e: unknown) => Promise<void>;
+  /** Não deu para saber se gravou; é dito antes da releitura. */
+  incerto?: () => void;
   /** Não gravou: a pessoa manda de novo. */
   semResposta: string;
 }
@@ -232,6 +234,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         await envio.recusado(e);
         return null;
       }
+      envio.incerto?.();
       const lida = await lerGastos();
       if (!vivo.current) return null;
       const achado = lida && envio.naLista(lida).find((x) => x.id === envio.id);
@@ -277,6 +280,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
           return true;
         },
         recusado: (e) => recusado(e, folha),
+        incerto: () => responder('incerto'),
         semResposta: rev === null ? t.semRespostaCriar : t.semRespostaEditar,
       });
       if (!gravado) return;
@@ -357,23 +361,26 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
     else erro(textos.errosApi.gasto_ja_salvo);
   }
 
-  /** O gasto mudou com a folha aberta: ela mostra quem mudou e como ele está, e mantém o texto. */
-  async function mudouAntes(agora: Gasto, { chave, novo, responder }: Folha) {
+  /** O gasto mudou com a folha aberta: ela mostra na hora como ele está, e mantém o texto. Quem mudou vem depois. */
+  function mudouAntes(agora: Gasto, { chave, novo, responder }: Folha) {
     ajustar((l) => comGasto(l, agora));
     if (!folhaAberta(chave)) {
       erro(t.sobre(novo.descricao, textos.errosApi.gasto_mudou));
       return;
     }
-    let por = null;
-    if (!agora.excluido) {
-      try {
-        const { versoes, pessoas } = await lerVersoes(conta, viagemId, agora.id);
-        por = pessoas.find((p) => p.id === versoes[0]?.por) ?? null;
-      } catch {
+    responder({ conflito: agora });
+    if (agora.excluido) return;
+    lerVersoes(conta, viagemId, agora.id).then(
+      ({ versoes, pessoas }) => {
+        // A mudança que deu nesta `rev`: já pode haver outra depois.
+        const por = versoes.find((v) => v.rev === agora.rev - 1)?.por;
+        const autor = pessoas.find((p) => p.id === por);
+        if (autor) responder({ autor, rev: agora.rev });
+      },
+      () => {
         // Sem o histórico, o aviso não diz quem foi.
-      }
-    }
-    if (vivo.current) responder({ conflito: agora, por });
+      },
+    );
   }
 
   /** O gasto que se corrigia não é mais da pessoa. */
@@ -395,8 +402,9 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       erro(t.sobre(novo.descricao, mensagem));
       await lerGastos();
     } else if (codigo === 'gasto_mudou') {
-      await mudouAntes((corpo as { gasto: Gasto }).gasto, folha);
-      await lerGastos();
+      mudouAntes((corpo as { gasto: Gasto }).gasto, folha);
+      // Sem esperar: a pessoa já pode salvar de novo.
+      void lerGastos();
     } else if (codigo === 'sem_cotacao') {
       // A folha pede o valor convertido e diz por quê.
       responder('sem_cotacao');
