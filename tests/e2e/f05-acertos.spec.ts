@@ -817,3 +817,86 @@ test.describe('P467 e P476: a releitura velha que falha depois da nova', () => {
     await semErro(page);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('G45: o resultado do desfazer que chega com a confirmação já fechada', () => {
+  const dito = (page: Page) => page.getByText(/Pagamento de £|desfeito\.$|Confira/i).filter({ visible: true });
+  type Mundo = Awaited<ReturnType<typeof abrirDevendo>>;
+  /** Um pagamento de £5,00: a Ana enviou à Bia, ou a Bia enviou à Ana. */
+  const comPagamento = (page: Page, sentido: 'enviado' | 'recebido') =>
+    abrirDevendo(page, {
+      mais: (g, v) =>
+        void g.porAcerto(v, {
+          id: 'a1',
+          ...(sentido === 'enviado' ? { de: 'ana', para: 'bia', criadoPor: 'ana' } : {}),
+        }),
+    });
+  /** Confirma, espera os 10 s com o pedido e a releitura presos, e fecha tudo. Devolve o que solta a releitura. */
+  async function fecharPreso(page: Page, { m }: Mundo) {
+    await abrirDesfazer(page, 'a1');
+    m.segurar(DESFAZER);
+    const soltar = m.segurar(LER_GASTOS);
+    await confirmar(page);
+    await expect.poll(() => m.contar(DESFAZER)).toBe(1);
+    await page.clock.fastForward(10_500);
+    await expect(page.getByText('Sem resposta. Conferindo…').filter({ visible: true })).toHaveCount(1);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    await esperarParada(page);
+    if (await page.getByTestId('detalhe-acerto').isVisible()) await page.getByTestId('fechar-folha').click();
+    await semCamada(page);
+    await expect(dito(page), 'ainda não se sabe').toHaveCount(0);
+    return soltar;
+  }
+
+  for (const [sentido, quem] of [
+    ['enviado', 'a Bia'],
+    ['recebido', 'de Bia'],
+  ] as const) {
+    test(`G45: ${sentido} e desfeito: "Pagamento de £5,00 ${quem} desfeito."`, async ({ page }) => {
+      const x = await comPagamento(page, sentido);
+      const soltar = await fecharPreso(page, x);
+      x.g.desfazer('a1', 'ana');
+      soltar();
+      await expect(dito(page)).toHaveText(`Pagamento de £5,00 ${quem} desfeito.`);
+      await expect(acerto(page, 'a1')).toContainText(/desfeito por você/i);
+      await expect(erro(page)).toHaveCount(0);
+      expect(await x.m.contarEnviadosDepois(DESFAZER)).toBe(1);
+    });
+
+    test(`G45: ${sentido}, e não desfez, com a lista relida: a falha com "Pagamento de £5,00 ${quem}: " antes`, async ({
+      page,
+    }) => {
+      const x = await comPagamento(page, sentido);
+      (await fecharPreso(page, x))();
+      await expect(erro(page)).toHaveText(new RegExp(`^Pagamento de £5,00 ${quem}: \\S`));
+      expect(x.g.acertoPorId('a1')!.cancelado).toBeNull();
+      expect(await x.m.contarEnviadosDepois(DESFAZER)).toBe(1);
+    });
+  }
+
+  test('G45: a releitura também falha: a mensagem de hoje, com o valor e a pessoa antes', async ({ page }) => {
+    const x = await comPagamento(page, 'enviado');
+    const soltar = await fecharPreso(page, x);
+    x.m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    soltar();
+    await expect(erro(page).filter({ hasText: 'Pagamento de' })).toHaveText(/^Pagamento de £5,00 a Bia: .*confira/i);
+  });
+
+  test('G45: com a confirmação aberta, nada muda: a falha e o sucesso vêm sem o valor e a pessoa', async ({ page }) => {
+    const x = await comPagamento(page, 'enviado');
+    await abrirDesfazer(page, 'a1');
+    x.m.regra(DESFAZER, SEM_REDE);
+    await confirmar(page);
+    await expect(erro(page).first()).toBeVisible();
+    await expect(erro(page).first()).not.toContainText('Pagamento de £');
+    await esperarParada(page);
+    if (!(await painel(page).isVisible())) {
+      if (await page.getByTestId('detalhe-acerto').isVisible()) await page.getByTestId('desfazer-acerto').click();
+      else await abrirDesfazer(page, 'a1');
+    }
+    await confirmar(page);
+    await semCamada(page);
+    await expect(page.getByText(/desfeito\.$/).filter({ visible: true })).toHaveText('Pagamento desfeito.');
+  });
+});

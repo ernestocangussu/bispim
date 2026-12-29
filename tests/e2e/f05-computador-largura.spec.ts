@@ -10,6 +10,9 @@ import {
   novoGasto,
   preencher,
   salvar,
+  avisoSaiu,
+  erroDoGasto,
+  mudarMembros,
 } from './f05-apoio';
 import { abrirMarcar, par, perguntar, semCamada } from './f05-acertos-apoio';
 import { conferir } from './f05-largura-apoio';
@@ -127,6 +130,35 @@ for (const width of [900, 1280])
       await page.getByTestId('gasto-conflito').scrollIntoViewIfNeeded();
       await conferir(page, `conflito, ${nome}`, parte('dialogo-gasto'));
       await rolar('edição');
+    });
+
+    test(`G44, P516: ${nome}: três pessoas de nome longo saíram: o aviso, os dois erros e os nomes marcados, inteiros`, async ({
+      page,
+    }) => {
+      const { v } = await abrir(page);
+      await novoGasto(page);
+      await preencher(page, '999999,99', LONGA);
+      await page.getByTestId('gasto-pagador').selectOption('bia');
+      const fora = ['bia', 'p0', 'p1'];
+      await mudarMembros(
+        page,
+        v,
+        v.ativos.filter((p) => !fora.includes(p)),
+      );
+      await expect(avisoSaiu(page)).toContainText('saíram da viagem');
+      await salvar(page).click();
+      for (const c of ['pagador', 'pessoas'] as const) await expect(erroDoGasto(page, c)).toHaveCount(1);
+      for (const [onde, alvo] of [
+        ['quem saiu', avisoSaiu(page)],
+        ['erro de quem pagou', erroDoGasto(page, 'pagador')],
+        ['erro de quem divide', erroDoGasto(page, 'pessoas')],
+        ['quem saiu, no fim da divisão', page.getByTestId('gasto-pessoa-p1')],
+      ] as const) {
+        await alvo.evaluate((e) => (e.closest('label') ?? e).scrollIntoView({ block: 'center' }));
+        await expect(alvo, onde).toBeInViewport({ ratio: 1 });
+        await conferir(page, `${onde}, ${nome}`, '[data-testid="dialogo-gasto"]');
+        await alcancavel(salvar(page), `Salvar, ${onde}`);
+      }
     });
   }
 

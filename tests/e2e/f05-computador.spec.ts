@@ -3,8 +3,11 @@ import { ate, foco, J } from './f10-apoio';
 import {
   abrirDetalhe,
   abrirEdicaoGasto,
+  avisoSaiu,
+  comCaioEDuda,
   DESFAZER,
   EDITAR_GASTO,
+  erroDoGasto,
   EXCLUIR_GASTO,
   folhaGasto,
   LANCAR,
@@ -12,6 +15,7 @@ import {
   LER_GASTOS,
   linha,
   MARCAR,
+  mudarMembros,
   novoGasto,
   PEDIDO_DO_TOTAL,
   pedidoDoTotal,
@@ -20,6 +24,7 @@ import {
   RESTAURAR,
   salvar,
   TAXA,
+  tirarQuemSaiu,
 } from './f05-apoio';
 import {
   abrirDesfazer,
@@ -745,3 +750,95 @@ test.describe('G43: o dia com o total digitado', () => {
     await expect(folhaGasto(page)).toBeVisible();
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('G44: alguém sai da viagem com a folha aberta', () => {
+  test('G44: no gasto novo: nem o botão nem Enter enviam até resolver os dois papéis; o pedido leva a escolha', async ({
+    page,
+  }) => {
+    const { m, v } = await abrir(page, { mais: (_g, v, m) => comCaioEDuda(v, m) });
+    await novoGasto(page);
+    await preencher(page, '30', 'Museu inventado');
+    await campo(page, 'pagador').selectOption('caio');
+    await mudarMembros(page, v, ['ana', 'bia', 'duda']);
+    await expect(avisoSaiu(page)).toHaveText('Caio saiu da viagem. Confira quem pagou e quem divide.');
+    await campo(page, 'descricao').focus();
+    await enter(page);
+    expect(await m.contarEnviadosDepois(LANCAR), 'Enter').toBe(0);
+    await expect(erroDoGasto(page, 'pagador')).toHaveText('Caio saiu da viagem. Escolha quem pagou.');
+    await expect(erroDoGasto(page, 'pessoas')).toHaveText('Caio saiu da viagem. Desmarque e confira quem divide.');
+    await campo(page, 'pagador').selectOption('bia');
+    await salvar(page).click();
+    expect(await m.contarEnviadosDepois(LANCAR), 'falta a divisão').toBe(0);
+    await tirarQuemSaiu(page, 'caio');
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await campo(page, 'descricao').focus();
+    await enter(page);
+    await semCamada(page);
+    const [c] = m.corpos(LANCAR) as { pessoas: string[] }[];
+    expect(c).toMatchObject({ pagador: 'bia', valor: 3000 });
+    expect([...c!.pessoas].sort()).toEqual(['ana', 'bia', 'duda']);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+  });
+
+  test('G44, G26 e G28: na edição, o ex-membro do gasto não trava; quando o conflito o tira, trava até resolver', async ({
+    page,
+  }) => {
+    const { m, v, g } = await abrir(page, {
+      mais: (g, v, m) => {
+        comCaioEDuda(v, m);
+        g.por(v, { id: 'g2', pagador: 'caio', pessoas: ['ana', 'bia'] });
+      },
+    });
+    await abrirEdicaoGasto(page, 'g2');
+    await preencher(page, '30', 'Da Ana');
+    await mudarMembros(page, v, ['ana', 'bia', 'duda']);
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await expect(campo(page, 'pagador')).toHaveValue('caio');
+    g.editar('g2', 'bia', { pagador: 'bia', descricao: 'Da Bia' });
+    await salvar(page).click();
+    await expect(page.getByTestId('gasto-conflito')).toContainText('Da Bia');
+    await expect(avisoSaiu(page)).toHaveText('Caio saiu da viagem. Confira quem pagou e quem divide.');
+    await salvar(page).click();
+    expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(1);
+    await campo(page, 'pagador').selectOption('ana');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(m.corpos(EDITAR_GASTO)).toMatchObject([
+      { rev: 1, pagador: 'caio' },
+      { rev: 2, pagador: 'ana', valor: 3000, descricao: 'Da Ana' },
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+for (const [onde, desfez, frase] of [
+  ['outra seção', true, 'Pagamento de £5,00 a Bia desfeito.'],
+  ['outra seção', false, /Confira se foi salvo: pagamento de £5,00 a Bia, na viagem Praia\.$/],
+  ['outra viagem', false, /Confira se foi salvo: pagamento de £5,00 a Bia, na viagem Praia\.$/],
+] as const)
+  test(`G45 e G35: desfazer um pagamento, em ${onde}, ${desfez ? 'desfez' : 'não desfez'}: um aviso só, com o valor e a pessoa${desfez ? '' : ', e a viagem'}`, async ({
+    page,
+  }) => {
+    const { m, g } = await abrir(page, {
+      mais: (g, v) => void g.porAcerto(v, { id: 'a1', de: 'ana', para: 'bia', criadoPor: 'ana' }),
+    });
+    await abrirDesfazer(page, 'a1');
+    m.segurar(DESFAZER);
+    const soltar = m.segurar(LER_GASTOS);
+    await confirmar(page);
+    await expect.poll(() => m.contar(DESFAZER)).toBe(1);
+    await page.clock.fastForward(10_500);
+    await expect(visivel(page, 'Sem resposta. Conferindo…')).toHaveCount(1);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    await esperarParada(page);
+    if (await page.getByTestId('detalhe-acerto').isVisible()) await page.getByTestId('fechar-folha').click();
+    await semCamada(page);
+    if (desfez) g.desfazer('a1', 'ana');
+    await irPara(page, onde);
+    soltar();
+    await expect(visivel(page, /pagamento|confira/i)).toHaveText(frase);
+    await expect(page.getByTestId('erro').filter({ visible: true })).toHaveCount(desfez ? 0 : 1);
+    expect(await m.contarEnviadosDepois(DESFAZER)).toBe(1);
+  });

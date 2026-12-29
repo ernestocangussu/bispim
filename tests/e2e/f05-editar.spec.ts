@@ -4,8 +4,11 @@ import {
   abrirDetalhe,
   abrirEdicaoGasto,
   abrirGastos,
+  avisoSaiu,
+  comCaioEDuda,
   detalhe,
   EDITAR_GASTO,
+  erroDoGasto,
   EXCLUIR_GASTO,
   folhaGasto,
   type Gastos,
@@ -14,6 +17,7 @@ import {
   LER_GASTOS,
   LER_VERSOES,
   linha,
+  mudarMembros,
   novoGasto,
   PEDIDO_DO_TOTAL,
   pedidoDoTotal,
@@ -22,6 +26,7 @@ import {
   RESTAURAR,
   salvar,
   TAXA,
+  tirarQuemSaiu,
 } from './f05-apoio';
 import { abrirDesfazer, abrirDevendo, acerto, meuSaldo, par, semCamada } from './f05-acertos-apoio';
 import { ERRO_404, painel, SEM_REDE, type ViagemSim } from './f14-tela-apoio';
@@ -1140,4 +1145,163 @@ test('G26: gasto que some enquanto o detalhe está aberto: restaurar com 404 avi
       .or(erro(page))
       .first(),
   ).toBeVisible();
+});
+
+test('P518, P471: a restauração descartada que não gravou não avisa nada, e o gasto continua excluído', async ({
+  page,
+}) => {
+  const { m, g } = await abrirDevendo(page, {
+    mais: (g, v) => {
+      g.excluir('g1', 'ana');
+      g.por(v, { id: 'g2', descricao: 'Táxi inventado', total: 700 });
+    },
+  });
+  await perguntarRestaurar(page, 'g1');
+  m.segurar(RESTAURAR);
+  const soltar = m.segurar(LER_GASTOS);
+  await confirmar(page);
+  await expect.poll(() => m.contar(RESTAURAR)).toBe(1);
+  await page.clock.fastForward(10_500);
+  await expect(visivel(page, 'Sem resposta. Conferindo…')).toHaveCount(1);
+  await page.getByTestId('cancelar').click();
+  await expect(painel(page)).toHaveCount(0);
+  await esperarParada(page);
+  if (await detalhe(page).isVisible()) await page.getByTestId('fechar-folha').click();
+  await semCamada(page);
+  const releitura = page.waitForResponse((r) =>
+    LER_GASTOS.test(`${r.request().method()} ${new URL(r.url()).pathname}`),
+  );
+  soltar();
+  await releitura;
+  await esperarLeitura(page);
+  await page.waitForTimeout(500);
+  expect(await erro(page).allTextContents(), 'a pessoa descartou e nada mudou').toEqual([]);
+  await expect(visivel(page, /Gasto restaurado|Confira/)).toHaveCount(0);
+  await expect(page.getByTestId('gastos-excluidos')).toContainText('(1)');
+  expect(g.porId('g1')!.excluido).not.toBeNull();
+  expect(await m.contarEnviadosDepois(RESTAURAR)).toBe(1);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// As combinações: tests/scripts/f05-gasto.test.ts; o gasto novo: f05-gastos.spec.ts.
+test.describe('G44: alguém sai da viagem com a folha de edição aberta', () => {
+  type M = Awaited<ReturnType<typeof abrirGastos>>['m'];
+  const corpos = (m: M) =>
+    (m.corpos(EDITAR_GASTO) as Corpo[]).map((c) => ({ ...c, pessoas: [...(c.pessoas as string[])].sort() }));
+  async function naoEnvia(page: Page, m: M, enviados: number) {
+    await salvar(page).click();
+    expect(await m.contarEnviadosDepois(EDITAR_GASTO), 'Salvar com pendência').toBe(enviados);
+    await expect(folhaGasto(page)).toBeVisible();
+  }
+
+  test('G44 e G28: o Caio pagou e divide o gasto corrigido, e saiu: nada trava, e ele continua nos dois papéis', async ({
+    page,
+  }) => {
+    const { m, v, g } = await abrirGastos(page, {
+      mais: (g, v, m) => {
+        comCaioEDuda(v, m);
+        g.por(v, { id: 'g1', pagador: 'caio', pessoas: ['ana', 'caio'] });
+      },
+    });
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'valor').fill('30');
+    await mudarMembros(page, v, ['ana', 'bia', 'duda']);
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await expect(campo(page, 'pagador')).toHaveValue('caio');
+    await expect(campo(page, 'pessoa-caio')).toBeChecked();
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toMatchObject([{ pagador: 'caio', pessoas: ['ana', 'caio'], valor: 3000 }]);
+    expect(g.porId('g1')).toMatchObject({ pagador: 'caio', partes: { ana: 1500, caio: 1500 } });
+  });
+
+  /** O gasto é da Ana com o Caio, que já saiu; a Ana escolhe a Duda, que não estava nele, nos dois papéis. */
+  async function escolherDuda(page: Page) {
+    const x = await abrirGastos(page, {
+      mais: (g, v, m) => {
+        comCaioEDuda(v, m);
+        v.ativos = ['ana', 'bia', 'duda'];
+        g.por(v, { id: 'g1', pessoas: ['ana', 'caio'] });
+      },
+    });
+    await abrirEdicaoGasto(page, 'g1');
+    await preencher(page, '30', 'Museu inventado');
+    await campo(page, 'pagador').selectOption('duda');
+    await campo(page, 'pessoa-duda').check();
+    await esperarLeitura(page);
+    return x;
+  }
+
+  test('G44: na edição, o primeiro Salvar é recusado: só quem não estava no gasto trava; resolvido, grava a escolha', async ({
+    page,
+  }) => {
+    const { m, v, g } = await escolherDuda(page);
+    v.ativos = ['ana', 'bia'];
+    await salvar(page).click();
+    await expect(avisoSaiu(page)).toHaveText('Duda saiu da viagem. Confira quem pagou e quem divide.');
+    expect(g.porId('g1')).toMatchObject({ valor: 1000, pagador: 'ana', rev: 1 });
+    await esperarLeitura(page);
+    await naoEnvia(page, m, 1);
+    await expect(erroDoGasto(page, 'pagador')).toHaveText('Duda saiu da viagem. Escolha quem pagou.');
+    await expect(erroDoGasto(page, 'pessoas')).toHaveText('Duda saiu da viagem. Desmarque e confira quem divide.');
+    await expect(campo(page, 'pagador').locator('option:checked')).toHaveText('Duda (saiu da viagem)');
+    await campo(page, 'pagador').selectOption('bia');
+    await naoEnvia(page, m, 1);
+    await tirarQuemSaiu(page, 'duda');
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await expect(campo(page, 'pessoa-caio'), 'o ex-membro que já estava fica').toBeChecked();
+    await expect(campo(page, 'descricao')).toHaveValue('Museu inventado');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]).toMatchObject({ rev: 1, pagador: 'bia', pessoas: ['ana', 'caio'], valor: 3000 });
+  });
+
+  test('G44: na edição, quem saiu volta antes de salvar: a folha destrava, e a escolha vai como estava', async ({
+    page,
+  }) => {
+    const { m, v } = await escolherDuda(page);
+    await mudarMembros(page, v, ['ana', 'bia']);
+    await expect(avisoSaiu(page)).toBeVisible();
+    await naoEnvia(page, m, 0);
+    await mudarMembros(page, v, ['ana', 'bia', 'duda']);
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toMatchObject([{ pagador: 'duda', pessoas: ['ana', 'caio', 'duda'], valor: 3000 }]);
+  });
+
+  for (const papel of ['pagador', 'divisão'] as const)
+    test(`G44 e G26: o conflito tira do gasto o ex-membro que a folha ainda tem (${papel}): trava até a pessoa resolver`, async ({
+      page,
+    }) => {
+      const { m, g } = await abrirGastos(page, {
+        mais: (g, v, m) => {
+          comCaioEDuda(v, m);
+          v.ativos = ['ana', 'bia', 'duda'];
+          if (papel === 'pagador') g.por(v, { id: 'g1', pagador: 'caio', pessoas: ['ana', 'bia'] });
+          else g.por(v, { id: 'g1', pagador: 'bia', pessoas: ['ana', 'bia', 'caio'] });
+        },
+      });
+      await abrirEdicaoGasto(page, 'g1');
+      await preencher(page, '20', 'Da Ana');
+      g.editar('g1', 'bia', { pagador: 'bia', pessoas: ['ana', 'bia'], descricao: 'Da Bia' });
+      await salvar(page).click();
+      await expect(conflito(page)).toContainText('Da Bia');
+      await expect(avisoSaiu(page)).toHaveText('Caio saiu da viagem. Confira quem pagou e quem divide.');
+      await naoEnvia(page, m, 1);
+      await expect(erroDoGasto(page, 'pagador')).toHaveCount(papel === 'pagador' ? 1 : 0);
+      await expect(erroDoGasto(page, 'pessoas')).toHaveCount(papel === 'pagador' ? 0 : 1);
+      if (papel === 'pagador') await campo(page, 'pagador').selectOption('ana');
+      else await tirarQuemSaiu(page, 'caio');
+      await expect(avisoSaiu(page)).toHaveCount(0);
+      await expect(campo(page, 'descricao')).toHaveValue('Da Ana');
+      await salvar(page).click();
+      await semCamada(page);
+      expect(corpos(m)).toHaveLength(2);
+      expect(corpos(m)[1]).toMatchObject({
+        ...{ rev: 2, pagador: papel === 'pagador' ? 'ana' : 'bia', pessoas: ['ana', 'bia'] },
+        ...{ valor: 2000, descricao: 'Da Ana' },
+      });
+    });
 });

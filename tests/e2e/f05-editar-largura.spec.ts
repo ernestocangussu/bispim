@@ -84,6 +84,33 @@ for (const tema of ['light', 'dark'] as const)
       await alcancavel(salvar(page), 'Salvar, com a folha rolada');
     });
 
+    test(`P516, G24 e G26: ${nome}: a edição com o conflito e o "sem cotação" juntos, inteira, com Salvar à vista`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: tema });
+      const { g } = await abrirGastos(page, { mais: cheia });
+      await aumentar(page, letra);
+      await abrirEdicaoGasto(page, 'g1');
+      // O gasto é de 13/06, sem cotação no servidor simulado.
+      await page.getByTestId('gasto-valor').fill('999999,97');
+      const sem = page.getByTestId('gasto-sem-cotacao');
+      await expect(sem).toBeVisible();
+      await page.getByTestId('gasto-total').fill('999999,99');
+      g.editar('g1', 'bia', { descricao: 'W'.repeat(80) });
+      await salvar(page).click();
+      const conflito = page.getByTestId('gasto-conflito');
+      await expect(conflito).toContainText('mudou');
+      await expect(sem, 'os dois juntos').toBeVisible();
+      for (const [onde, alvo] of [
+        ['conflito', conflito],
+        ['sem cotação', sem],
+      ] as const) {
+        await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await conferir(page, `${onde}, os dois juntos, ${nome}`, folha('dialogo-gasto'));
+        await alcancavel(salvar(page), `Salvar, ${onde}`);
+      }
+    });
+
     test(`G27 e G29: ${nome}: o histórico, o excluído, a pergunta e as linhas de quem foi tirado, inteiros`, async ({
       page,
     }) => {

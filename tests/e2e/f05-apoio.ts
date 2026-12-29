@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { abrirIphone, J, type MundoF10 } from './f10-apoio';
 import { ERRO_404, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
+import { irEVoltar } from './f16-apoio';
 import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect } from './helpers';
 
@@ -543,5 +544,29 @@ export async function perguntarRestaurar(page: Page, id: string): Promise<void> 
   await page.getByTestId('restaurar-gasto').click();
   await expect(page.getByTestId('confirmar')).toBeVisible();
   await esperarParada(page);
+}
+// G44: quem sai da viagem com a folha aberta.
+export const avisoSaiu = (page: Page) => page.getByTestId('gasto-saiu');
+export const erroDoGasto = (page: Page, campo: 'pagador' | 'pessoas') => page.getByTestId(`erro-gasto-${campo}`);
+/** Tira da divisão quem saiu da viagem: a linha pode sumir com o toque, e `uncheck()` esperaria por ela. */
+export async function tirarQuemSaiu(page: Page, id: string): Promise<void> {
+  await page.getByTestId(`gasto-pessoa-${id}`).click();
+  await expect(page.locator(`[data-testid="gasto-pessoa-${id}"]:checked`)).toHaveCount(0);
+}
+/** Põe Caio e Duda na viagem da Ana e da Bia. */
+export function comCaioEDuda(v: ViagemSim, m: MundoF10): void {
+  v.ativos.push(m.pessoa('Caio', 'caio').id, m.pessoa('Duda', 'duda').id);
+}
+/** Deixa só `ativos` na viagem e volta à janela depois de 60 s: o app relê a lista com a folha aberta. */
+export async function mudarMembros(page: Page, v: ViagemSim, ativos: string[]): Promise<void> {
+  await esperarLeitura(page);
+  v.ativos = ativos;
+  const releitura = page.waitForResponse((r) =>
+    LER_GASTOS.test(`${r.request().method()} ${new URL(r.url()).pathname}`),
+  );
+  await page.clock.fastForward(61_000);
+  await irEVoltar(page, () => page.waitForTimeout(100));
+  await releitura;
+  await esperarLeitura(page);
 }
 export { esperarLeitura };
