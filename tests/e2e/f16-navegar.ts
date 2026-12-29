@@ -138,6 +138,17 @@ export async function escolherViagem(page: Page, id: string): Promise<void> {
   await page.getByTestId(`viagem-${id}`).click();
 }
 
+/**
+ * Em /admin, abre o formulário de viagem nova pela barra lateral e espera a barra sair. Numa tela estreita, o formulário
+ * aparece um instante antes de ela fechar; até lá, o foco não entra nos campos, e o texto de `fill` se perde (P501).
+ */
+export async function abrirNovaViagem(page: Page): Promise<void> {
+  await abrirBarra(page);
+  await page.getByTestId('nova-viagem').click();
+  await expect(page.getByTestId('campo-nome-viagem')).toBeVisible();
+  await expect(camada(page)).toHaveCount(0);
+}
+
 /** Em /admin, abre o menu "…" da viagem (editar, excluir ou sair dela), se ainda não estiver aberto. */
 export async function abrirOpcoes(page: Page): Promise<void> {
   if (await page.getByTestId('menu').isVisible()) return;

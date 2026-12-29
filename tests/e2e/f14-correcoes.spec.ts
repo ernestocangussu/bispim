@@ -31,6 +31,7 @@ import {
   abrirLista,
   abrirOpcoes,
   abrirMembro,
+  abrirNovaViagem,
   abrirSairDaViagem,
   escolherViagem,
   fecharCamada,
@@ -463,7 +464,7 @@ test.describe('Escrita que deu certo e releitura que falhou', () => {
     await page.goto('/admin');
     await abrirBarra(page);
     await expect(page.getByTestId('viagem-serra')).toBeVisible();
-    await page.getByTestId('nova-viagem').click();
+    await abrirNovaViagem(page);
     await expect(page.getByTestId('salvar-viagem')).toBeVisible();
     const falha = await leiturasFalham(page, /^GET \/api\/viagens$/);
     await page.getByTestId('campo-nome-viagem').fill('Lisboa');
@@ -588,7 +589,7 @@ test.describe('Ação que termina depois de a pessoa ter saído da tela', () => 
     await page.goto('/admin');
     await abrirBarra(page);
     await expect(page.getByTestId('viagem-praia')).toBeVisible();
-    await page.getByTestId('nova-viagem').click();
+    await abrirNovaViagem(page);
     await page.getByTestId('campo-nome-viagem').fill('Lisboa');
     await page.getByTestId('campo-inicio').fill('2027-02-01');
     await page.getByTestId('campo-fim').fill('2027-02-10');

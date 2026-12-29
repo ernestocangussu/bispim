@@ -22,6 +22,7 @@ import {
   abrirLista,
   abrirOpcoes,
   abrirMembro,
+  abrirNovaViagem,
   abrirSairDaViagem,
   escolherViagem,
   esperarAcaoAcabar,
@@ -1482,8 +1483,7 @@ test.describe('Uso real', () => {
   test('Voltar depois de criar a viagem: não cria outra, e nenhum formulário reenvia sozinho', async ({ page }) => {
     const m = await simularF14(page, (m) => m.entrarComo(m.pessoa('Ana')));
     await page.goto('/admin');
-    await abrirBarra(page);
-    await page.getByTestId('nova-viagem').click();
+    await abrirNovaViagem(page);
     await preencherViagem(page, 'Lisboa', '2027-02-01', '2027-02-10');
     await page.getByTestId('salvar-viagem').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText('Lisboa');
