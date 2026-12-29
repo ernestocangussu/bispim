@@ -13,10 +13,13 @@ import {
   linha,
   MARCAR,
   novoGasto,
+  PEDIDO_DO_TOTAL,
+  pedidoDoTotal,
   perguntarRestaurar,
   preencher,
   RESTAURAR,
   salvar,
+  TAXA,
 } from './f05-apoio';
 import {
   abrirDesfazer,
@@ -222,6 +225,35 @@ test.describe('G33: Enter', () => {
     expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
     await semCamada(page);
     await expect(page.getByTestId('novo-gasto')).toBeFocused();
+  });
+
+  for (const onde of ['no valor', 'no botão Salvar'] as const)
+    test(`G33, P508: na edição, Enter mantido ${onde}: grava uma vez, e nada abre de novo`, async ({ page }) => {
+      const { m, g } = await abrir(page);
+      await abrirEdicaoGasto(page, 'g1');
+      await campo(page, 'valor').fill('20');
+      await (onde === 'no valor' ? campo(page, 'valor') : salvar(page)).focus();
+      await manterEnter(page);
+      await expect.poll(() => g.porId('g1')!.valor).toBe(2000);
+      expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(1);
+      await semCamada(page);
+      expect(g.porId('g1')!.rev).toBe(2);
+    });
+
+  test('G33, P508: Enter mantido no botão que confirma o pagamento: marca uma vez, e nada abre de novo', async ({
+    page,
+  }) => {
+    const { m, g } = await abrir(page);
+    await abrirMarcar(page, 'bia');
+    // Menor que a dívida: a linha da Bia continua no alto, e daria para abrir de novo.
+    await perguntar(page, '3');
+    await page.getByTestId('confirmar').focus();
+    await expect(page.getByTestId('confirmar')).toBeFocused();
+    await manterEnter(page);
+    await expect.poll(() => g.acertos.length).toBe(1);
+    expect(await m.contarEnviadosDepois(MARCAR)).toBe(1);
+    await semCamada(page);
+    await expect(meuSaldo(page)).toContainText('Bia deve £2,00 a você');
   });
 
   test('G33: gasto repetido: o segundo Enter não confirma, nem o mantido', async ({ page }) => {
@@ -437,8 +469,9 @@ test.describe('G35: sair com o salvamento sem resposta', () => {
             await expect(aviso).toHaveCount(1);
             await expect(aviso).toContainText('Museu inventado');
           } else if (gravou) {
-            // Em outra viagem, a tela pode não saber: vale o sucesso ou o pedido para conferir, sempre com o gasto.
+            // P509: em outra viagem, a tela não sabe: pede para conferir, com o gasto e a viagem.
             await expect(visivel(page, /Museu inventado/)).toHaveCount(1);
+            await pedeParaConferir(page);
           } else await pedeParaConferir(page);
           await voltarAGastos(page, onde);
           await esperarLeitura(page);
@@ -450,6 +483,38 @@ test.describe('G35: sair com o salvamento sem resposta', () => {
           );
           expect(await x.m.contarEnviadosDepois(nome === 'edição' ? EDITAR_GASTO : LANCAR)).toBe(1);
         });
+
+  for (const [onde, gravou] of [
+    ['outra seção', false],
+    ['outra viagem', false],
+    ['outra seção', true],
+  ] as const)
+    test(`G41 e G35: pagamento, em ${onde}, ${gravou ? 'gravou' : 'não gravou'}: um aviso só, com o valor e a pessoa${gravou ? '' : ', e a viagem'}`, async ({
+      page,
+    }) => {
+      const { m } = await abrir(page);
+      await abrirMarcar(page, 'bia');
+      await perguntar(page);
+      m.segurar(MARCAR);
+      const soltar = m.segurar(LER_GASTOS);
+      await confirmar(page);
+      await expect.poll(() => m.contar(MARCAR)).toBe(1);
+      await page.clock.fastForward(10_500);
+      await expect(visivel(page, 'Sem resposta. Conferindo…')).toHaveCount(1);
+      await page.getByTestId('cancelar').click();
+      await expect(painel(page)).toHaveCount(0);
+      await esperarParada(page);
+      await page.getByTestId('fechar-folha').click();
+      await semCamada(page);
+      if (gravou) m.responder('POST', '/api/viagens/v1/acertos', m.corpos(MARCAR)[0]);
+      await irPara(page, onde);
+      soltar();
+      const aviso = visivel(page, /pagamento|confira/i);
+      if (gravou) await expect(aviso).toHaveText('Pagamento de £5,00 de Bia marcado.');
+      else await expect(aviso).toHaveText(/Confira se foi salvo: pagamento de £5,00 de Bia, na viagem Praia\.$/);
+      await expect(page.getByTestId('erro').filter({ visible: true })).toHaveCount(gravou ? 0 : 1);
+      expect(await m.contarEnviadosDepois(MARCAR)).toBe(1);
+    });
 
   test('G35: a releitura falha com a pessoa em outra seção: pede para conferir, e a lista diz que está desatualizada', async ({
     page,
@@ -567,17 +632,19 @@ test('G37: abaixo de 900 px, Gastos abre pela gaveta, que se fecha', async ({ pa
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('G43: o dia com o total digitado', () => {
   /** Folha em euro, com £43,00 digitadas, e o foco no dia. */
-  async function comTotal(page: Page, edicao = false) {
+  async function comTotal(page: Page, edicao = false, cotacaoDo14 = false) {
     const x = await abrir(page, {
-      mais: (g, v) =>
-        void g.por(v, {
+      mais: (g, v) => {
+        if (cotacaoDo14) g.cotacoes[J(14)] = { ...TAXA, taxaDia: J(11) };
+        g.por(v, {
           id: 'g2',
           moeda: 'EUR',
           valor: 5000,
           total: 4300,
           informado: true,
           descricao: 'Museu inventado',
-        }),
+        });
+      },
     });
     if (edicao) await abrirEdicaoGasto(page, 'g2');
     else {
@@ -632,6 +699,23 @@ test.describe('G43: o dia com o total digitado', () => {
     await semCamada(page);
     expect(m.corpos(LANCAR)).toMatchObject([{ dia: J(14), total: 4400, informado: true }]);
   });
+
+  for (const sair of ['pela descrição', 'direto em Salvar'] as const)
+    test(`G40: outro dia só traz a frase ao sair do campo, ${sair}`, async ({ page }) => {
+      const { m, total, digitado } = await comTotal(page, false, true);
+      const pedido = pedidoDoTotal(page);
+      await digitarData(page, J(14));
+      await expect(campo(page, 'dia')).toHaveValue(J(14));
+      await expect(total, 'ainda no campo').toHaveValue(digitado);
+      await expect(pedido, 'ainda no campo').toHaveCount(0);
+      await (sair === 'direto em Salvar' ? salvar(page) : campo(page, 'descricao')).click();
+      await expect(total).toHaveValue('');
+      await expect(pedido).toHaveText(PEDIDO_DO_TOTAL);
+      await expect(page.getByTestId('erro-gasto-total')).toHaveCount(sair === 'direto em Salvar' ? 1 : 0);
+      expect(await m.contarEnviadosDepois(LANCAR)).toBe(0);
+      await total.fill('44');
+      await expect(pedido, 'digitou').toHaveCount(0);
+    });
 
   test('G43: trocar de janela com outro dia no campo não conta como sair: o total fica', async ({ page }) => {
     const { total, digitado } = await comTotal(page);

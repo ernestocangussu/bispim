@@ -172,6 +172,8 @@ export function DialogoGasto({
   const [form, setForm] = useState(inicial);
   /** O valor, a moeda ou o dia já mudou nesta folha: o total de antes não volta ao campo, nem com a conta de antes. */
   const [contaMudou, setContaMudou] = useState(false);
+  /** Essa mudança apagou um total que estava no campo, e a pessoa ainda não escolheu de novo entre digitar e a cotação. */
+  const [apagouTotal, setApagouTotal] = useState(false);
   const [erros, setErros] = useState<Erros>({});
   const [cotacoes, setCotacoes] = useState<Cotacoes>({});
   // O que uma recusa disse e a tela ainda não tinha. Vale só para o que estava na tela naquela hora.
@@ -219,6 +221,9 @@ export function DialogoGasto({
   const buscando = refaz && !digitacao && diaValido && (cotacao === undefined || cotacao === 'lendo');
   const digitando = converte && (semCotacao || digitacao !== null);
   const digitado = digitacao?.texto ?? (contaMudou ? '' : (totalDeAntes ?? ''));
+  const mostraAntes = digitando && base?.informado && (!mesmaContaDoTotal || contaMudou);
+  /** O campo está vazio porque a conta mudou: a folha diz o que fazer. Sem cotação, o aviso dela já diz. */
+  const pedeTotal = digitando && !semCotacao && digitado === '' && (apagouTotal || mostraAntes);
   /** A pessoa tocou em "Digitar o valor": o campo recebe o foco. Aparecendo sozinho, não o tira de onde está. */
   const [pediuDigitar, setPediuDigitar] = useState(false);
 
@@ -234,6 +239,7 @@ export function DialogoGasto({
 
   function esvaziarTotal(parte: Partial<typeof form> = {}, campo?: CampoDoGasto) {
     setContaMudou(true);
+    if (digitacao && digitado !== '') setApagouTotal(true);
     setPediuDigitar(false);
     mudar({ ...parte, digitado: form.digitado && { ...form.digitado, texto: '' } }, campo);
   }
@@ -555,9 +561,9 @@ export function DialogoGasto({
                   {tf.semCotacao}
                 </p>
               )}
-              {digitando && base?.informado && (!mesmaContaDoTotal || contaMudou) && (
+              {mostraAntes && (
                 <p data-testid="gasto-total-antes" className="leve">
-                  {tf.totalDeAntes(dinheiro(base.total, base.moedaTotal))}. {!semCotacao && tf.confiraTotal}
+                  {tf.totalDeAntes(dinheiro(base.total, base.moedaTotal))}
                 </p>
               )}
               {digitando && (
@@ -579,6 +585,12 @@ export function DialogoGasto({
                   {erroDe('total')}
                 </div>
               )}
+              {/* Embaixo do campo: ao sumir na primeira tecla, não o tira do lugar. */}
+              {pedeTotal && (
+                <p data-testid="gasto-total-pedido" role="status" className="leve">
+                  {tf.confiraTotal}
+                </p>
+              )}
               {!semCotacao && !buscando && (
                 <Botao
                   tipo="suave"
@@ -589,6 +601,7 @@ export function DialogoGasto({
                   onClick={() => {
                     setErros((e) => ({ ...e, valor: undefined, total: undefined }));
                     setPediuDigitar(!digitando);
+                    setApagouTotal(false);
                     mudar({ digitado: digitando ? null : { moeda: moedaGrupo, texto: null } });
                   }}
                 >

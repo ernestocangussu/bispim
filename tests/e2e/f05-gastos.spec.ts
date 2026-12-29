@@ -12,6 +12,8 @@ import {
   LER_GASTOS,
   linha,
   novoGasto,
+  PEDIDO_DO_TOTAL,
+  pedidoDoTotal,
   preencher,
   salvar,
   TAXA,
@@ -227,6 +229,69 @@ test.describe('Lançar', () => {
     await salvar(page).click();
     await semCamada(page);
     expect(m.corpos(LANCAR)).toMatchObject([{ moeda: 'BRL', valor: 60_000, dia: J(14), total: 8000, informado: true }]);
+  });
+
+  test('G40: ao lançar: valor, moeda ou dia que esvazia o total digitado traz a frase; digitar ou usar a cotação a tira, e apagar a traz de volta', async ({
+    page,
+  }) => {
+    await abrirGastos(page, { mais: (g) => void (g.cotacoes[J(14)] = { ...TAXA, taxaDia: J(11) }) });
+    const total = page.getByTestId('gasto-total');
+    const pedido = pedidoDoTotal(page);
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-digitar-total').click();
+    for (const [nome, mudar] of [
+      ['valor', () => page.getByTestId('gasto-valor').fill('60')],
+      ['dia', () => page.getByTestId('gasto-dia').fill(J(14))],
+      ['moeda', () => page.getByTestId('gasto-moeda-BRL').click()],
+    ] as const) {
+      await total.fill('43');
+      await expect(pedido, `${nome}, antes de mudar`).toHaveCount(0);
+      await mudar();
+      await expect(total, nome).toHaveValue('');
+      await expect(pedido, nome).toHaveText(PEDIDO_DO_TOTAL);
+    }
+    const [campo, frase] = [(await total.boundingBox())!, (await pedido.boundingBox())!];
+    expect(frase.y, 'embaixo do campo').toBeGreaterThanOrEqual(campo.y + campo.height - 1);
+    await total.fill('8');
+    await expect(pedido, 'digitou').toHaveCount(0);
+    await total.fill('');
+    await expect(pedido, 'apagou').toHaveText(PEDIDO_DO_TOTAL);
+    await expect(page.getByTestId('gasto-total-antes'), 'não há valor gravado').toHaveCount(0);
+    await page.getByRole('button', { name: /usar a cotação/i }).click();
+    await expect(convertido(page)).toContainText('£');
+    await expect(pedido, 'usou a cotação').toHaveCount(0);
+  });
+
+  test('G40: ao lançar, sem nada digitado no total: mudar valor, dia ou moeda não traz a frase', async ({ page }) => {
+    await abrirGastos(page, { mais: (g) => void (g.cotacoes[J(14)] = { ...TAXA, taxaDia: J(11) }) });
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-digitar-total').click();
+    await expect(page.getByTestId('gasto-total')).toHaveValue('');
+    await page.getByTestId('gasto-valor').fill('60');
+    await page.getByTestId('gasto-dia').fill(J(14));
+    await page.getByTestId('gasto-moeda-BRL').click();
+    await esperarLeitura(page);
+    await expect(page.getByTestId('gasto-moeda-BRL')).toBeVisible();
+    await expect(pedidoDoTotal(page)).toHaveCount(0);
+  });
+
+  test('G40: ao lançar, o dia novo não tem cotação: o total esvazia, e fica só o texto que já existe', async ({
+    page,
+  }) => {
+    await abrirGastos(page);
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-digitar-total').click();
+    await page.getByTestId('gasto-total').fill('43');
+    await page.getByTestId('gasto-dia').fill(J(10));
+    await expect(page.getByTestId('gasto-sem-cotacao')).toBeVisible();
+    await expect(page.getByTestId('gasto-total')).toHaveValue('');
+    await expect(pedidoDoTotal(page)).toHaveCount(0);
   });
 
   test('G5: sem cotação, a folha pede o valor convertido; sem ele não salva, com ele salva', async ({ page }) => {

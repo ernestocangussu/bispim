@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Gasto, VersaoDoGasto } from '../shared/gasto';
 import { textos } from '../shared/textos';
+import { alterado } from './alterado';
 import { ErroApi, lerVersoes, type GastosDaViagem, type HistoricoDoGasto } from './api';
 import { Camada } from './camadas';
 import { diaPorExtensoComAno } from './datas';
@@ -63,6 +64,8 @@ function Historico({
   }
   const acaoDe = ({ acao, antes, depois }: VersaoDoGasto) =>
     !antes ? th.incluiu : !depois ? th.tirou : th.acoes[acao];
+  const editouSemMudar = ({ acao, antes, depois }: VersaoDoGasto) =>
+    acao === 'editou' && antes !== null && depois !== null && !alterado({ ...antes }, { ...depois });
 
   return (
     <section data-testid="gasto-historico" aria-labelledby="historico-do-gasto">
@@ -99,7 +102,10 @@ function Historico({
                 <strong className="linha-titulo">
                   {v.por === conta ? th.voce : nomeDe(v.por)} {acaoDe(v)}
                 </strong>
-                <span className="linha-sub">{quando(v.em)}</span>
+                <span className="linha-sub">
+                  {quando(v.em)}
+                  {editouSemMudar(v) && ` · ${th.semMudanca}`}
+                </span>
                 {oQueMudou(v.antes, v.depois, conta, nomeDe).map(({ campo, texto }) => (
                   <span key={campo} className="linha-sub mudanca-do-gasto">
                     {th.campos[campo]}: <b>{texto}</b>

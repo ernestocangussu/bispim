@@ -1,5 +1,16 @@
 import { J } from './f10-apoio';
-import { abrirDetalhe, abrirGastos, folhaGasto, linha, novoGasto, preencher, salvar, type Gastos } from './f05-apoio';
+import {
+  abrirDetalhe,
+  abrirGastos,
+  folhaGasto,
+  linha,
+  novoGasto,
+  PEDIDO_DO_TOTAL,
+  pedidoDoTotal,
+  preencher,
+  salvar,
+  type Gastos,
+} from './f05-apoio';
 import type { ViagemSim } from './f14-tela-apoio';
 import { aumentar, conferir } from './f05-largura-apoio';
 import type { MundoF10 } from './f10-apoio';
@@ -106,6 +117,15 @@ for (const tema of ['light', 'dark'] as const)
         await alcancavel(page.getByTestId('gasto-quem-ve'), 'quem vê');
       }
       await conferir(page, `folha rolada, ${nome}`, '[data-testid="dialogo-gasto"]');
+      // G40: a frase à vista, antes de preencher o total.
+      await page.getByTestId('gasto-digitar-total').click();
+      await page.getByTestId('gasto-total').fill('999999,99');
+      await page.getByTestId('gasto-valor').fill('999999,98');
+      await expect(pedidoDoTotal(page)).toHaveText(PEDIDO_DO_TOTAL);
+      await pedidoDoTotal(page).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await expect(pedidoDoTotal(page)).toBeInViewport({ ratio: 1 });
+      await conferir(page, `pedido do total, ${nome}`, '[data-testid="dialogo-gasto"]');
+      await alcancavel(salvar(page), 'Salvar, com a frase do total à vista');
       await expect(folhaGasto(page)).toBeVisible();
     });
 

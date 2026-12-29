@@ -103,6 +103,8 @@ interface Envio<T> {
   incerto?: () => void;
   /** Não gravou: a pessoa manda de novo. */
   semResposta: string;
+  /** No começo da falha, com a folha já fechada. Sem ele, o que foi descartado e não gravou não avisa nada. */
+  nome?: string;
 }
 
 /**
@@ -242,7 +244,9 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
       const achado = lida && envio.naLista(lida).find((x) => x.id === envio.id);
       if (!achado) {
         if (lida && envio.sumiu?.(lida)) return null;
-        if (folhaAberta(chave)) erro(lida ? envio.semResposta : textos.viagem.semRespostaSemAtualizar);
+        const mensagem = lida ? envio.semResposta : textos.viagem.semRespostaSemAtualizar;
+        if (folhaAberta(chave)) erro(mensagem);
+        else if (envio.nome) erro(t.sobre(envio.nome, mensagem));
         else if (!lida) erro(textos.viagem.confiraSeSalvou(oQue, nomeDaViagem));
         return null;
       }
@@ -306,19 +310,23 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
 
   function marcar(folha: { chave: number; outro: string } & DividaDoPar, novo: NovoAcerto): Promise<void> {
     const { chave, outro, moeda } = folha;
+    const comPessoa = (pagamento: string) => tp.comPessoa(pagamento, nomeDe(outro), novo.de === conta);
+    const nome = comPessoa(tp.nome(dinheiro(novo.valor, moeda)));
+    /** Chame antes de `fechar`: com a folha já fechada, a mensagem diz de que pagamento é. */
+    const sobre = (mensagem: string) => mensagemSobre(nome, mensagem, folhaAberta(chave));
     const fechar = () => {
       if (folhaAberta(chave)) setPedido(null);
     };
     /** O valor novo não entrou: mostra o que já estava gravado, e as contas de agora. */
     const jaMarcado = (gravado: Acerto | undefined) => {
+      erro(sobre(gravado ? tp.jaMarcado(dinheiro(gravado.valor, gravado.moeda)) : textos.errosApi.acerto_ja_salvo));
       fechar();
-      erro(gravado ? tp.jaMarcado(dinheiro(gravado.valor, gravado.moeda)) : textos.errosApi.acerto_ja_salvo);
     };
     return escrever(async (chegou) => {
       const gravado = await enviar<Acerto>(chegou, {
         chave,
         id: novo.id,
-        oQue: tp.oPagamento(dinheiro(novo.valor, moeda)),
+        oQue: comPessoa(tp.oPagamento(dinheiro(novo.valor, moeda))),
         mandar: async () => (await criarAcerto(conta, viagemId, novo)).acerto,
         naLista: (lida) => lida.acertos,
         igual: (a) => mesmoAcerto(a, novo),
@@ -328,25 +336,28 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
           if (codigo === 'saldo_mudou') {
             // A moeda do grupo também pode ter mudado; sem nenhuma, ninguém deve nada.
             const { divida, moeda: agora } = corpo as { divida: number; moeda: Moeda | null };
+            const saldo = fraseDoSaldo(novo.de === conta ? -divida : divida, nomeDe(outro), agora ?? moeda);
+            erro(sobre(tp.saldoMudou(saldo)));
             fechar();
-            erro(tp.saldoMudou(fraseDoSaldo(novo.de === conta ? -divida : divida, nomeDe(outro), agora ?? moeda)));
           } else if (codigo === 'acerto_ja_salvo') jaMarcado((corpo as { acerto?: Acerto }).acerto);
-          else erro(mensagemDe(e));
+          else erro(sobre(mensagemDe(e)));
           if (codigo === 'saldo_mudou' || codigo === 'acerto_ja_salvo' || codigo === 'nao_encontrado')
             await lerGastos();
         },
         semResposta: tp.semResposta,
+        nome,
       });
       if (!gravado) return;
       incerta.current = null;
       if (!vivo.current) return;
+      const aberta = folhaAberta(chave);
       fechar();
       if (!gravado.cancelado) {
-        await terminar(tp.marcado, (l) => comAcerto(l, gravado));
+        await terminar(aberta ? tp.marcado : tp.esteMarcado(nome), (l) => comAcerto(l, gravado));
         return;
       }
       await lerGastos();
-      if (vivo.current) aviso(tp.marcadoEDesfeito(nomeOuVoce(gravado.cancelado.por)));
+      if (vivo.current) aviso(mensagemSobre(nome, tp.marcadoEDesfeito(nomeOuVoce(gravado.cancelado.por)), aberta));
     });
   }
 
