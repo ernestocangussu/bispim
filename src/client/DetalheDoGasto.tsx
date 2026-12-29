@@ -2,11 +2,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Gasto, VersaoDoGasto } from '../shared/gasto';
 import { textos } from '../shared/textos';
-import { alterado } from './alterado';
 import { ErroApi, lerVersoes, type GastosDaViagem, type HistoricoDoGasto } from './api';
 import { Camada } from './camadas';
 import { diaPorExtensoComAno } from './datas';
-import { convertido, dinheiro, nomeNaLista, oQueMudou, quando } from './gastos';
+import { convertido, dinheiro, editouSemMudar, nomeNaLista, oQueMudou, quando } from './gastos';
 import { Botao } from './ui';
 import { telaSemConta } from './useReservas';
 
@@ -64,8 +63,6 @@ function Historico({
   }
   const acaoDe = ({ acao, antes, depois }: VersaoDoGasto) =>
     !antes ? th.incluiu : !depois ? th.tirou : th.acoes[acao];
-  const editouSemMudar = ({ acao, antes, depois }: VersaoDoGasto) =>
-    acao === 'editou' && antes !== null && depois !== null && !alterado({ ...antes }, { ...depois });
 
   return (
     <section data-testid="gasto-historico" aria-labelledby="historico-do-gasto">

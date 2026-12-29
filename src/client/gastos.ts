@@ -7,8 +7,10 @@ import {
   type DadosDoGasto,
   type Gasto,
   type Moeda,
+  type VersaoDoGasto,
 } from '../shared/gasto';
 import { textos } from '../shared/textos';
+import { alterado } from './alterado';
 import type { GastosDaViagem, NovoGasto } from './api';
 import { diaPorExtenso, diaPorExtensoComAno, formatarData, hojeLocal } from './datas';
 
@@ -106,6 +108,28 @@ export const mesmoGasto = (g: Gasto, novo: Omit<NovoGasto, 'id'>): boolean =>
   (novo.moedaGrupo === null || g.moedaTotal === novo.moedaGrupo) &&
   Object.keys(g.partes).sort().join() === [...novo.pessoas].sort().join();
 
+type QuemEsta = Pick<Gasto, 'pagador' | 'partes'>;
+
+/** Quem pode pagar ou dividir: os membros e, ao corrigir (`base`), quem já saiu da viagem mas já estava no gasto. */
+export const pessoasDoGasto = (pessoas: GastosDaViagem['pessoas'], base: QuemEsta | null): GastosDaViagem['pessoas'] =>
+  pessoas.filter((p) => p.ativo || (base !== null && (p.id === base.pagador || Object.hasOwn(base.partes, p.id))));
+
+/**
+ * De quem está escolhido na folha, quem não pode mais estar no gasto porque saiu da viagem: o pagador (ou null) e os da
+ * divisão. Enquanto houver alguém, a folha não salva: ninguém entra no lugar sem a pessoa escolher.
+ */
+export function quemSaiu(
+  pessoas: GastosDaViagem['pessoas'],
+  escolha: Pick<NovoGasto, 'pagador' | 'pessoas'>,
+  base: QuemEsta | null,
+): { pagador: string | null; divisao: string[] } {
+  const podem = new Set(pessoasDoGasto(pessoas, base).map((p) => p.id));
+  return {
+    pagador: podem.has(escolha.pagador) ? null : escolha.pagador,
+    divisao: escolha.pessoas.filter((id) => !podem.has(id)),
+  };
+}
+
 type DiaEValor = Pick<Gasto, 'id' | 'dia' | 'moeda' | 'valor'>;
 
 /**
@@ -117,6 +141,10 @@ export function gastoRepetido(gastos: Gasto[], novo: DiaEValor, antes: DiaEValor
   if (antes && igual(antes)) return null;
   return gastos.find((g) => g.id !== novo.id && !g.excluido && igual(g)) ?? null;
 }
+
+/** Uma edição que deixou os dados como estavam. */
+export const editouSemMudar = ({ acao, antes, depois }: VersaoDoGasto): boolean =>
+  acao === 'editou' && antes !== null && depois !== null && !alterado({ ...antes }, { ...depois });
 
 type CampoDoHistorico = keyof typeof t.historico.campos;
 

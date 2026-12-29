@@ -103,8 +103,10 @@ interface Envio<T> {
   incerto?: () => void;
   /** Não gravou: a pessoa manda de novo. */
   semResposta: string;
-  /** No começo da falha, com a folha já fechada. Sem ele, o que foi descartado e não gravou não avisa nada. */
+  /** No começo da falha, com a folha já fechada. */
   nome?: string;
+  /** Sem `nome`: o que dizer do que foi descartado e não gravou. Sem os dois, não avisa nada. */
+  descartado?: string;
 }
 
 /**
@@ -248,6 +250,7 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
         if (folhaAberta(chave)) erro(mensagem);
         else if (envio.nome) erro(t.sobre(envio.nome, mensagem));
         else if (!lida) erro(textos.viagem.confiraSeSalvou(oQue, nomeDaViagem));
+        else if (envio.descartado) erro(envio.descartado);
         return null;
       }
       const igual = envio.igual(achado);
@@ -290,6 +293,8 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
         recusado: (e) => recusado(e, folha),
         incerto: () => responder('incerto'),
         semResposta: rev === null ? t.semRespostaCriar : t.semRespostaEditar,
+        // A correção descartada que não gravou deixa o gasto como estava: não há o que avisar.
+        descartado: rev === null ? t.sobre(novo.descricao, t.semRespostaDescartado) : undefined,
       });
       if (!gravado) return;
       incerta.current = null;
@@ -456,6 +461,8 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
     /** Já está como se quer? null: não está mais na lista. */
     pronto: (lida: GastosDaViagem) => boolean | null;
     feito: string;
+    /** O mesmo, com a confirmação já fechada. Sem ele, `feito` com o nome na frente. */
+    feitoFechada?: string;
     naoExiste: string;
     mensagem?: (e: unknown) => string;
   }) {
@@ -492,7 +499,7 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
         seSair(null);
       }
       if (!vivo.current) return;
-      const feito = sobre(o.feito);
+      const feito = !aberta() && o.feitoFechada ? o.feitoFechada : sobre(o.feito);
       fecharConfirmacao();
       await terminar(feito, mudar);
     });
@@ -536,11 +543,14 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
           : mensagemDe(e),
     });
 
-  const desfazer = (a: Acerto) =>
+  function desfazer(a: Acerto) {
+    const feito = a.de === conta;
+    const comPessoa = (pagamento: string) => tp.comPessoa(pagamento, nomeDe(feito ? a.para : a.de), feito);
+    const nome = comPessoa(tp.nome(dinheiro(a.valor, a.moeda)));
     confirmado({
       id: a.id,
-      nome: tp.nome(dinheiro(a.valor, a.moeda)),
-      oQue: tp.oPagamento(dinheiro(a.valor, a.moeda)),
+      nome,
+      oQue: comPessoa(tp.oPagamento(dinheiro(a.valor, a.moeda))),
       mandar: async () => {
         await desfazerAcerto(conta, viagemId, a.id);
         return (l) => comAcerto(l, { ...a, cancelado: { por: conta, em: Date.now() } });
@@ -550,8 +560,10 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
         return agora ? agora.cancelado !== null : null;
       },
       feito: tp.desfeito,
+      feitoFechada: tp.esteDesfeito(nome),
       naoExiste: tp.naoExiste,
     });
+  }
 
   // ---- Tela ----
 

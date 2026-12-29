@@ -26,6 +26,8 @@ import {
   minhaParte,
   nomeNaLista,
   passaDoMaximo,
+  pessoasDoGasto,
+  quemSaiu,
   quemVe,
   valorNoCampo,
 } from './gastos';
@@ -38,7 +40,7 @@ const tf = t.form;
 const PARTE = 'gasto';
 
 /** Na ordem da tela: com mais de um erro, o foco vai ao primeiro. */
-const CAMPOS = ['valor', 'total', 'descricao', 'pessoas', 'dia'] as const;
+const CAMPOS = ['valor', 'total', 'descricao', 'pagador', 'pessoas', 'dia'] as const;
 type CampoDoGasto = (typeof CAMPOS)[number];
 type Erros = Partial<Record<CampoDoGasto, string>>;
 
@@ -153,9 +155,10 @@ export function DialogoGasto({
   const [base, setBase] = useState(gasto ?? null);
   const [conflito, setConflito] = useState<{ rev: number; por: Autor | null } | null>(null);
   // Quem já saiu da viagem só continua num gasto em que já estava.
-  const pessoasPossiveis = dados.pessoas
-    .filter((p) => p.ativo || (base !== null && (p.id === base.pagador || Object.hasOwn(base.partes, p.id))))
-    .map((p) => ({ ...p, nome: nomeNaLista(dados.pessoas, p.id) }));
+  const pessoasPossiveis = pessoasDoGasto(dados.pessoas, base).map((p) => ({
+    ...p,
+    nome: nomeNaLista(dados.pessoas, p.id),
+  }));
   const todos = dados.pessoas.filter((p) => p.ativo).map((p) => p.id);
   const [inicial] = useState(() => ({
     valor: gasto ? valorNoCampo(gasto.valor) : '',
@@ -187,9 +190,30 @@ export function DialogoGasto({
 
   // ---- O que se divide ----
 
-  // Alguém pode ter saído da viagem com a folha aberta.
-  const pagador = pessoasPossiveis.some((p) => p.id === form.pagador) ? form.pagador : conta;
-  const pessoas = pessoasPossiveis.map((p) => p.id).filter((id) => form.pessoas.includes(id));
+  // Alguém pode ter saído da viagem com a folha aberta. Continua à vista, e a folha não salva, até a pessoa mudar isso.
+  const saiu = quemSaiu(dados.pessoas, form, base);
+  // Sem gasto nenhum, quem sai some da lista: o nome fica guardado.
+  const [conhecidas, setConhecidas] = useState(dados.pessoas);
+  const novas = dados.pessoas.filter((p) => !conhecidas.some((c) => c.id === p.id));
+  if (novas.length > 0) setConhecidas([...conhecidas, ...novas]);
+  const nomeDeQuemSaiu = (id: string) =>
+    [...dados.pessoas, ...conhecidas].find((p) => p.id === id)?.nome ?? textos.convites.exMembro;
+  const alguemSaiu = saiu.pagador !== null || saiu.divisao.length > 0;
+  /** O que falta mudar por isso, em cada campo. Quem voltou à viagem não está aqui. */
+  const errosDeSaida: Erros = {
+    ...(saiu.pagador !== null && { pagador: tf.pagadorSaiu(nomeDeQuemSaiu(saiu.pagador)) }),
+    ...(saiu.divisao.length > 0 && { pessoas: tf.divisaoSaiu(saiu.divisao.map(nomeDeQuemSaiu)) }),
+  };
+  /** Já tentou salvar assim: o que falta aparece nos campos. */
+  const [cobrou, setCobrou] = useState(false);
+  const errosNaTela: Erros = cobrou ? { ...erros, ...errosDeSaida } : erros;
+  const { pagador } = form;
+  const ficaram = pessoasPossiveis.map((p) => p.id).filter((id) => form.pessoas.includes(id));
+  const pessoas = [...ficaram, ...saiu.divisao];
+  const linhasDaDivisao = [
+    ...pessoasPossiveis,
+    ...saiu.divisao.map((id) => ({ id, nome: textos.reservas.exMembro(nomeDeQuemSaiu(id)) })),
+  ];
   const dividido = !soDeQuemPagou(pagador, pessoas);
   const moedaConhecida = descoberta?.dados === dados ? descoberta.moeda : dados.moeda;
   const moedaGrupo = moedaConhecida ?? form.escolha;
@@ -334,9 +358,13 @@ export function DialogoGasto({
 
   function recusar(novos: Erros) {
     setErros(novos);
-    const primeiro = CAMPOS.find((c) => novos[c]);
+    const primeiro = CAMPOS.find((c) => novos[c] ?? errosDeSaida[c]);
     if (!primeiro) return;
-    raiz.current?.querySelector<HTMLElement>(`[data-campo="${primeiro}"] :is(input, select)`)?.focus();
+    const campo = raiz.current?.querySelector(`[data-campo="${primeiro}"]`);
+    const alvo = campo?.querySelector<HTMLElement>('[data-saiu]') ?? campo?.querySelector<HTMLElement>('input, select');
+    alvo?.focus();
+    // Só com o foco, a mensagem embaixo do campo pode ficar atrás do pé da folha.
+    if (errosDeSaida[primeiro]) alvo?.scrollIntoView({ block: 'center' });
   }
 
   /** O gasto igual a este, na pergunta; e o último que a pessoa já disse que é outro. */
@@ -352,7 +380,8 @@ export function DialogoGasto({
     const problemas = conferir();
     // Clicou em Salvar direto do campo do dia: a saída dele só é tratada depois do clique.
     decidirDia();
-    if (Object.keys(problemas).length > 0 || valor === null || total === null) {
+    setCobrou(alguemSaiu);
+    if (alguemSaiu || Object.keys(problemas).length > 0 || valor === null || total === null) {
       // As mensagens ficam nos campos.
       aoLimparErro();
       recusar(problemas);
@@ -452,13 +481,13 @@ export function DialogoGasto({
   const envolvidos = pessoasPossiveis.filter((p) => p.id === pagador || pessoas.includes(p.id));
   const estouNele = envolvidos.some((p) => p.id === conta);
   const erroDe = (campo: CampoDoGasto) => (
-    <ErroDoCampo id={`${idHtml}-${campo}`} testid={`erro-gasto-${campo}`} mensagem={erros[campo] ?? null} />
+    <ErroDoCampo id={`${idHtml}-${campo}`} testid={`erro-gasto-${campo}`} mensagem={errosNaTela[campo] ?? null} />
   );
   const doCampo = (campo: CampoDoGasto) => ({
     // No computador, quem lança outro em seguida já digita enquanto a lista é relida: nenhuma tecla se perde.
     readOnly: ocupado && (enviando || !noComputador),
-    'aria-invalid': erros[campo] !== undefined,
-    'aria-describedby': erros[campo] ? `${idHtml}-${campo}` : undefined,
+    'aria-invalid': errosNaTela[campo] !== undefined,
+    'aria-describedby': errosNaTela[campo] ? `${idHtml}-${campo}` : undefined,
   });
 
   /** Nos campos de texto. No do dia, Enter faz só o que o navegador já faz. */
@@ -498,6 +527,11 @@ export function DialogoGasto({
         {conflito && base && (
           <div ref={avisoDeConflito} role="alert" data-testid="gasto-conflito" className="cartao pilha-curta">
             {textoDoConflito(base)}
+          </div>
+        )}
+        {alguemSaiu && (
+          <div role="alert" data-testid="gasto-saiu" className="cartao">
+            <p>{tf.saiu([...new Set([saiu.pagador ?? [], saiu.divisao].flat())].map(nomeDeQuemSaiu))}</p>
           </div>
         )}
         <div className="pilha-curta">
@@ -624,21 +658,32 @@ export function DialogoGasto({
           {erroDe('descricao')}
         </div>
 
-        <label className="campo">
-          <span>{tf.pagador}</span>
-          <select
-            data-testid="gasto-pagador"
-            value={pagador}
-            aria-disabled={ocupado || undefined}
-            onChange={(e) => !ocupado && mudar({ pagador: e.target.value }, 'pessoas')}
-          >
-            {pessoasPossiveis.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id === conta ? `${p.nome} (${textos.viagem.voce})` : p.nome}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div data-campo="pagador">
+          <label className="campo">
+            <span>{tf.pagador}</span>
+            <select
+              data-testid="gasto-pagador"
+              value={pagador}
+              aria-disabled={ocupado || undefined}
+              aria-invalid={errosNaTela.pagador !== undefined}
+              aria-describedby={errosNaTela.pagador ? `${idHtml}-pagador` : undefined}
+              onChange={(e) => !ocupado && mudar({ pagador: e.target.value }, 'pessoas')}
+            >
+              {/* Só mostra quem estava escolhido. */}
+              {saiu.pagador !== null && (
+                <option value={saiu.pagador} disabled>
+                  {textos.reservas.exMembro(nomeDeQuemSaiu(saiu.pagador))}
+                </option>
+              )}
+              {pessoasPossiveis.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id === conta ? `${p.nome} (${textos.viagem.voce})` : p.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+          {erroDe('pagador')}
+        </div>
 
         <div role="group" aria-labelledby={`${idHtml}-entre`} data-campo="pessoas">
           <div className="titulo-com-acao">
@@ -652,28 +697,28 @@ export function DialogoGasto({
               aria-pressed={soEu}
               ocupado={ocupado}
               // De novo, volta a marcar todos ou, ao corrigir um gasto dividido, quem estava nele.
-              onClick={() =>
-                mudar(
-                  { pessoas: !soEu ? [conta] : inicial.pessoas.some((p) => p !== conta) ? inicial.pessoas : todos },
-                  'pessoas',
-                )
-              }
+              onClick={() => {
+                const antes = inicial.pessoas.filter((id) => pessoasPossiveis.some((p) => p.id === id));
+                mudar({ pessoas: !soEu ? [conta] : antes.some((p) => p !== conta) ? antes : todos }, 'pessoas');
+              }}
             >
               {tf.soEu}
             </Botao>
           </div>
           <div className="grupo pessoas-do-gasto">
-            {pessoasPossiveis.map((p) => (
+            {linhasDaDivisao.map((p) => (
               <label key={p.id} className="opcao">
                 <input
                   type="checkbox"
                   data-testid={`gasto-pessoa-${p.id}`}
+                  data-saiu={saiu.divisao.includes(p.id) || undefined}
                   checked={pessoas.includes(p.id)}
                   aria-disabled={ocupado || undefined}
                   onChange={() => {
                     if (ocupado) return;
+                    // Mexer na divisão já tira dela quem saiu da viagem.
                     const marcada = pessoas.includes(p.id);
-                    mudar({ pessoas: marcada ? pessoas.filter((x) => x !== p.id) : [...pessoas, p.id] }, 'pessoas');
+                    mudar({ pessoas: marcada ? ficaram.filter((x) => x !== p.id) : [...ficaram, p.id] }, 'pessoas');
                   }}
                 />
                 <span>{p.id === conta ? `${p.nome} (${textos.viagem.voce})` : p.nome}</span>
@@ -723,6 +768,12 @@ export function DialogoGasto({
           perigo={false}
           ocupado={ocupado}
           aoConfirmar={() => {
+            if (alguemSaiu) {
+              // Saiu com a pergunta aberta: a folha volta e diz o que falta.
+              setRepetido(null);
+              void salvar();
+              return;
+            }
             aceito.current = chaveDoRepetido(repetido.outro, repetido.novo);
             setRepetido(null);
             void enviar(repetido.novo);
