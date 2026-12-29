@@ -502,6 +502,9 @@ export async function abrirGastos(
   return { m, v, g };
 }
 
+/** G40: a frase embaixo do total que uma mudança de valor, moeda ou dia esvaziou. */
+export const PEDIDO_DO_TOTAL = 'Digite o novo valor convertido ou use a cotação.';
+export const pedidoDoTotal = (page: Page) => page.getByTestId('gasto-total-pedido');
 export const folhaGasto = (page: Page) => page.getByTestId('dialogo-gasto');
 export const detalhe = (page: Page) => page.getByTestId('detalhe-gasto');
 export const linha = (page: Page, id: string) => page.getByTestId(`gasto-${id}`);

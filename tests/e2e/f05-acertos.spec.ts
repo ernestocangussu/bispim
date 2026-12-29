@@ -6,6 +6,7 @@ import {
   DESFAZER,
   EXCLUIR_GASTO,
   folhaGasto,
+  type Gastos,
   GASTOS,
   LANCAR,
   LER_CONTAS,
@@ -27,7 +28,7 @@ import {
   perguntar,
   semCamada,
 } from './f05-acertos-apoio';
-import { painel, SEM_REDE } from './f14-tela-apoio';
+import { painel, SEM_REDE, type ViagemSim } from './f14-tela-apoio';
 import { abrirMembro, abrirSairDaViagem, esperarLeitura, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
@@ -245,7 +246,7 @@ test.describe('G18: marcar como pago', () => {
     expect(ids).toHaveLength(2);
     expect(ids[0]).toBe(ids[1]);
     await expect(erro(page).or(page.getByTestId('aviso')).first()).toContainText('£5,00');
-    await expect(page.getByText('Pagamento marcado', { exact: false })).toHaveCount(0);
+    await expect(page.getByText(/Pagamento .*marcado\./)).toHaveCount(0);
     await expect(meuSaldo(page)).toContainText('Tudo certo');
     await expect(acerto(page, ids[0]!)).toContainText('£5,00');
     expect(g.acertos).toHaveLength(1);
@@ -302,11 +303,115 @@ test.describe('G19: algo mudou antes de confirmar', () => {
       await confirmar(page);
       await semCamada(page);
       await expect(erro(page)).toHaveText(mensagem);
+      await expect(erro(page), 'G41: chegou com a folha aberta').not.toContainText('Pagamento de');
       if (nome.startsWith('P481')) await expect(erro(page)).not.toContainText('£');
       await expect(meuSaldo(page)).toContainText(saldo);
       expect(x.g.acertos).toHaveLength(antes);
       expect(await x.m.contarEnviadosDepois(MARCAR)).toBe(1);
     });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('G41: o resultado do pagamento que chega com a folha já fechada', () => {
+  // Saldo mudou e as outras recusas não chegam aqui pela tela: aos 10 s, a folha larga o pedido e segue só pela releitura.
+  const SEM_GRAVAR =
+    'Sem resposta do servidor. A lista foi atualizada, e o pagamento não está nela: marque de novo. Ele não entra duas vezes.';
+  const dito = (page: Page) => page.getByText(/Pagamento (de £|marcado)/).filter({ visible: true });
+  /** Confirma, espera os 10 s com o pedido e a releitura presos, e fecha tudo. Devolve o que solta a releitura. */
+  async function fecharPreso(page: Page, { m }: Awaited<ReturnType<typeof abrirDevendo>>) {
+    const marcados = m.contar(MARCAR);
+    m.segurar(MARCAR);
+    const soltar = m.segurar(LER_GASTOS);
+    await confirmar(page);
+    await expect.poll(() => m.contar(MARCAR)).toBe(marcados + 1);
+    await page.clock.fastForward(10_500);
+    await expect(page.getByText('Sem resposta. Conferindo…').filter({ visible: true })).toHaveCount(1);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    await esperarParada(page);
+    await page.getByTestId('fechar-folha').filter({ visible: true }).last().click();
+    // Com outro valor digitado, pergunta antes de descartar.
+    await expect(painel(page).or(meuSaldo(page)).first()).toBeVisible();
+    await esperarParada(page);
+    if (await painel(page).isVisible()) await confirmar(page);
+    await semCamada(page);
+    await expect(dito(page), 'ainda não se sabe').toHaveCount(0);
+    return soltar;
+  }
+  /** A Ana deve £5,00 à Bia. */
+  const anaDeve = (g: Gastos, v: ViagemSim) =>
+    void g.por(v, { id: 'g2', pagador: 'bia', total: 2000, pessoas: ['ana', 'bia'] });
+
+  for (const [nome, mais, frase] of [
+    ['enviado', anaDeve, 'Pagamento de £5,00 a Bia marcado.'],
+    ['recebido', undefined, 'Pagamento de £5,00 de Bia marcado.'],
+  ] as const)
+    test(`G41: ${nome} e gravado: "${frase}"`, async ({ page }) => {
+      const x = await abrirDevendo(page, { mais });
+      await abrirMarcar(page, 'bia');
+      await perguntar(page);
+      const soltar = await fecharPreso(page, x);
+      x.m.responder('POST', '/api/viagens/v1/acertos', x.m.corpos(MARCAR)[0]);
+      soltar();
+      await expect(dito(page)).toHaveText(frase);
+      await expect(meuSaldo(page)).toContainText('Tudo certo');
+      await expect(erro(page)).toHaveCount(0);
+      expect(await x.m.contarEnviadosDepois(MARCAR)).toBe(1);
+    });
+
+  test('G41: descartado que não gravou, com a lista relida: avisa, com o valor e a pessoa', async ({ page }) => {
+    const x = await abrirDevendo(page, { mais: anaDeve });
+    await abrirMarcar(page, 'bia');
+    await perguntar(page);
+    (await fecharPreso(page, x))();
+    await expect(dito(page)).toHaveText(`Pagamento de £5,00 a Bia: ${SEM_GRAVAR}`);
+    await expect(meuSaldo(page)).toContainText('Você deve £5,00 a Bia');
+    expect(x.g.acertos).toHaveLength(0);
+    expect(await x.m.contarEnviadosDepois(MARCAR)).toBe(1);
+  });
+
+  test('G41: sem resposta, e a releitura também falha: a mensagem de hoje, com o valor e a pessoa antes', async ({
+    page,
+  }) => {
+    const x = await abrirDevendo(page);
+    await abrirMarcar(page, 'bia');
+    await perguntar(page);
+    const soltar = await fecharPreso(page, x);
+    x.m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    soltar();
+    await expect(dito(page)).toHaveText(/^Pagamento de £5,00 de Bia: Sem resposta do servidor.*confira/);
+  });
+
+  test('G41: já marcado com outro valor: o valor que a pessoa mandou e a pessoa, antes do que foi gravado', async ({
+    page,
+  }) => {
+    const x = await abrirDevendo(page);
+    await abrirMarcar(page, 'bia');
+    await perguntar(page);
+    x.m.perder(MARCAR);
+    x.m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    await confirmar(page);
+    await expect(erro(page)).toBeVisible();
+    x.m.religar();
+    await perguntar(page, '3');
+    (await fecharPreso(page, x))();
+    await expect(dito(page)).toHaveText(/^Pagamento de £3,00 de Bia: .*£5,00/);
+    expect(x.g.acertos).toMatchObject([{ valor: 500 }]);
+  });
+
+  test('G41: com a folha aberta, nada muda: a falha e o sucesso vêm sem o valor e a pessoa', async ({ page }) => {
+    const { m } = await abrirDevendo(page);
+    await abrirMarcar(page, 'bia');
+    await perguntar(page);
+    m.regra(MARCAR, SEM_REDE);
+    await confirmar(page);
+    await expect(erro(page)).toHaveText(SEM_GRAVAR);
+    await esperarParada(page);
+    await perguntar(page);
+    await confirmar(page);
+    await semCamada(page);
+    await expect(dito(page)).toHaveText('Pagamento marcado.');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

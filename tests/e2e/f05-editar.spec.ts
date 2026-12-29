@@ -15,6 +15,8 @@ import {
   LER_VERSOES,
   linha,
   novoGasto,
+  PEDIDO_DO_TOTAL,
+  pedidoDoTotal,
   perguntarRestaurar,
   preencher,
   RESTAURAR,
@@ -211,6 +213,54 @@ test.describe('G24: corrigir', () => {
     await expect(campo(page, 'total')).toHaveValue('');
     expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(0);
     expect(g.porId('g1')).toMatchObject({ rev: 1, total: 4300 });
+  });
+
+  test('G40: na edição de um total digitado: a frase embaixo do campo e "Antes: £43,00, digitado." em cima, que não some', async ({
+    page,
+  }) => {
+    await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', ...DIGITADO }) });
+    await abrirEdicaoGasto(page, 'g1');
+    const [total, pedido, antes] = [campo(page, 'total'), pedidoDoTotal(page), campo(page, 'total-antes')];
+    await expect(total).toHaveValue('43,00');
+    await expect(pedido, 'nada mudou').toHaveCount(0);
+    await campo(page, 'valor').fill('60');
+    await expect(pedido).toHaveText(PEDIDO_DO_TOTAL);
+    await expect(antes).toHaveText('Antes: £43,00, digitado.');
+    const [a, c, p] = await Promise.all([antes, total, pedido].map(async (l) => (await l.boundingBox())!));
+    expect(a!.y + a!.height, 'o antigo em cima do campo').toBeLessThanOrEqual(c!.y + 1);
+    expect(p!.y, 'a frase embaixo do campo').toBeGreaterThanOrEqual(c!.y + c!.height - 1);
+    await total.fill('52');
+    await expect(pedido, 'digitou').toHaveCount(0);
+    await expect(antes, 'digitou').toHaveText('Antes: £43,00, digitado.');
+    await total.fill('');
+    await expect(pedido, 'apagou').toHaveText(PEDIDO_DO_TOTAL);
+    await page.getByRole('button', { name: /usar a cotação/i }).click();
+    await expect(campo(page, 'convertido')).toContainText('£50,23');
+    await expect(pedido, 'usou a cotação').toHaveCount(0);
+  });
+
+  test('G40: na edição de um total pela cotação: sem nada digitado, sem frase; digitado agora e esvaziado, a frase vem sem "Antes"', async ({
+    page,
+  }) => {
+    await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', ...EURO }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'valor').fill('100');
+    await expect(campo(page, 'convertido')).toContainText('£83,72');
+    await expect(pedidoDoTotal(page)).toHaveCount(0);
+    await campo(page, 'digitar-total').click();
+    await campo(page, 'total').fill('90');
+    await campo(page, 'valor').fill('60');
+    await expect(pedidoDoTotal(page)).toHaveText(PEDIDO_DO_TOTAL);
+    await expect(campo(page, 'total-antes'), 'o gravado não tinha sido digitado').toHaveCount(0);
+  });
+
+  test('G40: na edição, sem cotação para o dia: só o texto que já existe', async ({ page }) => {
+    await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', ...DIGITADO, dia: J(10) }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'valor').fill('60');
+    await expect(campo(page, 'sem-cotacao')).toBeVisible();
+    await expect(campo(page, 'total')).toHaveValue('');
+    await expect(pedidoDoTotal(page)).toHaveCount(0);
   });
 
   test('G24 e G5: "Usar a cotação" troca o digitado pela conta; com ela fora do ar, a folha diz e ainda aceita o digitado', async ({
@@ -440,6 +490,36 @@ test.describe('G27: o que mudou', () => {
     await expect(volta!).toContainText(/restaur/i);
     const topos = await Promise.all([volta!, exclusao!, edicao!].map(async (l) => (await l.boundingBox())!.y));
     expect(topos, 'da mais nova à mais antiga').toEqual([...topos].sort((a, b) => a - b));
+  });
+
+  test('G42: edição com antes e depois iguais diz "sem mudança nos dados", depois da hora; tirar, incluir, excluir, restaurar e mudança que não aparece no valor, não', async ({
+    page,
+  }) => {
+    await abrirGastos(page, {
+      mais: (g, v) => {
+        const partes = ['ana', 'bia'];
+        g.por(v, { id: 'g1', ...EURO, criadoPor: 'bia', pagador: 'bia' });
+        g.editar('g1', 'bia', { total: 4186 });
+        g.editar('g1', 'bia', { total: 4186, pessoas: ['bia'] });
+        g.editar('g1', 'bia', { total: 4186, pessoas: partes });
+        g.excluir('g1', 'bia');
+        g.restaurar('g1', 'bia');
+        // O mesmo total, agora digitado: os dados mudaram.
+        g.editar('g1', 'bia', { total: 4186, informado: true, taxaDia: null });
+      },
+    });
+    await abrirDetalhe(page, 'g1');
+    const versao = (rev: number) => page.getByTestId(`versao-${rev}`);
+    await expect(page.locator('[data-testid^="versao-"]')).toHaveCount(6);
+    await expect(versao(1)).toContainText(/\d{2}\/\d{2}, às \d{2}:\d{2} · sem mudança nos dados/);
+    for (const [rev, nome] of [
+      [2, 'tirar'],
+      [3, 'incluir'],
+      [4, 'excluir'],
+      [5, 'restaurar'],
+      [6, 'a cotação virou valor digitado'],
+    ] as const)
+      await expect(versao(rev), nome).not.toContainText(/sem mudança/i);
   });
 
   test('G27: quem foi tirado vê, no fim da lista, quem o tirou, o papel e o valor; não muda o saldo', async ({

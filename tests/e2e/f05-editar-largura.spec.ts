@@ -5,6 +5,8 @@ import {
   abrirGastos,
   detalhe,
   type Gastos,
+  PEDIDO_DO_TOTAL,
+  pedidoDoTotal,
   perguntarRestaurar,
   salvar,
 } from './f05-apoio';
@@ -63,6 +65,14 @@ for (const tema of ['light', 'dark'] as const)
       await page.getByTestId('gasto-valor').fill('999999,97');
       await expect(page.getByTestId('gasto-total-antes')).toBeVisible();
       await conferir(page, `total de antes, ${nome}`, folha('dialogo-gasto'));
+      // G40: em 15/06 há cotação (em 13/06, do gasto, não): a frase e o valor de antes juntos, com o total por preencher.
+      await page.getByTestId('gasto-total').fill('999999,99');
+      await page.getByTestId('gasto-dia').fill(J(15));
+      await expect(pedidoDoTotal(page)).toHaveText(PEDIDO_DO_TOTAL);
+      await expect(page.getByTestId('gasto-total-antes')).toBeVisible();
+      await pedidoDoTotal(page).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await expect(pedidoDoTotal(page)).toBeInViewport({ ratio: 1 });
+      await conferir(page, `pedido do total, ${nome}`, folha('dialogo-gasto'));
       await page.getByTestId('gasto-total').fill('999999,99');
       g.editar('g1', 'bia', { descricao: 'W'.repeat(80) });
       await salvar(page).click();
