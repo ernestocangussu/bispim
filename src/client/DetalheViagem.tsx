@@ -25,9 +25,9 @@ import { ContasAoSair } from './ContasAoSair';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { FormViagem, type DadosDoForm } from './FormViagem';
-import { GastosNoIphone } from './GastosNoIphone';
 import { Icone } from './icones';
 import { ReservasNoIphone } from './ReservasNoIphone';
+import { SecaoGastos } from './SecaoGastos';
 import { SecoesNoComputador } from './SecoesNoComputador';
 import { deixarViagem, navegar, useLocal, type Secao } from './rota';
 import { useReleitura } from './useReleitura';
@@ -859,8 +859,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
       {admin ? (
         <SecoesNoComputador
-          // Gastos só existe no iPhone.
-          secao={secao === 'gastos' ? 'geral' : secao}
+          secao={secao}
           viagem={v}
           titulo={titulo}
           opcoes={botaoDeOpcoes}
@@ -891,21 +890,24 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
               void reler();
             }}
           />
-          <GastosNoIphone
-            ref={gastos}
-            visivel={secao === 'gastos'}
-            nomeDaViagem={v.nome}
-            lendoViagem={lendo > 0 || relendoTudo}
-            viagemId={id}
-            conta={conta}
-            membros={v.membros}
-            aoLer={setGastosLidosEm}
-            aoPerderViagem={() => {
-              void reler();
-            }}
-          />
         </>
       )}
+
+      {/* Uma tela só para os dois aparelhos. Fora da vista, continua montada: sair dela não corta um salvamento. */}
+      <SecaoGastos
+        ref={gastos}
+        visivel={secao === 'gastos'}
+        noComputador={admin}
+        nomeDaViagem={v.nome}
+        lendoViagem={lendo > 0 || relendoTudo}
+        viagemId={id}
+        conta={conta}
+        membros={v.membros}
+        aoLer={setGastosLidosEm}
+        aoPerderViagem={() => {
+          void reler();
+        }}
+      />
 
       {admin ? (
         secao === 'grupo' && grupo

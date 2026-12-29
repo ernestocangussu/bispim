@@ -5,7 +5,7 @@ import type { NovoAcerto } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { dinheiro, fraseDoSaldo, lerValor, passaDoMaximo, valorNoCampo } from './gastos';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
-import { Botao, Campo, ErroDoCampo } from './ui';
+import { Botao, Campo, comEnter, ErroDoCampo } from './ui';
 import { useTeclado } from './useTeclado';
 
 const t = textos.gastos;
@@ -22,6 +22,8 @@ export interface DividaDoPar {
 
 interface Props extends DividaDoPar {
   conta: string;
+  /** No `/admin`, Enter no valor faz o mesmo que o botão. */
+  noComputador: boolean;
   /** A outra pessoa. */
   nome: string;
   ocupado: boolean;
@@ -40,6 +42,7 @@ export function DialogoAcerto({
   divida,
   moeda,
   conta,
+  noComputador,
   nome,
   ocupado,
   liberado,
@@ -77,6 +80,7 @@ export function DialogoAcerto({
   const frase = (valor: number) => fraseDoSaldo(euPago ? -valor : valor, nome, moeda);
 
   function perguntar() {
+    if (ocupado) return;
     const valor = lerValor(texto);
     aoLimparErro();
     if (valor === null) {
@@ -127,6 +131,7 @@ export function DialogoAcerto({
                 setErro(null);
               }}
               testid="acerto-valor"
+              aoTeclar={noComputador ? comEnter(perguntar) : undefined}
               extras={{
                 readOnly: ocupado,
                 inputMode: 'decimal',

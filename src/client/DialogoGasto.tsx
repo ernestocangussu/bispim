@@ -30,7 +30,7 @@ import {
   valorNoCampo,
 } from './gastos';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
-import { Botao, Campo, ErroDoCampo, useVivo } from './ui';
+import { Botao, Campo, comEnter, ErroDoCampo, useAoSairDoCampo, useVivo } from './ui';
 import { useTeclado } from './useTeclado';
 
 const t = textos.gastos;
@@ -65,6 +65,8 @@ export type FimDoGasto =
 
 interface Props {
   conta: string;
+  /** No `/admin`: Enter salva, e a data é digitada por partes. */
+  noComputador: boolean;
   viagemId: string;
   dados: GastosDaViagem;
   /** O gasto que se corrige, como estava quando a folha abriu; sem ele, é um gasto novo. */
@@ -130,6 +132,7 @@ function EscolhaDeMoeda({
 /** Lançar um gasto (F05), ou corrigir um. Com o resto no padrão, bastam o valor e a descrição. */
 export function DialogoGasto({
   conta,
+  noComputador,
   viagemId,
   dados,
   gasto,
@@ -191,16 +194,22 @@ export function DialogoGasto({
   const converte = dividido && form.moeda !== moedaGrupo;
   const valor = lerValor(form.valor);
   /** A conta da folha é a do gasto que se corrige. */
-  const mesmaConta =
+  const mesmaContaNoDia = (dia: string) =>
     converte &&
     base?.valor === valor &&
     base.moeda === form.moeda &&
-    base.dia === form.dia &&
+    base.dia === dia &&
     base.moedaTotal === moedaGrupo;
-  /** O total que já tinha sido digitado para esta conta. */
-  const totalDeAntes = mesmaConta && base?.informado ? valorNoCampo(base.total) : null;
+  const mesmaConta = mesmaContaNoDia(form.dia);
   // Digitado para outra moeda do grupo, o total não vale mais.
   const digitacao = form.digitado?.moeda === moedaGrupo ? form.digitado : null;
+  /** Só no computador: o dia de quando a pessoa entrou no campo dele; null fora do campo. */
+  const [diaAoEntrar, setDiaAoEntrar] = useState<string | null>(null);
+  /** O dia mudou, e a pessoa ainda não saiu do campo: o total digitado continua à vista, mas não vale para salvar. */
+  const diaPendente = digitacao !== null && diaAoEntrar !== null && diaAoEntrar !== form.dia;
+  const mesmaContaDoTotal = diaPendente ? mesmaContaNoDia(diaAoEntrar) : mesmaConta;
+  /** O total que já tinha sido digitado para esta conta. */
+  const totalDeAntes = mesmaContaDoTotal && base?.informado ? valorNoCampo(base.total) : null;
   /** A conversão do gasto continua valendo, e a cotação não precisa ser lida. */
   const mantida = mesmaConta && base && (!base.informado || digitacao) ? base : null;
   const refaz = converte && !mantida;
@@ -220,10 +229,24 @@ export function DialogoGasto({
       mudar(parte, campo);
       return;
     }
+    esvaziarTotal(parte, campo);
+  }
+
+  function esvaziarTotal(parte: Partial<typeof form> = {}, campo?: CampoDoGasto) {
     setContaMudou(true);
     setPediuDigitar(false);
     mudar({ ...parte, digitado: form.digitado && { ...form.digitado, texto: '' } }, campo);
   }
+
+  /**
+   * Digitada no computador, a data passa por dias que não são o que a pessoa quer (P495): com o total digitado, ele só se
+   * esvazia quando ela sai do campo, e só se o dia ficou diferente.
+   */
+  function decidirDia() {
+    setDiaAoEntrar(null);
+    if (diaPendente) esvaziarTotal();
+  }
+  const aoSairDoDia = useAoSairDoCampo(decidirDia);
 
   const chave = [valor, form.moeda, moedaGrupo, form.dia].join(' ');
   /** Pela cotação; null enquanto falta o valor ou a cotação. */
@@ -286,7 +309,7 @@ export function DialogoGasto({
     if (valor === null) e.valor = passaDoMaximo(form.valor) ? tf.valorAlto : tf.valorInvalido;
     else if (refaz && !digitando && (automatico === null || !valorAceito(automatico.total)))
       e.valor = tf.converteEmZero;
-    if (digitando && total === null) e.total = tf.totalInvalido;
+    if (digitando && (total === null || diaPendente)) e.total = tf.totalInvalido;
     const conferida = conferirNome(form.descricao, DESCRICAO_MAX);
     if ('problema' in conferida) {
       const { problema } = conferida;
@@ -321,6 +344,8 @@ export function DialogoGasto({
   async function salvar() {
     if (ocupado || buscando || base?.excluido) return;
     const problemas = conferir();
+    // Clicou em Salvar direto do campo do dia: a saída dele só é tratada depois do clique.
+    decidirDia();
     if (Object.keys(problemas).length > 0 || valor === null || total === null) {
       // As mensagens ficam nos campos.
       aoLimparErro();
@@ -355,8 +380,10 @@ export function DialogoGasto({
     await enviar(novo);
   }
 
+  const [enviando, setEnviando] = useState(false);
   async function enviar(novo: NovoGasto) {
     fase.current = 'salvando';
+    setEnviando(true);
     await aoSalvar(novo, base?.rev ?? null, (fim) => {
       if (fim === 'salvo') fase.current = 'resolvido';
       else if (fim === 'sem_cotacao') setCotacoes((c) => ({ ...c, [novo.dia]: 'falhou' }));
@@ -375,6 +402,7 @@ export function DialogoGasto({
       else if ('total' in fim) setDoServidor({ chave, ...fim });
       else recusar({ [fim.campo]: fim.mensagem });
     });
+    setEnviando(false);
     if (fase.current === 'salvando') fase.current = 'aberto';
   }
 
@@ -421,10 +449,14 @@ export function DialogoGasto({
     <ErroDoCampo id={`${idHtml}-${campo}`} testid={`erro-gasto-${campo}`} mensagem={erros[campo] ?? null} />
   );
   const doCampo = (campo: CampoDoGasto) => ({
-    readOnly: ocupado,
+    // No computador, quem lança outro em seguida já digita enquanto a lista é relida: nenhuma tecla se perde.
+    readOnly: ocupado && (enviando || !noComputador),
     'aria-invalid': erros[campo] !== undefined,
     'aria-describedby': erros[campo] ? `${idHtml}-${campo}` : undefined,
   });
+
+  /** Nos campos de texto. No do dia, Enter faz só o que o navegador já faz. */
+  const aoTeclar = noComputador ? comEnter(() => void salvar()) : undefined;
 
   const folha = (
     <Camada
@@ -469,6 +501,7 @@ export function DialogoGasto({
               valor={form.valor}
               aoMudar={(novo) => mudarConta({ valor: novo }, 'valor')}
               testid="gasto-valor"
+              aoTeclar={aoTeclar}
               extras={{
                 ...doCampo('valor'),
                 inputMode: 'decimal',
@@ -522,7 +555,7 @@ export function DialogoGasto({
                   {tf.semCotacao}
                 </p>
               )}
-              {digitando && base?.informado && (!mesmaConta || contaMudou) && (
+              {digitando && base?.informado && (!mesmaContaDoTotal || contaMudou) && (
                 <p data-testid="gasto-total-antes" className="leve">
                   {tf.totalDeAntes(dinheiro(base.total, base.moedaTotal))}. {!semCotacao && tf.confiraTotal}
                 </p>
@@ -539,6 +572,7 @@ export function DialogoGasto({
                       mudar({ digitado: { moeda: moedaGrupo, texto: deAntes ? null : texto } }, 'total');
                     }}
                     testid="gasto-total"
+                    aoTeclar={aoTeclar}
                     autoFocus={pediuDigitar && !semCotacao}
                     extras={{ ...doCampo('total'), inputMode: 'decimal', placeholder: '0,00' }}
                   />
@@ -571,6 +605,7 @@ export function DialogoGasto({
             valor={form.descricao}
             aoMudar={(descricao) => mudar({ descricao }, 'descricao')}
             testid="gasto-descricao"
+            aoTeclar={aoTeclar}
             extras={doCampo('descricao')}
           />
           {erroDe('descricao')}
@@ -640,9 +675,16 @@ export function DialogoGasto({
             rotulo={tf.dia}
             tipo="date"
             valor={form.dia}
-            aoMudar={(dia) => mudarConta({ dia }, 'dia')}
+            aoMudar={(dia) => (diaAoEntrar !== null && digitacao ? mudar({ dia }, 'dia') : mudarConta({ dia }, 'dia'))}
             testid="gasto-dia"
-            extras={{ ...doCampo('dia'), min: limites.min, max: limites.max }}
+            extras={{
+              ...doCampo('dia'),
+              min: limites.min,
+              max: limites.max,
+              // Trocar de janela tira o foco e o devolve, sem a pessoa ter saído do campo.
+              onFocus: () => noComputador && setDiaAoEntrar((antes) => antes ?? form.dia),
+              onBlur: (e) => document.activeElement !== e.currentTarget && aoSairDoDia(),
+            }}
           />
           {erroDe('dia')}
         </div>

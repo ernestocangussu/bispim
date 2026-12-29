@@ -50,10 +50,12 @@ const t = textos.gastos;
 const tp = t.pagamento;
 
 interface Props extends Omit<LeituraReservas, 'ligada'> {
-  /** A aba Gastos está à vista. Fora dela, a lista continua guardada. */
+  /** Gastos está à vista. Fora dali, a lista continua guardada. */
   visivel: boolean;
+  /** No `/admin`. */
+  noComputador: boolean;
   nomeDaViagem: string;
-  /** A viagem está sendo lida: a aba também a mostra. */
+  /** A viagem está sendo lida: esta tela também o mostra. */
   lendoViagem: boolean;
 }
 
@@ -104,14 +106,14 @@ interface Envio<T> {
 }
 
 /**
- * Aba Gastos do iPhone (F05): quem deve a quem, os gastos em que a pessoa está e os pagamentos dela, por dia, e as folhas
+ * Gastos (F05), no iPhone e no computador: quem deve a quem, os gastos em que a pessoa está e os pagamentos dela, por dia, e as folhas
  * para lançar, corrigir e marcar um pagamento. Quem lançou e quem pagou corrigem, excluem e restauram; os outros não veem os
  * botões, e a proteção de verdade é o servidor.
  */
-export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura }: Props) {
+export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, ...leitura }: Props) {
   const { conta, viagemId } = leitura;
   const { erro, aviso } = useMensagens();
-  // Só é lida quando a aba abre pela primeira vez; daí em diante, é relida com o resto.
+  // Só é lida quando Gastos abre pela primeira vez; daí em diante, é relida com o resto.
   const [aberta, setAberta] = useState(visivel);
   if (visivel && !aberta) setAberta(true);
   const { lista, ultimaLida, falhou, desatualizada, setDesatualizada, lendo, carregar, reler, ajustar, aoPerder } =
@@ -244,8 +246,10 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         else if (!lida) erro(textos.viagem.confiraSeSalvou(oQue, nomeDaViagem));
         return null;
       }
-      seSair(null);
-      if (envio.igual(achado)) return achado;
+      const igual = envio.igual(achado);
+      // No computador, quem está em outra seção lê também de que viagem é.
+      if (igual || !noComputador) seSair(null);
+      if (igual) return achado;
       await envio.jaSalvo(achado);
       return null;
     }
@@ -746,6 +750,17 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
     </Botao>
   );
 
+  const novoGasto = (
+    <Botao
+      icone="plus"
+      curto={noComputador}
+      data-testid="novo-gasto"
+      onClick={() => abrir({ tipo: 'novo', chave: ++folhas.current })}
+    >
+      {t.novo}
+    </Botao>
+  );
+
   function conteudo() {
     if (!lista) {
       return falhou ? (
@@ -770,9 +785,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
         )}
         {/* Uma lista que pode estar velha não diz que está tudo certo. */}
         {(pares.length > 0 || !desatualizada) && saldos(lista, pares)}
-        <Botao icone="plus" data-testid="novo-gasto" onClick={() => abrir({ tipo: 'novo', chave: ++folhas.current })}>
-          {t.novo}
-        </Botao>
+        {!noComputador && novoGasto}
         {dias.length === 0 && !desatualizada && (
           <div data-testid="sem-gastos" className="nada">
             <Icone nome="wallet" />
@@ -830,12 +843,20 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
       aria-busy={lendoViagem || lendo || undefined}
       className="pilha lista-reservas"
     >
+      {/* No iPhone, o título está no alto da aba. */}
+      {noComputador && (
+        <div className="titulo-com-acao">
+          <h2 className="titulo-secao">{textos.viagem.secoes.gastos}</h2>
+          {lista && novoGasto}
+        </div>
+      )}
       {conteudo()}
 
       {(pedido?.tipo === 'novo' || pedido?.tipo === 'editar') && lista && (
         <DialogoGasto
           key={pedido.chave}
           conta={conta}
+          noComputador={noComputador}
           viagemId={viagemId}
           dados={lista}
           gasto={pedido.tipo === 'editar' ? pedido.gasto : undefined}
@@ -913,6 +934,7 @@ export function GastosNoIphone({ visivel, nomeDaViagem, lendoViagem, ...leitura 
           divida={pedido.divida}
           moeda={pedido.moeda}
           conta={conta}
+          noComputador={noComputador}
           nome={nomeDe(pedido.outro)}
           ocupado={ocupado}
           liberado={liberado}

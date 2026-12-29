@@ -4,11 +4,11 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
  * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
- * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `gastos` só existe no iPhone (F05).
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço.
  */
 export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
 /** As que existem no `/admin`. */
-export type SecaoDoComputador = Exclude<Secao, 'gastos'>;
+export type SecaoDoComputador = Secao;
 
 export type Rota =
   | { tipo: 'inicio' }
@@ -37,7 +37,7 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'grupo'] satisfies SecaoDoComputador[];
+const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] satisfies SecaoDoComputador[];
 const ABAS: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
