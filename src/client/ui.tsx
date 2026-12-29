@@ -355,6 +355,16 @@ export const comEnter = (acao: () => void) => (e: KeyboardEvent<HTMLInputElement
   acao();
 };
 
+/**
+ * Para o `onKeyDownCapture` de uma seção: nos botões dela, a tecla Enter mantida conta uma vez. As repetições não acionam o
+ * botão que recebe o foco quando uma folha abre ou fecha, nem se o toque começou fora da seção (ex.: em Descartar).
+ */
+export function enterUmaVezNosBotoes(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'Enter' || !(e.target instanceof HTMLButtonElement)) return;
+  if (e.repeat) e.preventDefault();
+  else ignorarRepeticoes();
+}
+
 interface CampoProps {
   rotulo: string;
   valor: string;

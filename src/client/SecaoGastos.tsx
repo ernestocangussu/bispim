@@ -42,7 +42,7 @@ import {
   type Lancamento,
 } from './gastos';
 import { Icone } from './icones';
-import { Avatar, Botao, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
+import { Avatar, Botao, enterUmaVezNosBotoes, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, useParteDaViagem, type LeituraReservas } from './useReservas';
 import { useSalvamento } from './useSalvamento';
 
@@ -842,6 +842,7 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
       aria-label={textos.viagem.secoes.gastos}
       aria-busy={lendoViagem || lendo || undefined}
       className="pilha lista-reservas"
+      onKeyDownCapture={noComputador ? enterUmaVezNosBotoes : undefined}
     >
       {/* No iPhone, o título está no alto da aba. */}
       {noComputador && (
