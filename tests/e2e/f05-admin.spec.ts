@@ -31,6 +31,8 @@ test('G15b: a confirmação diz que os gastos de todos somem; com dívida aberta
   await expect(erro).toBeVisible();
   // A causa, em português, e não um "tente de novo" genérico.
   await expect(erro).toContainText(/dívida|saldo|deve|acert/i);
+  // G38 (P485, PR 4): cita a seção Gastos, que agora existe no /admin.
+  await expect(erro).toContainText('acerte as contas em Gastos antes.');
   await expect(erro).not.toContainText('ha_saldo_aberto');
   await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
   expect(m.viagens).toHaveLength(1);

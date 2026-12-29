@@ -323,6 +323,48 @@ export function Link({
   );
 }
 
+/** As repetições do Enter que acabou de agir não acionam o botão que receber o foco, até a tecla ser solta. */
+function ignorarRepeticoes() {
+  const aoApertar = (e: globalThis.KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    if (!e.repeat) {
+      parar();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const aoSoltar = (e: globalThis.KeyboardEvent) => {
+    if (e.key === 'Enter') parar();
+  };
+  const parar = () => {
+    window.removeEventListener('keydown', aoApertar, true);
+    window.removeEventListener('keyup', aoSoltar, true);
+  };
+  window.addEventListener('keydown', aoApertar, true);
+  window.addEventListener('keyup', aoSoltar, true);
+}
+
+/** Para o `aoTeclar` de um campo de texto: Enter faz `acao`, uma vez por toque. */
+export const comEnter = (acao: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+  // Sem isto, a mesma tecla apertaria o botão que recebe o foco (ex.: o de cancelar, numa pergunta).
+  e.preventDefault();
+  if (e.repeat) return;
+  ignorarRepeticoes();
+  acao();
+};
+
+/**
+ * Para o `onKeyDownCapture` de uma seção: nos botões dela, a tecla Enter mantida conta uma vez. As repetições não acionam o
+ * botão que recebe o foco quando uma folha abre ou fecha, nem se o toque começou fora da seção (ex.: em Descartar).
+ */
+export function enterUmaVezNosBotoes(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'Enter' || !(e.target instanceof HTMLButtonElement)) return;
+  if (e.repeat) e.preventDefault();
+  else ignorarRepeticoes();
+}
+
 interface CampoProps {
   rotulo: string;
   valor: string;

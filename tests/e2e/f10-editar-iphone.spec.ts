@@ -20,6 +20,7 @@ import {
   VISITAR,
   type MundoF10,
 } from './f10-apoio';
+import { simularGastos } from './f05-apoio';
 import { SEM_REDE } from './f14-tela-apoio';
 import { caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { descoberto } from './f16-apoio';
@@ -148,6 +149,8 @@ for (const [secao, visto, destino] of [
   ['/lugares', 'novo-lugar', IPHONE_LUGARES],
   ['/reservas', 'nova-reserva', `${IPHONE}/reservas`],
   ['/grupo', 'lista-membros', `${IPHONE}/grupo`],
+  // F05, PR 4 (G37).
+  ['/gastos', 'novo-gasto', `${IPHONE}/gastos`],
   ['/roteiro', 'roteiro', IPHONE],
   // F16, PR 4a (E2): sem seção, a Visão geral; "Voltar" leva ao Roteiro do iPhone.
   ['', 'secao-geral', IPHONE],
@@ -155,7 +158,7 @@ for (const [secao, visto, destino] of [
   test(`C43: no /admin em ${secao || 'viagem sem seção'}, "Voltar" leva a ${destino}, com o foco no título`, async ({
     page,
   }) => {
-    const { api } = await abrir(page, { caminho: `/admin${IPHONE}${secao}` });
+    const { api } = await abrir(page, { caminho: `/admin${IPHONE}${secao}`, mais: (m) => void simularGastos(m) });
     await expect(page.getByTestId(visto).first()).toBeVisible();
     await api.esperarSemPedidos();
     await expect(voltar(page)).toHaveText(/^\W*Voltar$/);

@@ -29,7 +29,7 @@ interface Props extends Pick<LeituraReservas, 'conta' | 'aoPerderViagem'> {
 }
 
 /**
- * As seções da viagem no computador, menos o Grupo. As leituras ficam aqui: a Visão geral e o Roteiro mostram as mesmas
+ * As seções da viagem no computador, menos Gastos e o Grupo. As leituras ficam aqui: a Visão geral e o Roteiro mostram as mesmas
  * reservas e os mesmos lugares das outras duas.
  */
 export function SecoesNoComputador(props: Props) {

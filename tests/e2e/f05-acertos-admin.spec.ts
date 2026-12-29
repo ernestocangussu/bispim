@@ -38,6 +38,7 @@ test('G22: remover no /admin: o valor só da própria dívida, da alheia só que
   await abrirMembro(page, 'bia');
   await page.getByTestId('remover-bia').click();
   await expect(contas(page)).toContainText('Bia deve £5,00 a você');
+  await expect(contas(page), 'G38 (PR 4): cita a seção Gastos').toContainText('Gastos');
   await expect(contas(page)).toContainText(/outra/i);
   await expect(painel(page)).not.toContainText(/7,42|Caio/);
   await page.getByTestId('confirmar').click();

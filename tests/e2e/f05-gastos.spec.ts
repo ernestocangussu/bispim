@@ -27,7 +27,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
-  test.skip(info.project.name === 'desktop', 'a aba do iPhone; no computador, a seção vem no PR 4');
+  test.skip(info.project.name === 'desktop', 'a aba do iPhone; no computador: f05-computador.spec.ts');
 });
 
 const semCamada = (page: Page) => expect(page.locator('dialog[open]')).toHaveCount(0);

@@ -108,7 +108,7 @@ export const textos = {
     datas_invalidas: 'As datas não são válidas. O fim não pode ser antes do início.',
     corpo_invalido: 'Não foi possível concluir. Atualize a página e tente de novo.',
     ha_saldo_aberto:
-      'Você ainda deve a alguém desta viagem, ou tem a receber. Nada foi excluído: acerte as contas dos gastos antes.',
+      'Você ainda deve a alguém desta viagem, ou tem a receber. Nada foi excluído: acerte as contas em Gastos antes.',
     ha_outros_membros: 'A viagem tem outros membros. Remova-os ou peça que saiam antes de excluir.',
     criador_precisa_transferir: 'Transfira a viagem para outra pessoa antes de sair.',
     limite_de_convites: 'A viagem já tem o máximo de convites pendentes. Cancele algum para criar outro.',
@@ -740,7 +740,7 @@ export const textos = {
       mudouAntesDeExcluir: 'A nota deste lugar mudou, e nada foi excluído. Confira e confirme de novo.',
     },
   },
-  // Gastos do grupo (F05), no iPhone.
+  // Gastos do grupo (F05).
   gastos: {
     novo: 'Novo gasto',
     editar: 'Editar gasto',
@@ -821,11 +821,11 @@ export const textos = {
     conflito: {
       mudou: 'Este gasto mudou enquanto você editava.',
       mudouPor: (nome: string) => `${nome} mudou este gasto enquanto você editava.`,
-      mudouPorVoce: 'Você mudou este gasto em outro lugar.',
+      mudouPorVoce: 'Uma mudança sua neste gasto já tinha sido gravada.',
       agora: (gasto: string) => `Agora está assim: ${gasto}.`,
       porCima: 'O que você digitou continua aqui. Se salvar de novo, ele entra no lugar.',
       excluido: (nome: string) => `${nome} excluiu este gasto. Não dá mais para salvar.`,
-      excluidoPorVoce: 'Você excluiu este gasto em outro lugar. Não dá mais para salvar.',
+      excluidoPorVoce: 'Você já tinha excluído este gasto. Não dá mais para salvar.',
       entre: (nomes: string[]) => `dividido entre ${emLista(nomes)}`,
     },
     // O mesmo dia, moeda e valor de outro gasto.

@@ -32,7 +32,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
-  test.skip(info.project.name === 'desktop', 'a aba do iPhone; no computador, a seção vem no PR 4');
+  test.skip(info.project.name === 'desktop', 'a aba do iPhone; no computador: f05-computador.spec.ts');
 });
 
 type Corpo = Record<string, unknown>;
@@ -329,7 +329,7 @@ test.describe('G26: duas edições', () => {
     await preencher(page, '20', 'Da Ana');
     g.editar('g1', 'bia', { valor: 1777, descricao: 'Da Bia' });
     await salvar(page).click();
-    for (const t of ['Bia', '£17,77', 'Da Bia']) await expect(conflito(page)).toContainText(t);
+    for (const t of ['Bia mudou', '£17,77', 'Da Bia']) await expect(conflito(page)).toContainText(t);
     await expect(campo(page, 'valor')).toHaveValue('20');
     await expect(campo(page, 'descricao')).toHaveValue('Da Ana');
     expect(g.porId('g1')!.valor).toBe(1777);
@@ -703,6 +703,32 @@ for (const a of ACOES)
       expect(await m.contarEnviadosDepois(a.pedido)).toBe(1);
     });
   });
+
+test('P502 (P464): gasto novo: "Gasto salvo." que chega com outra folha aberta traz a descrição, e a folha nova fica', async ({
+  page,
+}) => {
+  const { m, g } = await abrirDevendo(page);
+  await novoGasto(page);
+  await preencher(page, '20', 'Museu inventado');
+  m.segurar(LANCAR);
+  const soltar = m.segurar(LER_GASTOS);
+  await salvar(page).click();
+  await expect.poll(() => m.contar(LANCAR)).toBe(1);
+  await page.clock.fastForward(10_500);
+  await expect(visivel(page, 'Sem resposta. Conferindo…')).toHaveCount(1);
+  await page.getByTestId('fechar-folha').click();
+  await confirmar(page);
+  await semCamada(page);
+  await novoGasto(page);
+  m.responder('POST', `/api${GASTOS}`, m.corpos(LANCAR)[0]);
+  expect(g.lista).toHaveLength(2);
+  soltar();
+  const aviso = visivel(page, /Gasto salvo\./);
+  await expect(aviso).toHaveCount(1);
+  await expect(aviso).toContainText('Museu inventado');
+  await expect(folhaGasto(page), 'a folha nova não fecha').toBeVisible();
+  expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+});
 
 test('G12: a edição descartada que não gravou não avisa nada, e o gasto fica como estava', async ({ page }) => {
   const { m, g } = await abrirDevendo(page, {
