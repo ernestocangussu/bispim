@@ -2,7 +2,7 @@
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { ErroConta } from './conta';
-import type { Acerto, Gasto, Moeda, Taxas } from '../shared/gasto';
+import type { Acerto, Gasto, GastoTirado, Moeda, Taxas, VersaoDoGasto } from '../shared/gasto';
 import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
 import type { Ponto } from '../shared/rota-maps';
@@ -487,6 +487,8 @@ export interface GastosDaViagem {
   gastos: Gasto[];
   /** Também do mais novo ao mais antigo, com os desfeitos. */
   acertos: Acerto[];
+  /** De que tiraram a pessoa, como eram quando ela ainda estava neles. Fora das contas. */
+  tirados: GastoTirado[];
 }
 
 export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moeda' | 'valor' | 'pagador'> {
@@ -496,6 +498,16 @@ export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moe
   total: number;
   /** O total foi digitado. */
   informado: boolean;
+}
+
+/** Como lançar, com a `rev` do gasto que a pessoa viu. */
+export type GastoCorrigido = Omit<NovoGasto, 'id'> & { rev: number };
+
+export interface HistoricoDoGasto {
+  /** Quem aparece nas versões. */
+  pessoas: { id: string; nome: string }[];
+  /** Da mais nova à mais antiga, só com o que a pessoa podia ver. */
+  versoes: VersaoDoGasto[];
 }
 
 export interface NovoAcerto extends Pick<Acerto, 'id' | 'de' | 'para' | 'valor'> {
@@ -514,14 +526,22 @@ export interface Cotacao extends Taxas {
 export const ESPERA_DO_GASTO_MS = 10_000;
 
 const rotaGastos = (id: string) => `${rota(id)}/gastos`;
+const rotaDoGasto = (id: string, gastoId: string) => `${rotaGastos(id)}/${encodeURIComponent(gastoId)}`;
 
 export const listarGastos = (conta: string, id: string) =>
   pedir<GastosDaViagem>(conta, 'GET', rotaGastos(id), undefined, ESPERA_DO_GASTO_MS);
 /** Repetir o pedido com o mesmo `id` não duplica: volta o gasto gravado, talvez já excluído por alguém. */
 export const criarGasto = (conta: string, id: string, gasto: NovoGasto) =>
   pedir<{ gasto: Gasto }>(conta, 'POST', rotaGastos(id), gasto, ESPERA_DO_GASTO_MS);
+/** Repetir o pedido com a mesma `rev` devolve o gasto como ficou. */
+export const editarGasto = (conta: string, id: string, gastoId: string, gasto: GastoCorrigido) =>
+  pedir<{ gasto: Gasto }>(conta, 'PUT', rotaDoGasto(id, gastoId), gasto, ESPERA_DO_GASTO_MS);
 export const excluirGasto = (conta: string, id: string, gastoId: string, rev: number) =>
-  pedir<void>(conta, 'DELETE', `${rotaGastos(id)}/${encodeURIComponent(gastoId)}`, { rev }, ESPERA_DO_GASTO_MS);
+  pedir<void>(conta, 'DELETE', rotaDoGasto(id, gastoId), { rev }, ESPERA_DO_GASTO_MS);
+export const restaurarGasto = (conta: string, id: string, gastoId: string, rev: number) =>
+  pedir<{ gasto: Gasto }>(conta, 'POST', `${rotaDoGasto(id, gastoId)}/restaurar`, { rev }, ESPERA_DO_GASTO_MS);
+export const lerVersoes = (conta: string, id: string, gastoId: string) =>
+  pedir<HistoricoDoGasto>(conta, 'GET', `${rotaDoGasto(id, gastoId)}/versoes`, undefined, ESPERA_DO_GASTO_MS);
 /** Repetir o pedido com o mesmo `id` não duplica: volta o acerto gravado, talvez já desfeito por alguém. */
 export const criarAcerto = (conta: string, id: string, acerto: NovoAcerto) =>
   pedir<{ acerto: Acerto }>(conta, 'POST', `${rota(id)}/acertos`, acerto, ESPERA_DO_GASTO_MS);

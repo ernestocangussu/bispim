@@ -48,7 +48,9 @@ describe('G8: ler', () => {
         'gastos',
         'moeda',
         'pessoas',
+        'tirados',
       ]);
+      expect(r.json!.tirados, 'ninguém foi tirado de nada').toEqual([]);
       for (const g of gastos.filter((x) => !envolvido(p, x)))
         for (const pista of [g.id, g.descricao]) expect(r.texto.includes(pista), `${p.nome} vê ${pista}`).toBe(false);
     }
@@ -109,7 +111,7 @@ describe('G8: o id de um gasto alheio', () => {
     exigir(await apagar(c.caio, c.viagem, so.id, so.rev), 404, 'nao_encontrado');
   });
 
-  it('G8: as rotas que só vêm nos PRs 2 e 3 não respondem diferente para um id alheio', async () => {
+  it('G8: as rotas do PR 3, e as que não existem, respondem igual para um id alheio e para o que não existe', async () => {
     const c = await cena();
     const g = await lancar(c.beto, c.viagem, [c.beto, c.caio]);
     const nenhum = crypto.randomUUID();

@@ -321,7 +321,7 @@ export class Mundo {
     // E para os gastos (F05), em f05-apoio: o iPhone lê a lista ao abrir a aba.
     if (sub === 'gastos' && !alvo && metodo === 'GET') {
       const pessoas = v.ativos.map((id) => ({ id, nome: this.nomeDe(id), ativo: true }));
-      return { status: 200, json: { moeda: null, pessoas, gastos: [], acertos: [] } };
+      return { status: 200, json: { moeda: null, pessoas, gastos: [], acertos: [], tirados: [] } };
     }
     if (sub === 'convites') {
       if (metodo === 'GET') return { status: 200, json: this.visiveis(v) };

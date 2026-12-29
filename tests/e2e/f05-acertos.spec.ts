@@ -454,7 +454,8 @@ test.describe('G23b: o aviso aos 10 s', () => {
       LANCAR,
       async (page) => {
         await novoGasto(page);
-        await preencher(page, '10', 'Café inventado');
+        // Outro valor que o do `g1`: igual, a folha perguntaria antes (B7).
+        await preencher(page, '11', 'Café inventado');
       },
       (page) => salvar(page).click(),
       ({ m }) => void m.responder('POST', `/api${GASTOS}`, m.corpos(LANCAR)[0]),

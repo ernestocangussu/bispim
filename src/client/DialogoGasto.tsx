@@ -7,15 +7,28 @@ import {
   MOEDAS,
   soDeQuemPagou,
   valorAceito,
+  type Gasto,
   type Moeda,
 } from '../shared/gasto';
 import { conferirNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import { alterado } from './alterado';
 import { ErroApi, lerCotacao, type Cotacao, type GastosDaViagem, type NovoGasto } from './api';
-import { Camada } from './camadas';
+import { Camada, Confirmacao } from './camadas';
 import { hojeLocal } from './datas';
-import { diaEMes, dinheiro, lerValor, passaDoMaximo, quemVe } from './gastos';
+import {
+  convertido,
+  diaEMes,
+  dinheiro,
+  gastoRepetido,
+  lerValor,
+  mesmoGasto,
+  minhaParte,
+  nomeNaLista,
+  passaDoMaximo,
+  quemVe,
+  valorNoCampo,
+} from './gastos';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
 import { Botao, Campo, ErroDoCampo, useVivo } from './ui';
 import { useTeclado } from './useTeclado';
@@ -29,6 +42,8 @@ const CAMPOS = ['valor', 'total', 'descricao', 'pessoas', 'dia'] as const;
 type CampoDoGasto = (typeof CAMPOS)[number];
 type Erros = Partial<Record<CampoDoGasto, string>>;
 
+type Autor = { id: string; nome: string };
+
 /** Como terminou o salvamento, no que a folha precisa saber. As mensagens gerais ficam com quem a abriu. */
 export type FimDoGasto =
   | 'salvo'
@@ -39,6 +54,12 @@ export type FimDoGasto =
   | { total: number; taxaDia: string | null }
   /** O grupo já divide nesta moeda. */
   | { moeda: Moeda }
+  /** Não deu para saber se gravou. Pode vir outro fim depois. */
+  | 'incerto'
+  /** O gasto mudou com a folha aberta: como está agora. */
+  | { conflito: Gasto }
+  /** Quem fez o conflito desta `rev`. Vem depois dele, se deu para saber, e talvez com a folha já em outro. */
+  | { autor: Autor; rev: number }
   /** A recusa é do que está num campo. */
   | { campo: CampoDoGasto; mensagem: string };
 
@@ -46,19 +67,33 @@ interface Props {
   conta: string;
   viagemId: string;
   dados: GastosDaViagem;
+  /** O gasto que se corrige, como estava quando a folha abriu; sem ele, é um gasto novo. */
+  gasto?: Gasto;
   ocupado: boolean;
   /** Passaram os 10 s do salvamento: a pessoa já pode fechar. */
   liberado: boolean;
   /** Um aviso só desta folha, enquanto o salvamento não termina. */
   espera: string | null;
-  aoSalvar: (novo: NovoGasto, responder: (fim: FimDoGasto) => void) => Promise<void>;
+  /** `rev`: a do gasto que a pessoa viu; null no gasto novo. */
+  aoSalvar: (novo: NovoGasto, rev: number | null, responder: (fim: FimDoGasto) => void) => Promise<void>;
   aoFechar: () => void;
   aoLimparErro: () => void;
   aoPerderViagem: () => void;
 }
 
+/** O total que a pessoa digita, no lugar da cotação. */
+interface TotalDigitado {
+  /** A do grupo, quando ela o digitou: em outra, ele não vale mais. */
+  moeda: Moeda;
+  /** null: ela ainda não mexeu no campo. Vazio também depois que o valor, a moeda ou o dia mudam. */
+  texto: string | null;
+}
+
 /** A cotação de cada dia pedido nesta folha. */
 type Cotacoes = Record<string, Cotacao | 'lendo' | 'falhou'>;
+
+/** O total de um gasto em que ele foi digitado, como está no campo antes de a pessoa mexer. */
+const totalDe = (g: Gasto): TotalDigitado => ({ moeda: g.moedaTotal, texto: null });
 
 function EscolhaDeMoeda({
   rotulo,
@@ -92,11 +127,12 @@ function EscolhaDeMoeda({
   );
 }
 
-/** Lançar um gasto (F05). Com o resto no padrão, bastam o valor e a descrição. */
+/** Lançar um gasto (F05), ou corrigir um. Com o resto no padrão, bastam o valor e a descrição. */
 export function DialogoGasto({
   conta,
   viagemId,
   dados,
+  gasto,
   ocupado,
   liberado,
   espera,
@@ -110,20 +146,29 @@ export function DialogoGasto({
   const vivo = useVivo();
   useTeclado();
 
-  const ativos = dados.pessoas.filter((p) => p.ativo);
+  /** O gasto corrigido: o de quando a folha abriu ou, depois de um conflito, o de agora. */
+  const [base, setBase] = useState(gasto ?? null);
+  const [conflito, setConflito] = useState<{ rev: number; por: Autor | null } | null>(null);
+  // Quem já saiu da viagem só continua num gasto em que já estava.
+  const pessoasPossiveis = dados.pessoas
+    .filter((p) => p.ativo || (base !== null && (p.id === base.pagador || Object.hasOwn(base.partes, p.id))))
+    .map((p) => ({ ...p, nome: nomeNaLista(dados.pessoas, p.id) }));
+  const todos = dados.pessoas.filter((p) => p.ativo).map((p) => p.id);
   const [inicial] = useState(() => ({
-    valor: '',
-    moeda: dados.moeda ?? ('GBP' as Moeda),
-    descricao: '',
-    pagador: conta,
-    pessoas: ativos.map((p) => p.id),
-    dia: hojeLocal(),
+    valor: gasto ? valorNoCampo(gasto.valor) : '',
+    moeda: gasto?.moeda ?? dados.moeda ?? ('GBP' as Moeda),
+    descricao: gasto?.descricao ?? '',
+    pagador: gasto?.pagador ?? conta,
+    pessoas: gasto ? Object.keys(gasto.partes) : todos,
+    dia: gasto?.dia ?? hojeLocal(),
     escolha: 'GBP' as Moeda,
-    digitado: null as { moeda: Moeda; texto: string } | null,
+    digitado: gasto?.informado ? totalDe(gasto) : null,
   }));
   // Vai com o pedido: repetir depois de uma resposta perdida não duplica o gasto.
-  const [idDoGasto, setIdDoGasto] = useState(() => crypto.randomUUID() as string);
+  const [idDoGasto, setIdDoGasto] = useState(() => gasto?.id ?? (crypto.randomUUID() as string));
   const [form, setForm] = useState(inicial);
+  /** O valor, a moeda ou o dia já mudou nesta folha: o total de antes não volta ao campo, nem com a conta de antes. */
+  const [contaMudou, setContaMudou] = useState(false);
   const [erros, setErros] = useState<Erros>({});
   const [cotacoes, setCotacoes] = useState<Cotacoes>({});
   // O que uma recusa disse e a tela ainda não tinha. Vale só para o que estava na tela naquela hora.
@@ -138,21 +183,48 @@ export function DialogoGasto({
   // ---- O que se divide ----
 
   // Alguém pode ter saído da viagem com a folha aberta.
-  const pagador = ativos.some((p) => p.id === form.pagador) ? form.pagador : conta;
-  const pessoas = ativos.map((p) => p.id).filter((id) => form.pessoas.includes(id));
+  const pagador = pessoasPossiveis.some((p) => p.id === form.pagador) ? form.pagador : conta;
+  const pessoas = pessoasPossiveis.map((p) => p.id).filter((id) => form.pessoas.includes(id));
   const dividido = !soDeQuemPagou(pagador, pessoas);
   const moedaConhecida = descoberta?.dados === dados ? descoberta.moeda : dados.moeda;
   const moedaGrupo = moedaConhecida ?? form.escolha;
   const converte = dividido && form.moeda !== moedaGrupo;
+  const valor = lerValor(form.valor);
+  /** A conta da folha é a do gasto que se corrige. */
+  const mesmaConta =
+    converte &&
+    base?.valor === valor &&
+    base.moeda === form.moeda &&
+    base.dia === form.dia &&
+    base.moedaTotal === moedaGrupo;
+  /** O total que já tinha sido digitado para esta conta. */
+  const totalDeAntes = mesmaConta && base?.informado ? valorNoCampo(base.total) : null;
+  // Digitado para outra moeda do grupo, o total não vale mais.
+  const digitacao = form.digitado?.moeda === moedaGrupo ? form.digitado : null;
+  /** A conversão do gasto continua valendo, e a cotação não precisa ser lida. */
+  const mantida = mesmaConta && base && (!base.informado || digitacao) ? base : null;
+  const refaz = converte && !mantida;
   const diaValido = diaAceito(form.dia, Date.now());
   const cotacao = cotacoes[form.dia];
-  const semCotacao = converte && cotacao === 'falhou';
-  // Digitado para outra moeda do grupo, o total não vale mais.
-  const digitado = form.digitado?.moeda === moedaGrupo ? form.digitado.texto : null;
-  const buscando = converte && digitado === null && diaValido && (cotacao === undefined || cotacao === 'lendo');
-  const digitando = converte && (semCotacao || digitado !== null);
+  const semCotacao = refaz && cotacao === 'falhou';
+  const buscando = refaz && !digitacao && diaValido && (cotacao === undefined || cotacao === 'lendo');
+  const digitando = converte && (semCotacao || digitacao !== null);
+  const digitado = digitacao?.texto ?? (contaMudou ? '' : (totalDeAntes ?? ''));
+  /** A pessoa tocou em "Digitar o valor": o campo recebe o foco. Aparecendo sozinho, não o tira de onde está. */
+  const [pediuDigitar, setPediuDigitar] = useState(false);
 
-  const valor = lerValor(form.valor);
+  /** Muda o valor, a moeda ou o dia. O total digitado era para a conta de antes: o campo se esvazia. */
+  function mudarConta(parte: Partial<Pick<typeof form, 'valor' | 'moeda' | 'dia'>>, campo: CampoDoGasto) {
+    const nova = { ...form, ...parte };
+    if (lerValor(nova.valor) === valor && nova.moeda === form.moeda && nova.dia === form.dia) {
+      mudar(parte, campo);
+      return;
+    }
+    setContaMudou(true);
+    setPediuDigitar(false);
+    mudar({ ...parte, digitado: form.digitado && { ...form.digitado, texto: '' } }, campo);
+  }
+
   const chave = [valor, form.moeda, moedaGrupo, form.dia].join(' ');
   /** Pela cotação; null enquanto falta o valor ou a cotação. */
   const automatico =
@@ -161,7 +233,7 @@ export function DialogoGasto({
       : doServidor?.chave === chave
         ? doServidor
         : { total: converter(valor, form.moeda, moedaGrupo, cotacao), taxaDia: cotacao.taxaDia };
-  const total = !converte ? valor : digitando ? lerValor(digitado ?? '') : (automatico?.total ?? null);
+  const total = !converte ? valor : digitando ? lerValor(digitado) : ((mantida ?? automatico)?.total ?? null);
 
   const pedidas = useRef(new Set<string>());
   const aoPerder = useRef(aoPerderViagem);
@@ -171,7 +243,7 @@ export function DialogoGasto({
   useEffect(() => {
     const { dia } = form;
     // Um dia que falhou é pedido de novo quando a pessoa volta a ele.
-    if (!converte || !diaValido || pedidas.current.has(dia)) return;
+    if (!refaz || !diaValido || pedidas.current.has(dia)) return;
     pedidas.current.add(dia);
     setCotacoes((c) => ({ ...c, [dia]: 'lendo' }));
     lerCotacao(conta, viagemId, dia).then(
@@ -183,7 +255,7 @@ export function DialogoGasto({
         if (e instanceof ErroApi && e.status === 404) aoPerder.current();
       },
     );
-  }, [converte, diaValido, form.dia, conta, viagemId, vivo]);
+  }, [refaz, diaValido, form.dia, conta, viagemId, vivo]);
 
   // ---- Texto não salvo ----
 
@@ -195,7 +267,14 @@ export function DialogoGasto({
   }, [liberado]);
   const mudou = alterado(inicial, form);
   useTextoAberto(
-    { parte: PARTE, onde: tf.onde, fase, continuaEm: () => false, descartar: aoFechar, alterado: mudou },
+    {
+      parte: PARTE,
+      onde: gasto ? tf.ondeEditar : tf.onde,
+      fase,
+      continuaEm: () => false,
+      descartar: aoFechar,
+      alterado: mudou,
+    },
     raiz,
     salvando,
   );
@@ -205,7 +284,7 @@ export function DialogoGasto({
   function conferir(): Erros {
     const e: Erros = {};
     if (valor === null) e.valor = passaDoMaximo(form.valor) ? tf.valorAlto : tf.valorInvalido;
-    else if (converte && !digitando && (automatico === null || !valorAceito(automatico.total)))
+    else if (refaz && !digitando && (automatico === null || !valorAceito(automatico.total)))
       e.valor = tf.converteEmZero;
     if (digitando && total === null) e.total = tf.totalInvalido;
     const conferida = conferirNome(form.descricao, DESCRICAO_MAX);
@@ -231,8 +310,16 @@ export function DialogoGasto({
     raiz.current?.querySelector<HTMLElement>(`[data-campo="${primeiro}"] :is(input, select)`)?.focus();
   }
 
+  /** O gasto igual a este, na pergunta; e o último que a pessoa já disse que é outro. */
+  const [repetido, setRepetido] = useState<{ outro: Gasto; novo: NovoGasto } | null>(null);
+  const aceito = useRef('');
+  const chaveDoRepetido = (outro: Gasto, novo: NovoGasto) => [outro.id, novo.dia, novo.moeda, novo.valor].join(' ');
+
+  /** Um envio desta folha, com a `rev` de `base`, ficou sem resposta certa: ainda pode gravar, mesmo depois de uma releitura. */
+  const emDuvida = useRef(false);
+
   async function salvar() {
-    if (ocupado || buscando) return;
+    if (ocupado || buscando || base?.excluido) return;
     const problemas = conferir();
     if (Object.keys(problemas).length > 0 || valor === null || total === null) {
       // As mensagens ficam nos campos.
@@ -241,7 +328,6 @@ export function DialogoGasto({
       return;
     }
     setErros({});
-    fase.current = 'salvando';
     const novo: NovoGasto = {
       id: idDoGasto,
       descricao: form.descricao.trim(),
@@ -254,10 +340,37 @@ export function DialogoGasto({
       total,
       informado: digitando,
     };
-    await aoSalvar(novo, (fim) => {
+    if (base && !emDuvida.current && mesmoGasto(base, novo)) {
+      // Nada a gravar: uma mudança vazia ficaria no histórico.
+      fase.current = 'resolvido';
+      aoFechar();
+      return;
+    }
+    const outro = gastoRepetido(dados.gastos, novo, base);
+    if (outro && aceito.current !== chaveDoRepetido(outro, novo)) {
+      aoLimparErro();
+      setRepetido({ outro, novo });
+      return;
+    }
+    await enviar(novo);
+  }
+
+  async function enviar(novo: NovoGasto) {
+    fase.current = 'salvando';
+    await aoSalvar(novo, base?.rev ?? null, (fim) => {
       if (fim === 'salvo') fase.current = 'resolvido';
       else if (fim === 'sem_cotacao') setCotacoes((c) => ({ ...c, [novo.dia]: 'falhou' }));
       else if (fim === 'ja_salvo') setIdDoGasto(crypto.randomUUID());
+      else if (fim === 'incerto') emDuvida.current = true;
+      else if ('conflito' in fim) {
+        const { conflito: agora } = fim;
+        // Com outra `rev`, nenhum envio de antes grava mais.
+        if (agora.rev !== base?.rev) emDuvida.current = false;
+        setBase(agora);
+        setConflito({ rev: agora.rev, por: null });
+        // O total que estava no campo é texto da pessoa: não troca pelo de agora.
+        if (digitando) mudar({ digitado: { moeda: moedaGrupo, texto: digitado } });
+      } else if ('autor' in fim) setConflito((c) => (c?.rev === fim.rev ? { ...c, por: fim.autor } : c));
       else if ('moeda' in fim) setDescoberta({ dados, moeda: fim.moeda });
       else if ('total' in fim) setDoServidor({ chave, ...fim });
       else recusar({ [fim.campo]: fim.mensagem });
@@ -267,9 +380,42 @@ export function DialogoGasto({
 
   // ---- Tela ----
 
+  const avisoDeConflito = useRef<HTMLDivElement>(null);
+  const revDoConflito = conflito?.rev;
+  useEffect(() => {
+    // A folha pode estar rolada, longe do aviso. O nome, que chega depois, não a rola de novo.
+    if (revDoConflito !== undefined) avisoDeConflito.current?.scrollIntoView({ block: 'nearest' });
+  }, [revDoConflito]);
+  const tc = t.conflito;
+  function textoDoConflito(g: Gasto) {
+    if (g.excluido) {
+      const { por } = g.excluido;
+      return <p>{por === conta ? tc.excluidoPorVoce : tc.excluido(nomeNaLista(dados.pessoas, por))}</p>;
+    }
+    const pagou = g.pagador === conta ? t.vocePagou : t.pagou(nomeNaLista(dados.pessoas, g.pagador));
+    const agora = [
+      g.descricao,
+      dinheiro(g.valor, g.moeda),
+      convertido(g),
+      diaEMes(g.dia),
+      pagou,
+      tc.entre(Object.keys(g.partes).map((id) => (id === conta ? textos.viagem.voce : nomeNaLista(dados.pessoas, id)))),
+      minhaParte(g, conta),
+    ];
+    return (
+      <>
+        <p>
+          {!conflito?.por ? tc.mudou : conflito.por.id === conta ? tc.mudouPorVoce : tc.mudouPor(conflito.por.nome)}
+        </p>
+        <p className="leve">{tc.agora(agora.filter(Boolean).join(' · '))}</p>
+        <p className="leve">{tc.porCima}</p>
+      </>
+    );
+  }
+
   const limites = diasAceitos(Date.now());
   const soEu = pessoas.length === 1 && pessoas[0] === conta;
-  const envolvidos = ativos.filter((p) => p.id === pagador || pessoas.includes(p.id));
+  const envolvidos = pessoasPossiveis.filter((p) => p.id === pagador || pessoas.includes(p.id));
   const estouNele = envolvidos.some((p) => p.id === conta);
   const erroDe = (campo: CampoDoGasto) => (
     <ErroDoCampo id={`${idHtml}-${campo}`} testid={`erro-gasto-${campo}`} mensagem={erros[campo] ?? null} />
@@ -280,10 +426,10 @@ export function DialogoGasto({
     'aria-describedby': erros[campo] ? `${idHtml}-${campo}` : undefined,
   });
 
-  return (
+  const folha = (
     <Camada
       tipo="folha"
-      titulo={t.novo}
+      titulo={gasto ? t.editar : t.novo}
       testid="dialogo-gasto"
       alca
       pergunta={mudou}
@@ -300,19 +446,28 @@ export function DialogoGasto({
                 ? quemVe(envolvidos.map((p) => p.nome))
                 : textos.errosApi.voce_nao_esta_no_gasto}
           </p>
-          <Botao data-testid="salvar-gasto" ocupado={ocupado || buscando} onClick={() => void salvar()}>
+          <Botao
+            data-testid="salvar-gasto"
+            ocupado={ocupado || buscando || !!base?.excluido}
+            onClick={() => void salvar()}
+          >
             {tf.salvar}
           </Botao>
         </div>
       }
     >
       <div ref={raiz} className="pilha form-gasto">
+        {conflito && base && (
+          <div ref={avisoDeConflito} role="alert" data-testid="gasto-conflito" className="cartao pilha-curta">
+            {textoDoConflito(base)}
+          </div>
+        )}
         <div className="pilha-curta">
           <div data-campo="valor" className="campo-valor">
             <Campo
               rotulo={tf.valor}
               valor={form.valor}
-              aoMudar={(novo) => mudar({ valor: novo }, 'valor')}
+              aoMudar={(novo) => mudarConta({ valor: novo }, 'valor')}
               testid="gasto-valor"
               extras={{
                 ...doCampo('valor'),
@@ -329,7 +484,7 @@ export function DialogoGasto({
             prefixo="gasto-moeda"
             atual={form.moeda}
             ocupado={ocupado}
-            aoMudar={(moeda) => mudar({ moeda, digitado: null }, 'valor')}
+            aoMudar={(moeda) => mudarConta({ moeda }, 'valor')}
           />
           {dividido && moedaConhecida === null && (
             <div className="pilha-curta">
@@ -346,7 +501,11 @@ export function DialogoGasto({
           )}
           {converte && (
             <div className={digitando ? 'pilha-curta' : 'gasto-conversao'}>
-              {buscando ? (
+              {mantida && !digitando ? (
+                <p data-testid="gasto-convertido" className="gasto-convertido">
+                  {convertido(mantida)}
+                </p>
+              ) : buscando ? (
                 <p data-testid="gasto-convertido" className="leve" role="status">
                   {tf.buscandoCotacao}
                 </p>
@@ -363,15 +522,24 @@ export function DialogoGasto({
                   {tf.semCotacao}
                 </p>
               )}
+              {digitando && base?.informado && (!mesmaConta || contaMudou) && (
+                <p data-testid="gasto-total-antes" className="leve">
+                  {tf.totalDeAntes(dinheiro(base.total, base.moedaTotal))}. {!semCotacao && tf.confiraTotal}
+                </p>
+              )}
               {digitando && (
                 <div data-campo="total">
                   <Campo
                     rotulo={tf.total(t.moedas[moedaGrupo])}
-                    valor={digitado ?? ''}
-                    aoMudar={(texto) => mudar({ digitado: { moeda: moedaGrupo, texto } }, 'total')}
+                    valor={digitado}
+                    aoMudar={(texto) => {
+                      // De volta ao de antes, não há texto a perder.
+                      const deAntes = texto === totalDeAntes;
+                      if (deAntes) setContaMudou(false);
+                      mudar({ digitado: { moeda: moedaGrupo, texto: deAntes ? null : texto } }, 'total');
+                    }}
                     testid="gasto-total"
-                    // Só quando a pessoa pediu para digitar: sem cotação, o campo aparece sozinho.
-                    autoFocus={!semCotacao}
+                    autoFocus={pediuDigitar && !semCotacao}
                     extras={{ ...doCampo('total'), inputMode: 'decimal', placeholder: '0,00' }}
                   />
                   {erroDe('total')}
@@ -386,7 +554,8 @@ export function DialogoGasto({
                   ocupado={ocupado}
                   onClick={() => {
                     setErros((e) => ({ ...e, valor: undefined, total: undefined }));
-                    mudar({ digitado: digitando ? null : { moeda: moedaGrupo, texto: '' } });
+                    setPediuDigitar(!digitando);
+                    mudar({ digitado: digitando ? null : { moeda: moedaGrupo, texto: null } });
                   }}
                 >
                   {digitando ? tf.usarCotacao : tf.digitarValor}
@@ -415,7 +584,7 @@ export function DialogoGasto({
             aria-disabled={ocupado || undefined}
             onChange={(e) => !ocupado && mudar({ pagador: e.target.value }, 'pessoas')}
           >
-            {ativos.map((p) => (
+            {pessoasPossiveis.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.id === conta ? `${p.nome} (${textos.viagem.voce})` : p.nome}
               </option>
@@ -434,14 +603,19 @@ export function DialogoGasto({
               data-testid="gasto-so-eu"
               aria-pressed={soEu}
               ocupado={ocupado}
-              // De novo, volta a marcar todos.
-              onClick={() => mudar({ pessoas: soEu ? ativos.map((p) => p.id) : [conta] }, 'pessoas')}
+              // De novo, volta a marcar todos ou, ao corrigir um gasto dividido, quem estava nele.
+              onClick={() =>
+                mudar(
+                  { pessoas: !soEu ? [conta] : inicial.pessoas.some((p) => p !== conta) ? inicial.pessoas : todos },
+                  'pessoas',
+                )
+              }
             >
               {tf.soEu}
             </Botao>
           </div>
           <div className="grupo pessoas-do-gasto">
-            {ativos.map((p) => (
+            {pessoasPossiveis.map((p) => (
               <label key={p.id} className="opcao">
                 <input
                   type="checkbox"
@@ -466,7 +640,7 @@ export function DialogoGasto({
             rotulo={tf.dia}
             tipo="date"
             valor={form.dia}
-            aoMudar={(dia) => mudar({ dia }, 'dia')}
+            aoMudar={(dia) => mudarConta({ dia }, 'dia')}
             testid="gasto-dia"
             extras={{ ...doCampo('dia'), min: limites.min, max: limites.max }}
           />
@@ -474,5 +648,33 @@ export function DialogoGasto({
         </div>
       </div>
     </Camada>
+  );
+
+  return (
+    <>
+      {folha}
+      {repetido && (
+        <Confirmacao
+          titulo={t.repetido.titulo}
+          texto={t.repetido.texto(
+            repetido.outro.descricao,
+            dinheiro(repetido.outro.valor, repetido.outro.moeda),
+            repetido.outro.pagador === conta
+              ? t.vocePagou
+              : t.pagou(nomeNaLista(dados.pessoas, repetido.outro.pagador)),
+          )}
+          rotulo={t.repetido.salvar}
+          rotuloCancelar={t.repetido.voltar}
+          perigo={false}
+          ocupado={ocupado}
+          aoConfirmar={() => {
+            aceito.current = chaveDoRepetido(repetido.outro, repetido.novo);
+            setRepetido(null);
+            void enviar(repetido.novo);
+          }}
+          aoCancelar={() => setRepetido(null)}
+        />
+      )}
+    </>
   );
 }

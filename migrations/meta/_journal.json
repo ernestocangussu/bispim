@@ -127,6 +127,13 @@
       "when": 1798314643251,
       "tag": "0017_acertos",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798371201325,
+      "tag": "0018_versoes",
+      "breakpoints": true
     }
   ]
 }

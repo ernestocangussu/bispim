@@ -24,6 +24,8 @@ import {
   noBanco,
   postar,
   sair,
+  umGasto,
+  voltar,
 } from './f05-apoio';
 
 // F05, PR 1, pela API: lançar, ler e excluir (G2 a G7, G8b, G9, G10, G11, B4 a B6), com as ordens e corridas do dinheiro.
@@ -62,6 +64,7 @@ describe('Lançar', () => {
       informado: false,
       rev: g.rev,
       excluido: null,
+      editado: false,
     });
     expect(Number.isInteger(g.rev)).toBe(true);
     expect(criadoEm).toBeGreaterThanOrEqual(antes - 1000);
@@ -69,7 +72,7 @@ describe('Lançar', () => {
     expect(Object.keys(partes).sort()).toEqual([ana.id, beto.id].sort());
     expect(Object.values(partes).sort()).toEqual([500, 501]);
     const l = await ler(beto, viagem);
-    expect({ ...l, pessoas: [] }).toEqual({ moeda: 'GBP', pessoas: [], gastos: [g], acertos: [] });
+    expect({ ...l, pessoas: [] }).toEqual({ moeda: 'GBP', pessoas: [], gastos: [g], acertos: [], tirados: [] });
     expect([...l.pessoas].sort((a, b) => a.nome.localeCompare(b.nome))).toEqual(
       [ana, beto, caio, duda].map((p) => ({ id: p.id, nome: p.nome, ativo: true })),
     );
@@ -184,6 +187,7 @@ describe('Lançar', () => {
       pessoas: [{ id: ana.id, nome: 'Ana', ativo: true }],
       gastos: [g],
       acertos: [],
+      tirados: [],
     });
     exigir(await apagar(ana, viagem, g.id, g.rev), 204);
   });
@@ -494,15 +498,20 @@ async function encher(viagem: string, p: Pessoa, n: number, excluido = false) {
 }
 
 describe('Limite de 300', () => {
-  it('Interface: o 301º valendo recebe 409, nada gravado; excluir um abre vaga, e os excluídos não contam', async () => {
+  it('Interface, P461: o 301º recebe 409, nada gravado; os excluídos contam: excluir não abre vaga, e restaurar cabe', async () => {
     const { viagem, ana, beto } = await dupla();
     await encher(viagem, ana, 40, true);
-    await encher(viagem, ana, 299);
-    const g = await lancar(beto, viagem, [ana, beto]);
-    exigir(await nadaMuda(() => postar(ana, viagem, corpo(ana, [ana]))), 409, 'limite_de_gastos');
-    exigir(await apagar(beto, viagem, g.id, g.rev), 204);
+    await encher(viagem, ana, 259);
     const rs = await Promise.all([ana, beto].map((p) => postar(p, viagem, corpo(p, [ana, beto]))));
     expect(rs.map((r) => r.status).sort(), 'dois ao mesmo tempo na última vaga').toEqual([201, 409]);
+    expect(await noBanco(viagem)).toHaveLength(300);
+    exigir(await nadaMuda(() => postar(ana, viagem, corpo(ana, [ana]))), 409, 'limite_de_gastos');
+    const g = rs.find((r) => r.status === 201)!.json!.gasto as Gasto;
+    const dono = g.criadoPor === ana.id ? ana : beto;
+    exigir(await apagar(dono, viagem, g.id, g.rev), 204);
+    exigir(await nadaMuda(() => postar(ana, viagem, corpo(ana, [ana]))), 409, 'limite_de_gastos');
+    exigir(await voltar(dono, viagem, g.id, g.rev + 1), 200);
+    expect((await umGasto(ana, viagem, g.id)).excluido).toBeNull();
     await coerente(ana, viagem);
   });
 });

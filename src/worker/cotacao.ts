@@ -87,7 +87,10 @@ export async function cotacaoDoDia(env: Env, dia: string): Promise<Cotacao | nul
     comando(db, DO_DIA, [dia]),
     comando(
       db,
-      `SELECT ${COLUNAS} FROM cotacao WHERE abs(julianday(taxa_dia) - julianday(?1)) <= ${PROXIMA_MAX_DIAS}
+      // A faixa de `dia` é a da chave: `taxa_dia` é até ATRASO_MAX_DIAS antes dele.
+      `SELECT ${COLUNAS} FROM cotacao
+       WHERE dia BETWEEN date(?1, '-${PROXIMA_MAX_DIAS} days') AND date(?1, '+${PROXIMA_MAX_DIAS + ATRASO_MAX_DIAS} days')
+         AND abs(julianday(taxa_dia) - julianday(?1)) <= ${PROXIMA_MAX_DIAS}
        ORDER BY abs(julianday(taxa_dia) - julianday(?1)), taxa_dia DESC LIMIT 1`,
       [dia],
     ),

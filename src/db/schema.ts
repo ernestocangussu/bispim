@@ -106,7 +106,7 @@ export const viagem = sqliteTable(
       .references(() => user.id),
     membrosConvidam: integer('membros_convidam', { mode: 'boolean' }).notNull().default(true),
     // Em que o grupo divide os gastos (F05); null até o primeiro gasto dividido. Só vale enquanto houver um gasto dividido
-    // não excluído (MOEDA_DO_GRUPO, em worker/gastos.ts).
+    // não excluído (MOEDA_DO_GRUPO, em worker/saldos.ts).
     moedaGastos: text('moeda_gastos'),
     criadoEm: integer('criado_em').notNull(),
     atualizadoEm: integer('atualizado_em').notNull(),
@@ -439,6 +439,24 @@ export const gastoParte = sqliteTable(
     valor: integer('valor').notNull(),
   },
   (t) => [primaryKey({ columns: [t.gastoId, t.userId] })],
+);
+
+// Como o gasto era antes de cada mudança (F05): a versão seguinte, ou o gasto de agora, diz como ficou. `rev` é a de antes.
+export const gastoVersao = sqliteTable(
+  'gasto_versao',
+  {
+    gastoId: text('gasto_id')
+      .notNull()
+      .references(() => gasto.id, { onDelete: 'cascade' }),
+    rev: integer('rev').notNull(),
+    dados: text('dados').notNull(), // JSON de DadosDoGasto (shared/gasto.ts)
+    acao: text('acao', { enum: ['editou', 'excluiu', 'restaurou'] }).notNull(),
+    por: text('por')
+      .notNull()
+      .references(() => user.id),
+    em: integer('em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.gastoId, t.rev] })],
 );
 
 // Pagamento entre duas pessoas do grupo (F05): `de` enviou `valor` a `para`. Não se edita; desfazer só marca a linha.
