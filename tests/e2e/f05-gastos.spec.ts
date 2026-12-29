@@ -201,6 +201,34 @@ test.describe('Lançar', () => {
     await expect(linha(page, c!.id)).not.toContainText('cotação');
   });
 
+  test('G24, P495: ao lançar: cada mudança de valor, moeda ou dia esvazia o total digitado, não só a primeira', async ({
+    page,
+  }) => {
+    const { m } = await abrirGastos(page);
+    const total = page.getByTestId('gasto-total');
+    const vazio = (quando: string) => expect.soft(total, quando).toHaveValue('');
+    await novoGasto(page);
+    await preencher(page, '50');
+    await page.getByTestId('gasto-moeda-EUR').click();
+    await page.getByTestId('gasto-digitar-total').click();
+    await total.fill('43');
+    await page.getByTestId('gasto-valor').fill('500');
+    await vazio('valor de €50 para €500, com £43');
+    await total.fill('430');
+    await page.getByTestId('gasto-valor').fill('600');
+    await vazio('valor de novo, para €600, com £430');
+    await total.fill('520');
+    await page.getByTestId('gasto-dia').fill(J(14));
+    await vazio('dia, com £520');
+    await total.fill('530');
+    await page.getByTestId('gasto-moeda-BRL').click();
+    await vazio('moeda, para real, com £530');
+    await total.fill('80');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(m.corpos(LANCAR)).toMatchObject([{ moeda: 'BRL', valor: 60_000, dia: J(14), total: 8000, informado: true }]);
+  });
+
   test('G5: sem cotação, a folha pede o valor convertido; sem ele não salva, com ele salva', async ({ page }) => {
     const { m, g } = await abrirGastos(page, { mais: (g) => void (g.cotacoes = {}) });
     await novoGasto(page);

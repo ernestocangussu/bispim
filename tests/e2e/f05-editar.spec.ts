@@ -160,6 +160,41 @@ test.describe('G24: corrigir', () => {
     expect(m.corpos(EDITAR_GASTO)).toMatchObject([{ valor: 6000, total: 5200, informado: true }]);
   });
 
+  // P495: "gravado" chega digitado na folha; "agora" é digitado nela, no lugar da cotação.
+  for (const [nome, gasto] of [
+    ['total que já estava gravado como digitado', DIGITADO],
+    ['total digitado agora, no lugar da cotação', EURO],
+  ] as const)
+    test(`G24, P495: ${nome}: cada mudança de valor, moeda ou dia esvazia o campo, não só a primeira`, async ({
+      page,
+    }) => {
+      const { m } = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', ...gasto }) });
+      await abrirEdicaoGasto(page, 'g1');
+      if (gasto === EURO) {
+        await campo(page, 'digitar-total').click();
+        await campo(page, 'total').fill('43');
+      }
+      const vazio = (quando: string) => expect.soft(campo(page, 'total'), quando).toHaveValue('');
+      await expect(campo(page, 'total')).toHaveValue(/^43(,00)?$/);
+      await campo(page, 'valor').fill('500');
+      await vazio('valor de €50 para €500, com £43');
+      await campo(page, 'total').fill('430');
+      await campo(page, 'valor').fill('600');
+      await vazio('valor de novo, para €600, com £430');
+      await campo(page, 'total').fill('520');
+      await campo(page, 'dia').fill(J(14));
+      await vazio('dia, com £520');
+      await campo(page, 'total').fill('530');
+      await campo(page, 'moeda-BRL').click();
+      await vazio('moeda, para real, com £530');
+      await campo(page, 'total').fill('80');
+      await salvar(page).click();
+      await semCamada(page);
+      expect(m.corpos(EDITAR_GASTO)).toMatchObject([
+        { moeda: 'BRL', valor: 60_000, dia: J(14), total: 8000, informado: true },
+      ]);
+    });
+
   test('G24 e G5: "Usar a cotação" troca o digitado pela conta; com ela fora do ar, a folha diz e ainda aceita o digitado', async ({
     page,
   }) => {
@@ -285,6 +320,27 @@ test.describe('G26: duas edições', () => {
     expect(m.corpos(EDITAR_GASTO)).toMatchObject([{ rev: 1 }, { rev: 2, descricao: 'Da Ana', valor: 2000 }]);
     await expect(linha(page, 'g1')).toContainText('Da Ana');
     await expect(linha(page, 'g1')).toContainText('£20,00');
+  });
+
+  test('G26, P494: com o histórico ainda a caminho, o conflito aparece na hora; o nome de quem mudou entra quando ele chega', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1' }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await esperarLeitura(page);
+    await preencher(page, '20', 'Museu inventado');
+    g.editar('g1', 'bia', { valor: 1777, descricao: 'Almoço inventado' });
+    const lidas = m.contar(LER_VERSOES);
+    const soltar = m.segurar(LER_VERSOES);
+    await salvar(page).click();
+    await expect.poll(() => m.contar(LER_VERSOES), 'o histórico foi pedido e está preso').toBe(lidas + 1);
+    await expect(conflito(page), 'sem esperar o histórico').toBeVisible();
+    for (const t of ['£17,77', 'Almoço inventado']) await expect(conflito(page)).toContainText(t);
+    await expect(conflito(page)).not.toContainText('Bia');
+    await expect(salvar(page)).toBeEnabled();
+    await expect(campo(page, 'descricao')).toHaveValue('Museu inventado');
+    soltar();
+    await expect(conflito(page)).toContainText('Bia');
   });
 
   test('G26: a Bia excluiu antes: a folha diz por quem, e Salvar fica desligado, com o texto', async ({ page }) => {
@@ -684,6 +740,45 @@ test('G26: resposta e releitura perdidas ao editar: o texto fica, e salvar de no
   await expect(conflito(page)).toHaveCount(0);
   await expect(linha(page, 'g1')).toContainText('£20,00');
   expect(g.versoes).toHaveLength(1);
+});
+
+test('G26, P493: gravou £20 sem a folha saber, e a pessoa volta para £10: envia com a mesma rev, mostra o conflito, e Salvar de novo grava £10', async ({
+  page,
+}) => {
+  const { m, g } = await abrirDevendo(page);
+  await abrirEdicaoGasto(page, 'g1');
+  await campo(page, 'valor').fill('20');
+  m.perder(EDITAR_GASTO);
+  m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+  await salvar(page).click();
+  await expect(erro(page).first()).toBeVisible();
+  expect(g.porId('g1')).toMatchObject({ rev: 2, valor: 2000 });
+  m.religar();
+  await campo(page, 'valor').fill('10');
+  await salvar(page).click();
+  await expect.poll(() => m.contar(EDITAR_GASTO), 'o segundo PUT sai, mesmo com o valor de antes').toBe(2);
+  await expect(conflito(page)).toContainText('£20,00');
+  await expect(campo(page, 'valor')).toHaveValue('10');
+  await salvar(page).click();
+  await semCamada(page);
+  expect(m.corpos(EDITAR_GASTO)).toMatchObject([
+    { rev: 1, valor: 2000 },
+    { rev: 1, valor: 1000 },
+    { rev: 2, valor: 1000 },
+  ]);
+  expect(g.porId('g1')!.valor).toBe(1000);
+  await expect(linha(page, 'g1')).toContainText('£10,00');
+});
+
+test('Esclarecido em 27/12, P493: salvar sem mudar nada, sem envio anterior: a folha fecha e nada é enviado', async ({
+  page,
+}) => {
+  const { m, g } = await abrirDevendo(page);
+  await abrirEdicaoGasto(page, 'g1');
+  await salvar(page).click();
+  await semCamada(page);
+  expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(0);
+  expect(g.porId('g1')).toMatchObject({ rev: 1, valor: 1000 });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
