@@ -796,6 +796,7 @@ export const textos = {
       nenhuma: 'Nenhuma mudança até agora.',
       voce: 'Você',
       acoes: { editou: 'editou', excluiu: 'excluiu', restaurou: 'restaurou' },
+      semMudanca: 'sem mudança nos dados',
       incluiu: 'incluiu você',
       tirou: 'tirou você',
       mudanca: (antes: string, depois: string) => `${antes} → ${depois}`,
@@ -877,6 +878,8 @@ export const textos = {
       pagouAVoce: (nome: string, valor: string) => `${nome} pagou ${valor} a você.`,
       depois: (saldo: string) => `Depois disto, ${noMeio(saldo)}.`,
       marcado: 'Pagamento marcado.',
+      /** Com a folha dele já fechada: `nome` é o de `comPessoa`. */
+      esteMarcado: (nome: string) => `${nome} marcado.`,
       marcadoEDesfeito: (nome: string) => `O pagamento foi marcado, e ${nome} já o desfez. Ele não conta mais.`,
       marcadoPor: (nome: string) => `Marcado por ${nome}`,
       marcadoPorVoce: 'Marcado por você',
@@ -895,6 +898,8 @@ export const textos = {
       naoExiste: 'Este pagamento não está mais disponível para você.',
       oPagamento: (valor: string) => `pagamento de ${valor}`,
       nome: (valor: string) => `Pagamento de ${valor}`,
+      /** Um pagamento feito a alguém, ou recebido dele. */
+      comPessoa: (pagamento: string, nome: string, feito: boolean) => `${pagamento} ${feito ? 'a' : 'de'} ${nome}`,
     },
     // Na confirmação de remover alguém da viagem, ou de sair dela.
     aoSair: {
@@ -923,7 +928,7 @@ export const textos = {
       salvar: 'Salvar gasto',
       onde: 'no gasto novo',
       ondeEditar: 'no gasto aberto',
-      totalDeAntes: (valor: string) => `Antes: ${valor}, digitado`,
+      totalDeAntes: (valor: string) => `Antes: ${valor}, digitado.`,
       confiraTotal: 'Digite o novo valor convertido ou use a cotação.',
       valorInvalido: 'Digite o valor, como 12,50.',
       valorAlto: 'O valor pode ser no máximo 999.999,99.',
