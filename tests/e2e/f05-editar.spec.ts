@@ -195,6 +195,24 @@ test.describe('G24: corrigir', () => {
       ]);
     });
 
+  test('G24, P495: total digitado, e o valor muda e volta ao original: campo vazio, o antigo ao lado, e vazio não envia', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', ...DIGITADO }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'valor').fill('60');
+    await expect(campo(page, 'total')).toHaveValue('');
+    await campo(page, 'valor').fill('50');
+    await expect(campo(page, 'total')).toHaveValue('');
+    await expect(campo(page, 'total-antes')).toContainText('£43,00');
+    await salvar(page).click();
+    await expect(page.getByTestId('erro-gasto-total')).toBeVisible();
+    await expect(folhaGasto(page), 'não fecha calada').toBeVisible();
+    await expect(campo(page, 'total')).toHaveValue('');
+    expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(0);
+    expect(g.porId('g1')).toMatchObject({ rev: 1, total: 4300 });
+  });
+
   test('G24 e G5: "Usar a cotação" troca o digitado pela conta; com ela fora do ar, a folha diz e ainda aceita o digitado', async ({
     page,
   }) => {
@@ -336,11 +354,32 @@ test.describe('G26: duas edições', () => {
     await expect.poll(() => m.contar(LER_VERSOES), 'o histórico foi pedido e está preso').toBe(lidas + 1);
     await expect(conflito(page), 'sem esperar o histórico').toBeVisible();
     for (const t of ['£17,77', 'Almoço inventado']) await expect(conflito(page)).toContainText(t);
-    await expect(conflito(page)).not.toContainText('Bia');
+    await expect(conflito(page)).not.toContainText('Bia mudou');
     await expect(salvar(page)).toBeEnabled();
     await expect(campo(page, 'descricao')).toHaveValue('Museu inventado');
     soltar();
-    await expect(conflito(page)).toContainText('Bia');
+    await expect(conflito(page)).toContainText('Bia mudou');
+  });
+
+  test('G26, P494: o histórico falha durante o conflito: valores sem o nome de quem mudou, e Salvar de novo grava por cima', async ({
+    page,
+  }) => {
+    const { m, g } = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1' }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await esperarLeitura(page);
+    await preencher(page, '20', 'Museu inventado');
+    g.editar('g1', 'bia', { valor: 1777, descricao: 'Almoço inventado' });
+    m.regra(LER_VERSOES, SEM_REDE, 'resposta', 99);
+    const falhou = page.waitForEvent('requestfailed', (r) => new URL(r.url()).pathname.endsWith('/versoes'));
+    await salvar(page).click();
+    await falhou;
+    for (const t of ['£17,77', 'Almoço inventado']) await expect(conflito(page)).toContainText(t);
+    await expect(conflito(page)).not.toContainText('Bia mudou');
+    await expect(campo(page, 'descricao')).toHaveValue('Museu inventado');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(m.corpos(EDITAR_GASTO)).toMatchObject([{ rev: 1 }, { rev: 2, valor: 2000 }]);
+    expect(g.porId('g1')).toMatchObject({ valor: 2000, descricao: 'Museu inventado' });
   });
 
   test('G26: a Bia excluiu antes: a folha diz por quem, e Salvar fica desligado, com o texto', async ({ page }) => {
@@ -769,6 +808,42 @@ test('G26, P493: gravou £20 sem a folha saber, e a pessoa volta para £10: envi
   expect(g.porId('g1')!.valor).toBe(1000);
   await expect(linha(page, 'g1')).toContainText('£10,00');
 });
+
+for (const grava of [true, false])
+  test(`G26, P493: resposta perdida, a releitura traz o gasto antigo, e o primeiro envio ${grava ? 'só grava depois dela: conflito, e igual ao de agora fecha sem enviar' : 'nunca grava: o segundo sai, e a folha fecha com o valor original'}`, async ({
+    page,
+  }) => {
+    const { m, g } = await abrirDevendo(page);
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'valor').fill('20');
+    m.regra(EDITAR_GASTO, SEM_REDE);
+    const lidas = m.contar(LER_GASTOS);
+    await salvar(page).click();
+    await expect(erro(page).first()).toBeVisible();
+    await esperarLeitura(page);
+    expect(m.contar(LER_GASTOS), 'a folha releu').toBeGreaterThan(lidas);
+    expect(g.porId('g1')).toMatchObject({ rev: 1, valor: 1000 });
+    if (grava) {
+      m.responder('PUT', caminhoDe('g1'), m.corpos(EDITAR_GASTO)[0]);
+      expect(g.porId('g1')).toMatchObject({ rev: 2, valor: 2000 });
+    }
+    await campo(page, 'valor').fill('10');
+    await salvar(page).click();
+    await expect.poll(() => m.contar(EDITAR_GASTO), 'o segundo PUT sai').toBe(2);
+    if (grava) {
+      await expect(conflito(page)).toContainText('£20,00');
+      await campo(page, 'valor').fill('20');
+      await salvar(page).click();
+    }
+    await semCamada(page);
+    expect(await m.contarEnviadosDepois(EDITAR_GASTO)).toBe(2);
+    expect(m.corpos(EDITAR_GASTO)).toMatchObject([
+      { rev: 1, valor: 2000 },
+      { rev: 1, valor: 1000 },
+    ]);
+    expect(g.porId('g1')!.valor).toBe(grava ? 2000 : 1000);
+    await expect(linha(page, 'g1')).toContainText(grava ? '£20,00' : '£10,00');
+  });
 
 test('Esclarecido em 27/12, P493: salvar sem mudar nada, sem envio anterior: a folha fecha e nada é enviado', async ({
   page,
