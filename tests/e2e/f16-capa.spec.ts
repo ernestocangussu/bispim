@@ -24,7 +24,7 @@ import { painel, SEM_REDE } from './f14-tela-apoio';
 import { irEVoltar } from './f16-apoio';
 import { GERAL } from './f16-geral-apoio';
 import { abrirOpcoes, esperarLeitura, fecharCamada } from './f16-navegar';
-import { expect, test } from './helpers';
+import { expect as expectBase, test } from './helpers';
 
 // F16, PR 4b, no computador: o diálogo "Trocar capa" (M1 a M4, M9, M12 a M16, M18, B1, B3 e B5), com a API simulada e o mapa
 // interceptado. A capa nas duas telas: f16-capa-exibicao.spec.ts; largura e contraste: f16-capa-largura.spec.ts; servidor
@@ -35,6 +35,8 @@ test.beforeEach(({ page: _ }, info) => {
   test.skip(info.project.name !== 'desktop', 'o diálogo só existe no computador');
 });
 
+// Salvar desenha as duas imagens antes de enviar: sem placa de vídeo, no CI, isso já passou de 5 s.
+const expect = expectBase.configure({ timeout: 15_000 });
 const alerta = (page: Page) => dialogo(page).getByRole('alert').filter({ visible: true });
 /** A mensagem de que a capa mudou em outra tela. */
 const mudouEmOutraTela = (page: Page) =>
@@ -445,7 +447,7 @@ test('M13: a resposta do PUT se perde, mas a capa foi salva: segue como sucesso'
 
 /** Salva; o servidor grava, mas a resposta e a releitura se perdem. Depois, a rede volta. */
 async function salvarSemSaber(page: Page) {
-  const { m, c } = await abrirComCapa(page);
+  const { m, c, v } = await abrirComCapa(page);
   await abrirDialogo(page);
   await escolherCidade(page);
   m.perder(SALVAR);
@@ -458,8 +460,18 @@ async function salvarSemSaber(page: Page) {
   expect(await largura(page), 'o enquadramento fica').toBe(13);
   m.religar();
   await mapaPronto(page);
-  return { m, c };
+  return { m, c, v };
 }
+/** Aproxima duas vezes, espera o mapa e devolve a largura nova. */
+async function aproximarDuasVezes(page: Page): Promise<number> {
+  await botao(page, 'aproximar').click();
+  await botao(page, 'aproximar').click();
+  const km = await largura(page);
+  expect(km).toBeLessThan(13);
+  await mapaPronto(page);
+  return km;
+}
+const respostaDoPut = (page: Page) => page.waitForResponse((r) => r.request().method() === 'PUT');
 
 test('M13 e M12: a resposta se perde e a releitura também falha: a mensagem fica no diálogo; salvar de novo, sem mexer, segue como sucesso', async ({
   page,
@@ -486,6 +498,55 @@ test('M13 e M12: a resposta se perde e a releitura também falha; com outro enqu
   await botao(page, 'salvar-capa').click();
   await salvou(page, () => c.da('v1')?.id);
   expect(c.da('v1')!.larguraKm, 'a capa que vale é a do enquadramento novo').toBeCloseTo(km, 0);
+});
+
+for (const novo of [false, true])
+  test(`M12 e M13: a resposta se perde e outra tela troca a capa de verdade; salvar de novo ${novo ? 'com outro enquadramento' : 'sem mexer'} dá 409, avisa, e a capa da outra tela fica`, async ({
+    page,
+  }) => {
+    const { m, c, v } = await salvarSemSaber(page);
+    const km = novo ? await aproximarDuasVezes(page) : 13;
+    c.por(v);
+    const daOutra = c.da('v1')!;
+    await expect(imagemTela(page), 'a tela ainda não sabe da outra').toHaveAttribute('data-capa', 'praia');
+    const resposta = respostaDoPut(page);
+    await botao(page, 'salvar-capa').click();
+    expect((await resposta).status()).toBe(409);
+    await mostraCapa(page, daOutra.id);
+    await expect(mudouEmOutraTela(page)).toBeVisible();
+    expect(await m.contarEnviadosDepois(SALVAR), 'o perdido e este: não insiste sozinho').toBe(2);
+    expect(c.envios[1]!.dados.larguraKm, 'o enquadramento enviado').toBeCloseTo(km, 0);
+    expect(c.da('v1'), 'a capa da outra tela').toEqual(daOutra);
+  });
+
+test('M12 e M13: a releitura depois do 409 falha: o erro aparece no diálogo aberto, e nada é gravado; salvar de novo funciona', async ({
+  page,
+}) => {
+  const { m, c } = await salvarSemSaber(page);
+  const gravada = c.da('v1')!;
+  const km = await aproximarDuasVezes(page);
+  m.regra(VIAGEM, SEM_REDE, 'resposta', 99);
+  const responder = m.segurar(SALVAR);
+  const [resposta, lidas] = [respostaDoPut(page), m.contar(VIAGEM)];
+  await botao(page, 'salvar-capa').click();
+  await expect(alerta(page), 'o erro da primeira vez sai: o que vier é desta').toHaveCount(0);
+  responder();
+  expect((await resposta).status()).toBe(409);
+  await expect.poll(() => m.contar(VIAGEM), 'tentou reler').toBeGreaterThan(lidas);
+  await expect(alerta(page)).toBeVisible();
+  await expect(alerta(page)).not.toHaveText('');
+  await expect(dialogo(page)).toBeVisible();
+  await expect(imagemTela(page)).toHaveAttribute('data-capa', 'praia');
+  expect(await largura(page), 'o enquadramento fica').toBe(km);
+  expect(await m.contarEnviadosDepois(SALVAR), 'sem saber qual é a atual, não reenvia').toBe(2);
+  expect(c.da('v1'), 'nada gravado').toEqual(gravada);
+  m.religar();
+  await mapaPronto(page);
+  await botao(page, 'salvar-capa').click();
+  await expect.poll(() => c.da('v1')!.id).not.toBe(gravada.id);
+  await salvou(page, () => c.da('v1')?.id);
+  await expect(mudouEmOutraTela(page), 'a capa é a dela').toHaveCount(0);
+  expect(c.da('v1')!.larguraKm).toBeCloseTo(km, 0);
 });
 
 for (const [nome, resp] of [

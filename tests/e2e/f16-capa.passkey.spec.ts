@@ -93,7 +93,7 @@ test('M19: com o servidor e a política de segurança de verdade, o mapa é dese
     await botao(page, 'cidade-0').click();
     await mapaPronto(page);
     await botao(page, 'salvar-capa').click();
-    await expect(dialogo(page)).toHaveCount(0);
+    await expect(dialogo(page)).toHaveCount(0, { timeout: 15_000 }); // desenha as duas imagens antes de enviar
     expect(falsa.buscas.map((b) => b.get('text'))).toEqual(['Vila']);
     const capa = (await api(page, 'GET', `/api/viagens/${viagem}`)).json.capa as { id: string };
     expect(capa).toEqual({ id: capa.id, cidade: 'Vila Exemplo', lat: 12.5, lng: -45.25, larguraKm: 13 });

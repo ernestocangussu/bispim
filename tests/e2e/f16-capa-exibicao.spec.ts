@@ -71,8 +71,16 @@ test('M6: claro mostra a clara, escuro a escura; só a do modo em uso é baixada
   await mostraCapa(page, id, 'claro');
   chegar();
   await mostraCapa(page, id, 'escuro');
-  const todos = await vistos();
-  expect(todos.slice(todos.indexOf(`${id} claro`)), 'sem vão entre as duas').toEqual([`${id} claro`, `${id} escuro`]);
+  // O vigia anota uma vez por quadro, e a troca pode ser lida antes do quadro seguinte (P548): espera a anotação. A lista só
+  // cresce, então um vão já anotado reprova. A segunda leitura pega o vão que venha logo depois da troca.
+  const desdeAClara = async () => {
+    const todos = await vistos();
+    return todos.slice(todos.indexOf(`${id} claro`));
+  };
+  const semVao = [`${id} claro`, `${id} escuro`];
+  await expect.poll(desdeAClara, 'sem vão entre as duas').toEqual(semVao);
+  await page.waitForTimeout(500);
+  expect(await desdeAClara(), 'sem vão depois da troca').toEqual(semVao);
   await page.emulateMedia({ colorScheme: 'light' });
   await mostraCapa(page, id, 'claro');
   expect(await m.contarEnviadosDepois(IMAGEM), 'M8: as duas já estão na memória').toBe(2);
@@ -118,6 +126,9 @@ test('M7: enquanto a capa carrega, fundo escuro e texto legível: nem imagem que
   const { c } = await abrindo;
   const { id } = c.da('v1')!;
   await mostraCapa(page, id);
+  // Como no M6: espera a anotação do vigia (P548) e relê depois.
+  await expect.poll(vistos).toEqual(['nada', `${id} claro`]);
+  await page.waitForTimeout(500);
   expect(await vistos()).toEqual(['nada', `${id} claro`]);
 });
 
