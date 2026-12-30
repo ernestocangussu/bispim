@@ -71,6 +71,8 @@ interface Props {
   noComputador: boolean;
   viagemId: string;
   dados: GastosDaViagem;
+  /** A última releitura de `dados` falhou. */
+  desatualizada: boolean;
   /** O gasto que se corrige, como estava quando a folha abriu; sem ele, é um gasto novo. */
   gasto?: Gasto;
   ocupado: boolean;
@@ -81,6 +83,7 @@ interface Props {
   /** `rev`: a do gasto que a pessoa viu; null no gasto novo. */
   aoSalvar: (novo: NovoGasto, rev: number | null, responder: (fim: FimDoGasto) => void) => Promise<void>;
   aoFechar: () => void;
+  aoReler: () => Promise<unknown>;
   aoLimparErro: () => void;
   aoPerderViagem: () => void;
 }
@@ -137,12 +140,14 @@ export function DialogoGasto({
   noComputador,
   viagemId,
   dados,
+  desatualizada,
   gasto,
   ocupado,
   liberado,
   espera,
   aoSalvar,
   aoFechar,
+  aoReler,
   aoLimparErro,
   aoPerderViagem,
 }: Props) {
@@ -160,11 +165,21 @@ export function DialogoGasto({
   if (novas.length > 0) setConhecidas([...conhecidas, ...novas]);
   const sumiram = conhecidas.filter((c) => !dados.pessoas.some((p) => p.id === c.id));
   const todasAsPessoas = [...dados.pessoas, ...sumiram.map((p) => ({ ...p, ativo: false }))];
+  // Quem entrou na viagem e no gasto depois da última leitura da lista (P524): fica à vista, e a folha não salva sem o nome.
+  const foraDaLista = !base
+    ? []
+    : [...new Set([base.pagador, ...Object.keys(base.partes)])].filter(
+        (id) => !todasAsPessoas.some((p) => p.id === id),
+      );
+  /** Uma lista que já traz uma versão mais nova do gasto, ou não o traz, não tem mais o que dizer: o servidor confere. */
+  const listaVelha = dados.gastos.some((g) => g.id === base?.id && g.rev <= base.rev);
+  const faltaNome = foraDaLista.length > 0 && listaVelha && !base?.excluido;
+  const nomeForaDaLista = listaVelha ? tf.semNome : textos.convites.exMembro;
   // Quem já saiu da viagem só continua num gasto em que já estava.
-  const pessoasPossiveis = pessoasDoGasto(todasAsPessoas, base).map((p) => ({
-    ...p,
-    nome: nomeNaLista(todasAsPessoas, p.id),
-  }));
+  const pessoasPossiveis = [
+    ...pessoasDoGasto(todasAsPessoas, base).map((p) => ({ id: p.id, nome: nomeNaLista(todasAsPessoas, p.id) })),
+    ...foraDaLista.map((id) => ({ id, nome: nomeForaDaLista })),
+  ];
   const todos = dados.pessoas.filter((p) => p.ativo).map((p) => p.id);
   const [inicial] = useState(() => ({
     valor: gasto ? valorNoCampo(gasto.valor) : '',
@@ -373,6 +388,14 @@ export function DialogoGasto({
   const aceito = useRef('');
   const chaveDoRepetido = (outro: Gasto, novo: NovoGasto) => [outro.id, novo.dia, novo.moeda, novo.valor].join(' ');
 
+  const avisoSemNome = useRef<HTMLDivElement>(null);
+  const [relendo, setRelendo] = useState(false);
+  async function relerNomes() {
+    setRelendo(true);
+    await aoReler();
+    if (vivo.current) setRelendo(false);
+  }
+
   /** Um envio desta folha, com a `rev` de `base`, ficou sem resposta certa: ainda pode gravar, mesmo depois de uma releitura. */
   const emDuvida = useRef(false);
 
@@ -382,6 +405,12 @@ export function DialogoGasto({
     // Clicou em Salvar direto do campo do dia: a saída dele só é tratada depois do clique.
     decidirDia();
     setCobrou(alguemSaiu);
+    if (faltaNome) {
+      aoLimparErro();
+      avisoSemNome.current?.querySelector('button')?.focus();
+      avisoSemNome.current?.scrollIntoView({ block: 'center' });
+      return;
+    }
     if (alguemSaiu || Object.keys(problemas).length > 0 || valor === null || total === null) {
       // As mensagens ficam nos campos.
       aoLimparErro();
@@ -451,19 +480,20 @@ export function DialogoGasto({
     if (revDoConflito !== undefined) avisoDeConflito.current?.scrollIntoView({ block: 'nearest' });
   }, [revDoConflito]);
   const tc = t.conflito;
+  const nomeNoConflito = (id: string) => (foraDaLista.includes(id) ? nomeForaDaLista : nomeNaLista(dados.pessoas, id));
   function textoDoConflito(g: Gasto) {
     if (g.excluido) {
       const { por } = g.excluido;
-      return <p>{por === conta ? tc.excluidoPorVoce : tc.excluido(nomeNaLista(dados.pessoas, por))}</p>;
+      return <p>{por === conta ? tc.excluidoPorVoce : tc.excluido(nomeNoConflito(por))}</p>;
     }
-    const pagou = g.pagador === conta ? t.vocePagou : t.pagou(nomeNaLista(dados.pessoas, g.pagador));
+    const pagou = g.pagador === conta ? t.vocePagou : t.pagou(nomeNoConflito(g.pagador));
     const agora = [
       g.descricao,
       dinheiro(g.valor, g.moeda),
       convertido(g),
       diaEMes(g.dia),
       pagou,
-      tc.entre(Object.keys(g.partes).map((id) => (id === conta ? textos.viagem.voce : nomeNaLista(dados.pessoas, id)))),
+      tc.entre(Object.keys(g.partes).map((id) => (id === conta ? textos.viagem.voce : nomeNoConflito(id)))),
       minhaParte(g, conta),
     ];
     return (
@@ -528,6 +558,22 @@ export function DialogoGasto({
         {conflito && base && (
           <div ref={avisoDeConflito} role="alert" data-testid="gasto-conflito" className="cartao pilha-curta">
             {textoDoConflito(base)}
+          </div>
+        )}
+        {faltaNome && (
+          <div ref={avisoSemNome} role="alert" data-testid="gasto-sem-nome" className="cartao pilha-curta">
+            {desatualizada && <p>{textos.viagens.desatualizada}</p>}
+            <p>{tf.faltaNome}</p>
+            <Botao
+              tipo="suave"
+              curto
+              className="self-start"
+              data-testid="gasto-reler"
+              ocupado={relendo}
+              onClick={() => void relerNomes()}
+            >
+              {textos.viagens.tentarDeNovo}
+            </Botao>
           </div>
         )}
         {alguemSaiu && (

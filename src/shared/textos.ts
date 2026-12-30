@@ -930,6 +930,9 @@ export const textos = {
       saiu: (nomes: string[]) => `${sairam(nomes)} Confira quem pagou e quem divide.`,
       pagadorSaiu: (nome: string) => `${sairam([nome])} Escolha quem pagou.`,
       divisaoSaiu: (nomes: string[]) => `${sairam(nomes)} Desmarque e confira quem divide.`,
+      // Alguém entrou no gasto depois da última leitura da lista, que é de onde vêm os nomes.
+      semNome: 'alguém da viagem',
+      faltaNome: 'Falta o nome de alguém que está neste gasto. Para salvar, a lista precisa ser atualizada.',
       soEu: 'Só eu',
       dia: 'Dia',
       buscandoCotacao: 'Buscando a cotação…',

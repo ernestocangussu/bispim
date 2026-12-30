@@ -890,12 +890,14 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
           noComputador={noComputador}
           viagemId={viagemId}
           dados={lista}
+          desatualizada={desatualizada}
           gasto={pedido.tipo === 'editar' ? pedido.gasto : undefined}
           ocupado={ocupado}
           liberado={liberado}
           espera={espera}
           aoSalvar={(novo, rev, responder) => salvar(pedido.chave, novo, rev, responder)}
           aoFechar={fechar}
+          aoReler={reler}
           aoLimparErro={() => erro(null)}
           aoPerderViagem={() => aoPerder.current()}
         />
