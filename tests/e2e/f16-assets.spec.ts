@@ -110,7 +110,10 @@ for (const ambiente of ORIGENS)
     });
   });
 
-test("C21: a política de segurança só ganhou img-src 'self' blob:", async ({ page, baseURL }) => {
+test("C21 e PR 4b: a política de segurança só ganhou img-src 'self' blob: e connect-src para o OpenFreeMap", async ({
+  page,
+  baseURL,
+}) => {
   for (const o of [baseURL!, ...(TEM_SERVIDOR_TESTE ? [ORIGEM_TESTE] : [])]) {
     const csp = (await page.request.get(`${o}/`)).headers()['content-security-policy']!;
     const partes = csp
@@ -121,6 +124,8 @@ test("C21: a política de segurança só ganhou img-src 'self' blob:", async ({ 
       [
         "default-src 'self'",
         "img-src 'self' blob:",
+        // F16, PR 4b: os pedaços do mapa da capa, só dessa origem.
+        "connect-src 'self' https://tiles.openfreemap.org",
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'self'",

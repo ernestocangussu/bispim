@@ -100,6 +100,8 @@ describe('C1 e C2: criar e editar', () => {
       membrosConvidam: true,
       podeConvidar: true,
       membros: [{ id: ana.id, nome: 'Ana', papel: 'criador' }],
+      // F16, PR 4b: a viagem nova não tem capa.
+      capa: null,
     });
   });
 
