@@ -108,15 +108,22 @@ describe('G27: o histórico', () => {
     const r = await pedirVersoes(caio, viagem, g1.id);
     exigir(r, 200);
     const v = r.json as unknown as Awaited<ReturnType<typeof versoes>>;
-    expect(v.versoes.map(({ rev, antes, depois }) => ({ rev, antes, depois }))).toEqual([
-      { rev: g4.rev, antes: dados(g4), depois: dados(g5) },
-      { rev: g3.rev, antes: null, depois: dados(g4) },
-      { rev: g1.rev, antes: dados(g1), depois: null },
-    ]);
+    // A resposta inteira (P531): um campo a mais, em qualquer nível, aparece aqui.
+    const daAna = { acao: 'editou', por: ana.id, em: expect.any(Number) as number };
+    expect({ ...v, pessoas: [...v.pessoas].sort((a, b) => a.nome.localeCompare(b.nome)) }).toEqual({
+      pessoas: [ana, beto, caio].map((p) => ({ id: p.id, nome: p.nome })),
+      versoes: [
+        { ...daAna, rev: g4.rev, antes: dados(g4), depois: dados(g5) },
+        { ...daAna, rev: g3.rev, antes: null, depois: dados(g4) },
+        { ...daAna, rev: g1.rev, antes: dados(g1), depois: null },
+      ],
+    });
     // O Beto está na versão em que o Caio também estava; a Duda, só nas que ele não vê.
     expect(nomes(v.pessoas)).toEqual(['Ana', 'Beto', 'Caio']);
     for (const pista of ['Segredo', duda.id, 'Duda']) expect(r.texto.includes(pista), pista).toBe(false);
     expect(semIdsNemHoras(r.texto), 'o valor do meio, em qualquer campo').not.toContain('777');
+    expect(Object.values(g3.partes), 'a parte de cada um na versão escondida').toEqual([259, 259, 259]);
+    expect(semIdsNemHoras(r.texto), 'a parte do meio, em qualquer campo (P531)').not.toContain('259');
 
     // Quem esteve em todas vê todas.
     expect((await versoes(ana, viagem, g1.id)).versoes.map((x) => x.rev)).toEqual(

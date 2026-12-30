@@ -47,9 +47,10 @@ import { abrirBarra, abrirMembro, escolherViagem, esperarLeitura, esperarParada 
 import { recusarAvisos } from './f16-texto-apoio';
 import { digitarData, expect, test } from './helpers';
 
-// F05, PR 4, G30, G33 a G37 e G43: Gastos no /admin, com a API simulada. A tela é a do iPhone, e as regras dela estão em
-// f05-gastos, f05-editar e f05-acertos.spec.ts; aqui, os caminhos principais e o que só o computador tem. Larguras:
-// f05-computador-largura.spec.ts; textos dos conflitos: f05-dois-aparelhos.spec.ts; avisos do G38: f05-admin e f05-acertos-admin.
+// F05, PR 4, G30, G33 a G37 e G43, e PR 5 (G48, G52 e G54): Gastos no /admin, com a API simulada. A tela é a do iPhone, e
+// as regras dela estão em f05-gastos, f05-editar e f05-acertos.spec.ts; aqui, os caminhos principais e o que só o
+// computador tem. Larguras: f05-computador-largura.spec.ts; textos dos conflitos: f05-dois-aparelhos.spec.ts; avisos do
+// G38: f05-admin e f05-acertos-admin.
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo', viewport: { width: 1280, height: 800 } });
 test.beforeEach(({ page: _ }, info) => {
@@ -879,3 +880,55 @@ for (const [onde, desfez, frase] of [
     await expect(page.getByTestId('erro').filter({ visible: true })).toHaveCount(desfez ? 0 : 1);
     expect(await m.contarEnviadosDepois(DESFAZER)).toBe(1);
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('PR 5: dividir por valores', () => {
+  test('G48, G49 e G54: lança por valores; Enter no campo de uma pessoa salva uma vez, e sem fechar a conta não envia', async ({
+    page,
+  }) => {
+    const { m, g } = await abrir(page);
+    await novoGasto(page);
+    await preencher(page, '30', 'Museu inventado');
+    await page.getByTestId('divisao-valores').click();
+    await campo(page, 'parte-ana').fill('12,50');
+    await expect(campo(page, 'parte-final-bia')).toContainText('£17,50');
+    await campo(page, 'parte-bia').fill('17');
+    await enter(page);
+    expect(await m.contarEnviadosDepois(LANCAR), 'falta £0,50').toBe(0);
+    await expect(page.getByTestId('erro-gasto-divisao')).toContainText('Faltam £0,50');
+    await campo(page, 'parte-bia').fill('17,50');
+    const soltar = m.segurar(LANCAR);
+    await enter(page);
+    await enter(page);
+    expect(await m.contarEnviadosDepois(LANCAR)).toBe(1);
+    soltar();
+    await semCamada(page);
+    expect(m.corpos(LANCAR)).toMatchObject([{ total: 3000, partes: { ana: 1250, bia: 1750 } }]);
+    expect(g.lista).toHaveLength(2);
+    await expect(meuSaldo(page)).toContainText('Bia deve £22,50 a você');
+  });
+
+  test('G52 e G54: corrige um gasto em euro por valores: refaz a divisão, e Enter no campo salva', async ({ page }) => {
+    const { m, g } = await abrir(page, {
+      mais: (g, v) => {
+        const euro = { moeda: 'EUR', valor: 3000, total: 2512, taxaDia: J(14) } as const;
+        g.por(v, { id: 'g2', descricao: 'Museu inventado', ...euro, partes: { ana: 1047, bia: 1465 } });
+      },
+    });
+    await abrirEdicaoGasto(page, 'g2');
+    await expect(campo(page, 'parte-final-ana')).toContainText('£10,47');
+    await campo(page, 'refazer-divisao').click();
+    await campo(page, 'parte-ana').fill('15,00');
+    await campo(page, 'parte-bia').fill('15,00');
+    await expect(campo(page, 'parte-final-ana')).toContainText('£12,56');
+    await campo(page, 'parte-ana').fill('6');
+    await campo(page, 'parte-bia').fill('24');
+    await expect(campo(page, 'parte-final-ana')).toContainText('£5,02');
+    await expect(campo(page, 'parte-final-bia')).toContainText('£20,10');
+    await enter(page);
+    await semCamada(page);
+    expect(m.corpos(EDITAR_GASTO)).toMatchObject([{ rev: 1, total: 2512, partes: { ana: 502, bia: 2010 } }]);
+    expect(g.porId('g2')!.partes).toEqual({ ana: 502, bia: 2010 });
+    await expect(meuSaldo(page)).toContainText('Bia deve £25,10 a você');
+  });
+});
