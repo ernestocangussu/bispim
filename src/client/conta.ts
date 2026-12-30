@@ -76,12 +76,14 @@ export async function json<T>(resposta: Response): Promise<T> {
   throw new ErroConta(mensagem);
 }
 
+export const corpoJson = (corpo: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(corpo),
+});
+
 export function postJson(caminho: string, corpo: unknown): Promise<Response> {
-  return chamar(caminho, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(corpo),
-  });
+  return chamar(caminho, corpoJson(corpo));
 }
 
 /** Leitura com limite de tempo, da saída do pedido ao fim do corpo, que `ler` lê. */

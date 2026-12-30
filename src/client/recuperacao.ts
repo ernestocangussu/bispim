@@ -3,6 +3,7 @@ import { CONTEXTO_RECUPERACAO, FRAGMENTO_RECUPERAR } from '../shared/recuperacao
 import { textos } from '../shared/textos';
 import {
   cadastrarPasskey,
+  corpoJson,
   entrar,
   ErroCodigoInvalido,
   ErroConta,
@@ -41,8 +42,11 @@ async function erroDe(resposta: Response): Promise<unknown> {
 }
 
 /** Confere o código e devolve o nome da conta. O servidor guarda a consulta num cookie por 10 minutos. */
-export async function consultarCodigo(codigo: string): Promise<string> {
-  const resposta = await postJson(`${API}/consultar`, { codigo });
+export function consultarCodigo(codigo: string): Promise<string> {
+  return lerComPrazo(`${API}/consultar`, nomeDaConsulta, corpoJson({ codigo }));
+}
+
+async function nomeDaConsulta(resposta: Response): Promise<string> {
   if (resposta.ok) return (await json<{ nome: string }>(resposta)).nome;
   const erro = await erroDe(resposta);
   if (erro === 'codigo_invalido') throw new ErroCodigoInvalido(textos.erros.codigoInvalido);
