@@ -5,6 +5,7 @@ import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import { conviteEhDeViagem, ouvirSessao } from './api';
 import { ComCamadas } from './camadas';
+import { esquecerCapas } from './imagens-da-capa';
 import { Casca } from './Casca';
 import {
   buscarUsuario,
@@ -178,6 +179,7 @@ export function App() {
       valendo = false;
       ouvirSessao(null);
       esquecerDeixados();
+      esquecerCapas();
     };
   }, [usuarioId, mensagens]);
 

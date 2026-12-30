@@ -79,6 +79,12 @@
       "namespace_id": "1003",
       "simple": { "limit": 10, "period": 60 },
     },
+    // Capa com o mapa (F16, PR 4b): a busca da cidade e o salvamento somam 20 por minuto por pessoa (a chave é o user.id).
+    {
+      "name": "LIMITE_CAPA",
+      "namespace_id": "1005",
+      "simple": { "limit": 20, "period": 60 },
+    },
   ],
   // Workers Logs: mostra a CPU de cada requisição (o plano gratuito prevê 10 ms).
   "observability": {
@@ -134,6 +140,11 @@
           "name": "LIMITE_VOOS",
           "namespace_id": "1004",
           "simple": { "limit": 10, "period": 60 },
+        },
+        {
+          "name": "LIMITE_CAPA",
+          "namespace_id": "1006",
+          "simple": { "limit": 20, "period": 60 },
         },
       ],
     },

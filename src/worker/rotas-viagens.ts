@@ -5,6 +5,7 @@ import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
 import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { registrarRotasCapa } from './rotas-capa';
 import { registrarRotasGastos } from './rotas-gastos';
 import { registrarRotasLugares } from './rotas-lugares';
 import { registrarRotasOrdem } from './rotas-ordem';
@@ -104,7 +105,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   rotas.delete('/:id', async (c) => {
     const resultado = await excluirViagem(c.env.DB, c.req.param('id'), c.get('userId'));
     if (typeof resultado === 'string') return recusar(c, resultado);
-    // Reservas e anexos saíram pela cascata; os arquivos saem do KV depois da resposta (F03).
+    // Reservas, anexos e a capa saíram pela cascata; os arquivos saem do KV depois da resposta (F03).
     apagarDepois(c, resultado.chaves);
     return c.body(null, 204);
   });
@@ -141,6 +142,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
     return recusa ? recusar(c, recusa) : c.json({ ok: true });
   });
 
+  registrarRotasCapa(rotas);
   registrarRotasReservas(rotas);
   registrarRotasLugares(rotas);
   registrarRotasOrdem(rotas);

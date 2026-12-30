@@ -9,21 +9,26 @@ import {
   ErroApi,
   ErroRespostaPerdida,
   excluirViagem,
+  gravarCapa,
   guardarSessaoNaTela,
   listarConvites,
   mensagemDe,
   removerMembro,
+  tirarCapa,
   transferirViagem,
+  type CapaDaViagem,
   type ConviteNovo,
   type ConvitePendente,
   type Membro,
   type Viagem,
 } from './api';
 import { Camada, Confirmacao } from './camadas';
+import { ErroDoMapa, lembrarCapa, type ImagensDaCapa } from './imagens-da-capa';
 import { Capa } from './Capa';
 import { ContasAoSair } from './ContasAoSair';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
+import { DialogoCapa, type CapaEscolhida } from './DialogoCapa';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { Icone } from './icones';
 import { ReservasNoIphone } from './ReservasNoIphone';
@@ -42,6 +47,7 @@ import {
   seletorDe,
   useFoco,
   useMensagens,
+  useTelaDeIphone,
   useTrava,
   useVivo,
 } from './ui';
@@ -70,7 +76,11 @@ interface Atual {
 }
 
 type Pedido =
-  { tipo: 'remover'; membro: Membro } | { tipo: 'transferir'; membro: Membro } | { tipo: 'sair' } | { tipo: 'excluir' };
+  | { tipo: 'remover'; membro: Membro }
+  | { tipo: 'transferir'; membro: Membro }
+  | { tipo: 'sair' }
+  | { tipo: 'excluir' }
+  | { tipo: 'tirar-capa'; capa: CapaDaViagem };
 
 const formatoVencimento = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
 const formatoHora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -174,6 +184,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   // O menu aberto: o da viagem, ou o de um membro (o id).
   const [menu, setMenu] = useState<{ tipo: 'viagem' } | { tipo: 'membro'; id: string } | null>(null);
   const [editando, setEditando] = useState(false);
+  // O diálogo da capa, com a que a pessoa viu ao abrir: se outra tela a trocar no meio, salvar é recusado.
+  const [trocandoCapa, setTrocandoCapa] = useState<{ capa: CapaDaViagem | null } | null>(null);
+  const noIphone = useTelaDeIphone();
   const [convite, setConvite] = useState<ConviteNovo | null>(null);
   const [versao, setVersao] = useState(0);
   // O botão que abriu a confirmação: cancelar devolve o foco a ele.
@@ -322,6 +335,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   ) {
     // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela com a conta conectada. Sem repetir nada.
     if (!vivo.current || telaSemConta(e)) return;
+    // O mapa da capa não ficou pronto: nada foi enviado, e o diálogo dela já diz.
+    if (e instanceof ErroDoMapa) return;
     if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404)) {
       try {
         // Com os convites: a pessoa pode ter trocado de aba no meio da ação.
@@ -350,6 +365,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     if (e instanceof ErroApi && (e.status === 403 || e.status === 409)) {
       setPedido(null);
       setEditando(false);
+      setTrocandoCapa(null);
       pedirFoco([titulo, 'main']);
       await reler();
     }
@@ -516,6 +532,55 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     );
   }
 
+  /** A capa gravada (null: a foto padrão) aparece já, antes da releitura, e o foco volta ao botão do menu. */
+  async function depoisDaCapa(capa: CapaDaViagem | null, mensagem: string) {
+    if (!vivo.current) return;
+    setPedido(null);
+    setTrocandoCapa(null);
+    setAtual((a) => a && { ...a, viagem: { ...a.viagem, capa } });
+    pedirFoco([seletorDe('opcoes-viagem'), titulo, 'main'], true);
+    aviso(mensagem);
+    if ((await reler()) === 'velha') aviso(textos.viagem.gravouSemAtualizar(mensagem));
+  }
+
+  function salvarCapa(anterior: CapaDaViagem | null, nova: CapaEscolhida, desenhar: () => Promise<ImagensDaCapa>) {
+    const { cidade, lat, lng, larguraKm } = nova;
+    const capa = { id: crypto.randomUUID(), cidade, lat, lng, larguraKm };
+    let imagens: ImagensDaCapa;
+    tentar(
+      async () => {
+        imagens = await desenhar();
+        try {
+          await gravarCapa(
+            conta,
+            id,
+            capa.id,
+            { cidade, lat, lng, larguraKm, anterior: anterior?.id ?? null },
+            imagens,
+          );
+        } catch (e) {
+          // Numa falha do servidor, a troca ainda pode ter valido: quem diz é a viagem.
+          if (!(e instanceof ErroApi) || e.status < 500) throw e;
+          const lida = await abrirViagem(conta, id).catch(() => null);
+          if (lida?.capa?.id !== capa.id) throw e;
+        }
+      },
+      () => {
+        lembrarCapa(conta, id, capa.id, imagens);
+        return depoisDaCapa(capa, textos.capa.salva);
+      },
+      (a) => a.viagem.capa?.id === capa.id,
+    );
+  }
+
+  function removerCapa(capa: CapaDaViagem) {
+    tentar(
+      () => tirarCapa(conta, id, capa.id),
+      () => depoisDaCapa(null, textos.capa.removida),
+      (a) => a.viagem.capa === null,
+    );
+  }
+
   function convidar() {
     tentar(
       async () => {
@@ -638,6 +703,18 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           rotulo={textos.viagem.botaoSair}
           ocupado={ocupado}
           aoConfirmar={sair}
+          aoCancelar={cancelar}
+        />
+      );
+    }
+    if (p.tipo === 'tirar-capa') {
+      return (
+        <Confirmacao
+          titulo={textos.capa.confirmarRemover}
+          texto={textos.capa.efeitoRemover}
+          rotulo={textos.capa.remover}
+          ocupado={ocupado}
+          aoConfirmar={() => removerCapa(p.capa)}
           aoCancelar={cancelar}
         />
       );
@@ -980,6 +1057,23 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
                 <Icone nome="pencil" />
                 {textos.viagem.editar}
               </button>
+              {/* Sem `capa`, a resposta é de um servidor que ainda não a conhece. */}
+              {admin && !noIphone && v.capa !== undefined && (
+                <button
+                  type="button"
+                  data-testid="trocar-capa"
+                  onClick={() =>
+                    doMenu('opcoes-viagem', () => {
+                      erro(null);
+                      aviso(null);
+                      setTrocandoCapa({ capa: v.capa ?? null });
+                    })
+                  }
+                >
+                  <Icone nome="map-pin" />
+                  {textos.capa.trocar}
+                </button>
+              )}
               {unico ? (
                 <button
                   type="button"
@@ -1036,13 +1130,30 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         </Camada>
       )}
 
+      {trocandoCapa && (
+        <DialogoCapa
+          conta={conta}
+          viagemId={id}
+          capa={trocandoCapa.capa}
+          ocupado={ocupado}
+          aoSalvar={(nova, desenhar) => salvarCapa(trocandoCapa.capa, nova, desenhar)}
+          aoRemover={() => trocandoCapa.capa && abrir({ tipo: 'tirar-capa', capa: trocandoCapa.capa })}
+          aoFalharBusca={(e) => void aoFalhar(e, null, undefined, () => {})}
+          aoLimparErro={() => erro(null)}
+          aoFechar={() => {
+            erro(null);
+            setTrocandoCapa(null);
+          }}
+        />
+      )}
+
       {pedido && confirmacaoDe(pedido)}
     </div>
   );
   if (admin) return corpo;
   return (
     <>
-      {noRoteiro ? <Capa viagem={v} titulo={titulo} /> : null}
+      {noRoteiro ? <Capa conta={conta} viagem={v} titulo={titulo} aoSumirCapa={() => void reler()} /> : null}
       {avisos}
       {corpo}
     </>

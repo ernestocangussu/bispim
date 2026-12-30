@@ -63,6 +63,14 @@ export async function guardar(
   return 'falha';
 }
 
+/** Grava arquivos pequenos, já na memória. false: algum falhou, e os outros podem ter sido gravados. */
+export async function guardarBytes(kv: KVNamespace, arquivos: readonly [string, ArrayBuffer][]): Promise<boolean> {
+  const resultados = await Promise.allSettled(arquivos.map(([chave, bytes]) => kv.put(chave, bytes)));
+  const falha = resultados.find((r) => r.status === 'rejected');
+  if (falha) console.error('anexos: falha ao guardar', falha.reason);
+  return !falha;
+}
+
 /** Bytes do arquivo em fluxo; null se a chave não está no KV ou se a leitura falhou. */
 export async function ler(kv: KVNamespace, chave: string): Promise<ReadableStream | null> {
   try {

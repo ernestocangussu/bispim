@@ -134,6 +134,13 @@
       "when": 1798371201325,
       "tag": "0018_versoes",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798644898221,
+      "tag": "0019_capa",
+      "breakpoints": true
     }
   ]
 }

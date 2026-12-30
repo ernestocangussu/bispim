@@ -21,7 +21,8 @@ export const EU = `viagem v JOIN membro eu ON eu.viagem_id = v.id AND eu.user_id
 /** `eu` é a pessoa ?2, membro ativo da viagem ?1. Sem linha, a viagem não existe para ela. */
 export const ACESSO = `${EU}
   WHERE v.id = ?1`;
-const SOU_CRIADOR = `EXISTS (SELECT 1 FROM ${ACESSO} AND v.criador_id = ?2)`;
+/** ?2 é o criador da viagem ?1. */
+export const SOU_CRIADOR = `EXISTS (SELECT 1 FROM ${ACESSO} AND v.criador_id = ?2)`;
 const POSSO_CONVIDAR = `EXISTS (SELECT 1 FROM ${ACESSO} AND (v.criador_id = ?2 OR v.membros_convidam = 1))`;
 const ATIVOS = `(SELECT count(*) FROM membro WHERE viagem_id = ?1 AND saiu_em IS NULL)`;
 
@@ -82,7 +83,7 @@ export async function criarViagem(
 }
 
 export async function abrirViagem(db: D1Database, viagemId: string, userId: string) {
-  const [viagem, membros] = await db.batch([
+  const [viagem, membros, capa] = await db.batch([
     lerAcesso(db, viagemId, userId, 'v.id, v.nome, v.data_inicio AS dataInicio, v.data_fim AS dataFim'),
     db
       .prepare(
@@ -90,6 +91,12 @@ export async function abrirViagem(db: D1Database, viagemId: string, userId: stri
          FROM membro m JOIN viagem v ON v.id = m.viagem_id JOIN "user" u ON u.id = m.user_id
          WHERE m.viagem_id = ?1 AND m.saiu_em IS NULL AND EXISTS (SELECT 1 FROM ${ACESSO})
          ORDER BY m.entrou_em, m.user_id`,
+      )
+      .bind(viagemId, userId),
+    db
+      .prepare(
+        `SELECT id, cidade, lat, lng, largura_km AS larguraKm FROM capa
+         WHERE viagem_id = ?1 AND EXISTS (SELECT 1 FROM ${ACESSO})`,
       )
       .bind(viagemId, userId),
   ]);
@@ -108,6 +115,8 @@ export async function abrirViagem(db: D1Database, viagemId: string, userId: stri
       nome: m.nome,
       papel: papelDe(m.criador),
     })),
+    // null: a foto padrão.
+    capa: capa?.results[0] ?? null,
   };
 }
 
@@ -151,7 +160,7 @@ export async function editarViagem(
 const TENHO_SALDO = temParAberto('?2');
 
 /**
- * Exclui a viagem e devolve as chaves no KV dos anexos que saíram com ela (para apagar depois da resposta).
+ * Exclui a viagem e devolve as chaves no KV dos anexos e da capa que saíram com ela (para apagar depois da resposta).
  * As chaves são lidas com a mesma condição do DELETE, na mesma transação: numa recusa, nenhuma chave sai daqui.
  */
 export async function excluirViagem(
@@ -160,17 +169,24 @@ export async function excluirViagem(
   userId: string,
 ): Promise<Recusa | { chaves: string[] }> {
   const pode = `${SOU_CRIADOR} AND ${ATIVOS} = 1 AND NOT ${TENHO_SALDO}`;
-  const [leitura, anexos, apagou] = await db.batch([
+  const [leitura, arquivos, apagou] = await db.batch([
     lerAcesso(db, viagemId, userId, `${ATIVOS} AS ativos`),
-    db.prepare(`SELECT chave FROM anexo WHERE viagem_id = ?1 AND ${pode}`).bind(viagemId, userId),
-    // Membros, convites, reservas, anexos, gastos e pagamentos saem junto (FK em cascata).
+    db
+      .prepare(
+        `WITH pode AS (SELECT 1 WHERE ${pode})
+         SELECT chave FROM anexo WHERE viagem_id = ?1 AND EXISTS (SELECT 1 FROM pode)
+         UNION ALL SELECT chave_claro FROM capa WHERE viagem_id = ?1 AND EXISTS (SELECT 1 FROM pode)
+         UNION ALL SELECT chave_escuro FROM capa WHERE viagem_id = ?1 AND EXISTS (SELECT 1 FROM pode)`,
+      )
+      .bind(viagemId, userId),
+    // Membros, convites, reservas, anexos, capa, gastos e pagamentos saem junto (FK em cascata).
     db.prepare(`DELETE FROM viagem WHERE id = ?1 AND ${pode}`).bind(viagemId, userId),
   ]);
   const acesso = primeira<Acesso & { ativos: number }>(leitura);
   if (!acesso) return 'nao_encontrado';
   if (!acesso.criador) return 'sem_permissao';
   if (!mudou(apagou)) return acesso.ativos > 1 ? 'ha_outros_membros' : 'ha_saldo_aberto';
-  return { chaves: (anexos?.results as { chave: string }[]).map((a) => a.chave) };
+  return { chaves: (arquivos?.results as { chave: string }[]).map((a) => a.chave) };
 }
 
 // ---- Convites ----

@@ -64,6 +64,7 @@ export function SecoesNoComputador(props: Props) {
         <VisaoGeral
           viagem={viagem}
           usuarioId={conta}
+          aoSumirCapa={() => void relerViagem()}
           titulo={props.titulo}
           opcoes={props.opcoes}
           reservas={reservas}

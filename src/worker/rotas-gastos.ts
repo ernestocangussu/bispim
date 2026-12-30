@@ -16,7 +16,7 @@ import {
   type RecusaDeExcluirGasto,
   type RecusaDeMudar,
 } from './mudancas-gasto';
-import { depois, idAceito, lerCampos, type ComSessao } from './pedido';
+import { depois, ehUuid, idAceito, lerCampos, type ComSessao } from './pedido';
 
 const STATUS = {
   nao_encontrado: 404,
@@ -57,8 +57,6 @@ type ErroDeDados =
   | 'voce_nao_esta_no_gasto'
   | 'partes_invalidas';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ehUuid = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
 const ehRev = (rev: unknown): rev is number => Number.isSafeInteger(rev);
 const CAMPOS = [
   'descricao',
