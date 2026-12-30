@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { contrastes, contrastesForaDaBarra } from './f16-contraste';
 import { esperarParada } from './f16-navegar';
@@ -99,4 +99,55 @@ export async function conferir(page: Page, onde: string, partes: string) {
     )
     .toEqual([]);
   await contraste(page, onde);
+}
+
+/**
+ * O começo e o fim do alvo se alcançam rolando, sem nada por cima. Para o que pode ser mais alto que a área visível, conforme a
+ * fonte. Rola só o que a pessoa consegue rolar (`scrollIntoView` rolaria também o que tem `overflow: hidden`).
+ */
+export async function comecoEFimAoRolar(alvo: Locator, onde: string): Promise<void> {
+  for (const ponta of ['começo', 'fim'] as const)
+    await expect
+      .poll(
+        () =>
+          alvo.evaluate((e, comeco) => {
+            for (let p: Element | null = e; p; p = p.parentElement) {
+              if (!/auto|scroll/.test(getComputedStyle(p).overflowY) || p.scrollHeight <= p.clientHeight) continue;
+              const [a, c] = [e.getBoundingClientRect(), p.getBoundingClientRect()];
+              const quanto =
+                p === e ? (comeco ? -p.scrollHeight : p.scrollHeight) : comeco ? a.top - c.top : a.bottom - c.bottom;
+              p.scrollBy({ top: quanto, behavior: 'instant' });
+            }
+            // Só nós de texto: a caixa de um elemento de dentro contaria como uma linha.
+            const f = document.createRange();
+            const linhas: DOMRect[] = [];
+            const passo = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            while (passo.nextNode()) {
+              f.selectNodeContents(passo.currentNode);
+              linhas.push(...[...f.getClientRects()].filter((r) => r.width > 1));
+            }
+            if (linhas.length === 0) return ['sem texto'];
+            const texto = comeco
+              ? linhas.reduce((x, y) => (y.top < x.top ? y : x))
+              : linhas.reduce((x, y) => (y.bottom > x.bottom ? y : x));
+            const caixa = e.getBoundingClientRect();
+            const meio = caixa.left + caixa.width / 2;
+            // A borda da caixa e a linha de texto daquela ponta, de alto a baixo.
+            const pontos: [string, number, number][] = [
+              ['borda', meio, comeco ? caixa.top + 1 : caixa.bottom - 1],
+              ['texto, alto', texto.left + texto.width / 2, texto.top + 1],
+              ['texto, baixo', texto.left + texto.width / 2, texto.bottom - 1],
+              ['texto, esquerda', texto.left + 1, texto.top + texto.height / 2],
+              ['texto, direita', texto.right - 1, texto.top + texto.height / 2],
+            ];
+            return pontos.flatMap(([o, x, y]) => {
+              const topo = document.elementFromPoint(x, y);
+              if (topo && e.contains(topo)) return [];
+              const t = topo as HTMLElement | null;
+              return [`${o} (${Math.round(x)},${Math.round(y)}): ${t?.dataset.testid ?? t?.tagName ?? 'fora da tela'}`];
+            });
+          }, ponta === 'começo'),
+        { message: `${onde}: ${ponta} fora da vista ou coberto` },
+      )
+      .toEqual([]);
 }

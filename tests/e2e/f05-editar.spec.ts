@@ -1304,4 +1304,65 @@ test.describe('G44: alguém sai da viagem com a folha de edição aberta', () =>
         ...{ valor: 2000, descricao: 'Da Ana' },
       });
     });
+
+  // P521: ninguém mais tem o Caio na lista, então ele não vem nem como inativo.
+  for (const papel of ['pagador', 'divisão'] as const)
+    test(`G44, G28 e G26 (P521): tiram do gasto o ex-membro (${papel}), e a releitura não o traz mais: ele fica na folha até a pessoa resolver`, async ({
+      page,
+    }) => {
+      const pagou = papel === 'pagador';
+      const { m, v, g } = await abrirGastos(page, {
+        mais: (g, v, m) => {
+          comCaioEDuda(v, m);
+          v.ativos = ['ana', 'bia', 'duda'];
+          if (pagou) g.por(v, { id: 'g1', pagador: 'caio', pessoas: ['ana', 'bia'] });
+          else g.por(v, { id: 'g1', pagador: 'bia', pessoas: ['ana', 'bia', 'caio'] });
+        },
+      });
+      await abrirEdicaoGasto(page, 'g1');
+      await esperarLeitura(page);
+      g.editar('g1', 'bia', { pagador: 'bia', pessoas: ['ana', 'bia'], descricao: 'Da Bia' });
+      const releitura = page.waitForResponse((r) =>
+        LER_GASTOS.test(`${r.request().method()} ${new URL(r.url()).pathname}`),
+      );
+      await mudarMembros(page, v, ['ana', 'bia', 'duda']);
+      const lida = (await (await releitura).json()) as { pessoas: { id: string }[] };
+      expect(lida.pessoas.map((p) => p.id).sort(), 'o servidor não traz mais o Caio').toEqual(['ana', 'bia', 'duda']);
+
+      const caioNaFolha = async () => {
+        if (pagou) {
+          await expect(campo(page, 'pagador')).toHaveValue('caio');
+          await expect(campo(page, 'pagador').locator('option:checked')).toHaveText('Caio (saiu da viagem)');
+        } else {
+          await expect(campo(page, 'pagador')).toHaveValue('bia');
+          await expect(campo(page, 'pessoa-caio')).toBeChecked();
+          await expect(page.locator('label').filter({ has: campo(page, 'pessoa-caio') })).toContainText(
+            'Caio (saiu da viagem)',
+          );
+        }
+        for (const p of ['ana', 'bia']) await expect(campo(page, `pessoa-${p}`)).toBeChecked();
+        await expect(campo(page, 'pessoa-duda')).not.toBeChecked();
+      };
+      await caioNaFolha();
+      await campo(page, 'descricao').fill('Da Ana');
+      await salvar(page).click();
+      await expect(conflito(page)).toContainText('Da Bia');
+      const naFolha = { pagador: pagou ? 'caio' : 'bia', pessoas: pagou ? ['ana', 'bia'] : ['ana', 'bia', 'caio'] };
+      expect(corpos(m)).toMatchObject([{ ...naFolha, rev: 1, descricao: 'Da Ana' }]);
+      expect(corpos(m)[0]!.pessoas).toEqual(naFolha.pessoas);
+
+      await expect(avisoSaiu(page)).toHaveText('Caio saiu da viagem. Confira quem pagou e quem divide.');
+      await naoEnvia(page, m, 1);
+      await caioNaFolha();
+      expect(g.porId('g1')).toMatchObject({ rev: 2, descricao: 'Da Bia', pagador: 'bia' });
+      expect(g.porId('g1')!.partes).toEqual({ ana: 500, bia: 500 });
+
+      if (pagou) await campo(page, 'pagador').selectOption('ana');
+      else await tirarQuemSaiu(page, 'caio');
+      await salvar(page).click();
+      await semCamada(page);
+      expect(corpos(m)).toHaveLength(2);
+      expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: pagou ? 'ana' : 'bia', descricao: 'Da Ana' });
+      expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
+    });
 });

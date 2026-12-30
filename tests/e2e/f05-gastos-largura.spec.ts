@@ -15,7 +15,7 @@ import {
   mudarMembros,
 } from './f05-apoio';
 import type { ViagemSim } from './f14-tela-apoio';
-import { aumentar, conferir } from './f05-largura-apoio';
+import { aumentar, comecoEFimAoRolar, conferir } from './f05-largura-apoio';
 import type { MundoF10 } from './f10-apoio';
 import { alcancavel } from './f16-apoio';
 import { esperarParada } from './f16-navegar';
@@ -145,7 +145,7 @@ for (const tema of ['light', 'dark'] as const)
       for (const b of ['cancelar', 'confirmar']) await alcancavel(page.getByTestId(b), b);
     });
 
-    test(`G44, P516: ${nome}: três pessoas de nome longo saíram: o aviso, os dois erros e os nomes marcados, inteiros`, async ({
+    test(`G44, P516: ${nome}: três pessoas de nome longo saíram: o aviso, do começo ao fim ao rolar; os dois erros e os nomes marcados, inteiros`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: tema });
@@ -169,8 +169,11 @@ for (const tema of ['light', 'dark'] as const)
         ['erro de quem divide', erroDoGasto(page, 'pessoas')],
         ['quem saiu, no fim da divisão', page.getByTestId('gasto-pessoa-p1')],
       ] as const) {
+        // P522: com três nomes longos a 125%, o aviso pode ser mais alto que a área visível, conforme a fonte.
+        const soAoRolar = onde === 'quem saiu';
+        if (soAoRolar) await comecoEFimAoRolar(alvo, onde);
         await alvo.evaluate((e) => (e.closest('label') ?? e).scrollIntoView({ block: 'center' }));
-        await expect(alvo, onde).toBeInViewport({ ratio: 1 });
+        if (!soAoRolar) await expect(alvo, onde).toBeInViewport({ ratio: 1 });
         await conferir(page, `${onde}, ${nome}`, '[data-testid="dialogo-gasto"]');
         await alcancavel(salvar(page), `Salvar, ${onde}`);
       }
