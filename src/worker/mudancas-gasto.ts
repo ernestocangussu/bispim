@@ -1,7 +1,15 @@
 // Corrigir, excluir e restaurar um gasto, e o histórico dele (F05, PR 3). Cada mudança é um lote só: guarda a versão de
 // antes, muda e, por último, sobe a `rev`. Quem decide é o primeiro comando, com a `rev` que a pessoa viu, a permissão e as
 // outras condições; os seguintes só andam se ele gravou. Assim, tirar alguém da divisão no meio do lote não muda quem pode.
-import { MUDANCAS_POR_GASTO_MAX, type DadosDoGasto, type Gasto, type Moeda, type VersaoDoGasto } from '../shared/gasto';
+import {
+  ehPorIgual,
+  MUDANCAS_POR_GASTO_MAX,
+  partesDe,
+  type DadosDoGasto,
+  type Gasto,
+  type Moeda,
+  type VersaoDoGasto,
+} from '../shared/gasto';
 import { AGORA } from './convite';
 import {
   conferirTotal,
@@ -9,7 +17,6 @@ import {
   gastoDa,
   LINHA,
   mesmoGasto,
-  partesDe,
   VEJO,
   type Linha,
   type PedidoDeGasto,
@@ -63,7 +70,7 @@ function lerAgora(gasto: D1Result | undefined, minha: D1Result | undefined, rev:
 
 export type RecusaDeMudar =
   | RecusaGasto
-  | { erro: 'sem_permissao' | 'limite_de_mudancas' }
+  | { erro: 'sem_permissao' | 'limite_de_mudancas' | 'corpo_invalido' }
   /** O gasto de agora. */
   | { erro: 'gasto_mudou'; gasto: Gasto };
 
@@ -111,6 +118,8 @@ export async function editarGasto(
   if (jaFeito({ g, repetida })) return { gasto: g };
   if (!posso(g, userId)) return { erro: 'sem_permissao' };
   if (g.rev !== rev || g.excluido || !conversao) return { erro: 'gasto_mudou', gasto: g };
+  // Um app que não conhece a divisão por valores a apagaria sem a pessoa ver.
+  if (novo.partes === undefined && !ehPorIgual(g.total, g.partes, g.id)) return { erro: 'corpo_invalido' };
 
   const { dividido, moedaTotal, taxaDia, informado, recusa } = conversao;
   const valores = [

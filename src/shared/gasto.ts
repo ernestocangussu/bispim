@@ -121,6 +121,9 @@ export function converter(valor: number, de: Moeda, para: Moeda, taxas: Taxas): 
  * Divide `total` pelos pesos (inteiros); a soma das partes é sempre o total. Os centavos que sobram vão aos maiores restos
  * e, no empate, a partir de uma posição tirada do id, para não caírem sempre na mesma pessoa. A ordem de `pessoas` não muda
  * o resultado.
+ *
+ * Congelada: `ehPorIgual` a refaz para saber como um gasto gravado foi dividido. Com outra conta, os gastos por igual de
+ * antes pareceriam divididos por valores.
  */
 export function repartir(total: number, pessoas: string[], pesos: number[], idDoGasto: string): Record<string, number> {
   const n = pessoas.length;
@@ -138,6 +141,26 @@ export function repartir(total: number, pessoas: string[], pesos: number[], idDo
   for (const p of porResto.slice(0, sobra)) p.valor += 1n;
   return Object.fromEntries(partes.map((p) => [p.pessoa, Number(p.valor)]));
 }
+
+export const mesmasPartes = (a: Record<string, number>, b: Record<string, number>): boolean =>
+  Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((p) => Object.hasOwn(b, p) && a[p] === b[p]);
+
+/** Quanto cabe a cada pessoa num pedido de gasto: as partes que ele traz ou, sem elas, por igual. */
+export const partesDe = (
+  { total, pessoas, partes }: { total: number; pessoas: string[]; partes?: Record<string, number> | null },
+  idDoGasto: string,
+): Record<string, number> =>
+  partes ??
+  repartir(
+    total,
+    pessoas,
+    pessoas.map(() => 1),
+    idDoGasto,
+  );
+
+/** O gasto foi dividido por igual? Nada no banco diz: as partes gravadas são as que a divisão por igual dá. */
+export const ehPorIgual = (total: number, partes: Record<string, number>, idDoGasto: string): boolean =>
+  mesmasPartes(partes, partesDe({ total, pessoas: Object.keys(partes) }, idDoGasto));
 
 /**
  * Quanto cada pessoa deve a `eu` (positivo) ou `eu` a ela (negativo). Quem está quite não aparece. Ignora os gastos

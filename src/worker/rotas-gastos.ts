@@ -1,7 +1,7 @@
 // Rotas /api/viagens/:id/gastos (com /:gastoId, /restaurar e /versoes), /cotacao, /acertos e /membros/:userId/contas (F05).
 // Registradas no roteador das viagens, que já aplica semCache, exigirOrigem e exigirSessao (com o X-Conta), nesta ordem. Quem não é da viagem recebe 404 com qualquer pedido.
 import type { Context, Hono } from 'hono';
-import { DESCRICAO_MAX, diaAceito, ehMoeda, soDeQuemPagou, valorAceito } from '../shared/gasto';
+import { DESCRICAO_MAX, diaAceito, ehMoeda, soDeQuemPagou, VALOR_MAX, valorAceito } from '../shared/gasto';
 import { conferirNome } from '../shared/nome';
 import { MEMBROS_MAX } from '../shared/viagem';
 import { contasComOutros, desfazerAcerto, marcarAcerto, type NovoAcerto, type RecusaAcerto } from './acertos';
@@ -30,6 +30,7 @@ const STATUS = {
   sem_permissao: 403,
   gasto_mudou: 409,
   limite_de_mudancas: 409,
+  corpo_invalido: 400,
 } as const satisfies Record<RecusaDeMudar['erro'], number>;
 
 const STATUS_DE_EXCLUIR = {
@@ -53,7 +54,8 @@ type ErroDeDados =
   | 'valor_invalido'
   | 'dia_invalido'
   | 'sem_pessoas'
-  | 'voce_nao_esta_no_gasto';
+  | 'voce_nao_esta_no_gasto'
+  | 'partes_invalidas';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ehUuid = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
@@ -68,7 +70,26 @@ const CAMPOS = [
   'moedaGrupo',
   'total',
   'informado',
+  'partes',
 ] as const;
+
+const ehObjeto = (bruto: unknown): bruto is Record<string, unknown> =>
+  typeof bruto === 'object' && bruto !== null && !Array.isArray(bruto);
+
+/** Uma parte para cada um em `pessoas`, e nada além disso, somando `total`. */
+function partesValem(
+  partes: Record<string, unknown>,
+  pessoas: string[],
+  total: number,
+): partes is Record<string, number> {
+  const valores = Object.values(partes);
+  return (
+    valores.length === pessoas.length &&
+    pessoas.every((p) => Object.hasOwn(partes, p)) &&
+    valores.every((v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= VALOR_MAX) &&
+    (valores as number[]).reduce((soma, v) => soma + v, 0) === total
+  );
+}
 
 /** Lançar leva o `id`; corrigir, a `rev` que a pessoa viu. */
 async function lerPedido<Chave extends 'id' | 'rev', Valor>(
@@ -81,6 +102,7 @@ async function lerPedido<Chave extends 'id' | 'rev', Valor>(
   if (!corpo) return 'corpo_invalido';
   const valorDaChave = corpo[chave];
   const { dia, moeda, valor, pagador, pessoas, total, informado } = corpo;
+  const partes: unknown = corpo.partes;
   const moedaGrupo: unknown = corpo.moedaGrupo ?? null;
   if (!ehValor(valorDaChave) || !ehMoeda(moeda) || !idAceito(pagador)) return 'corpo_invalido';
   if (moedaGrupo !== null && !ehMoeda(moedaGrupo)) return 'corpo_invalido';
@@ -94,11 +116,13 @@ async function lerPedido<Chave extends 'id' | 'rev', Valor>(
   if (pessoas.length === 0) return 'sem_pessoas';
   if (pagador !== userId && !pessoas.includes(userId)) return 'voce_nao_esta_no_gasto';
   // Só o gasto de uma pessoa só não precisa dizer em que moeda o grupo divide.
-  if (moedaGrupo === null && !soDeQuemPagou(pagador, pessoas)) return 'corpo_invalido';
-  return {
-    chave: valorDaChave,
-    pedido: { descricao: descricao.nome, dia, moeda, valor, pagador, pessoas, moedaGrupo, total, informado },
-  };
+  const soDele = soDeQuemPagou(pagador, pessoas);
+  if (moedaGrupo === null && !soDele) return 'corpo_invalido';
+  const pedido = { descricao: descricao.nome, dia, moeda, valor, pagador, pessoas, moedaGrupo, total, informado };
+  if (partes === undefined || partes === null) return { chave: valorDaChave, pedido: { ...pedido, partes } };
+  if (soDele || !ehObjeto(partes)) return 'corpo_invalido';
+  if (!partesValem(partes, pessoas, total)) return 'partes_invalidas';
+  return { chave: valorDaChave, pedido: { ...pedido, partes } };
 }
 
 async function lerNovoAcerto(req: Request): Promise<NovoAcerto | 'corpo_invalido' | 'valor_invalido'> {

@@ -498,6 +498,11 @@ export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moe
   total: number;
   /** O total foi digitado. */
   informado: boolean;
+  /**
+   * Por valores: quanto cabe a cada um, como a tela mostrou, somando `total`. Por igual, não vai; null só ao corrigir um
+   * gasto que era por valores.
+   */
+  partes?: Record<string, number> | null;
 }
 
 /** Como lançar, com a `rev` do gasto que a pessoa viu. */

@@ -1,5 +1,9 @@
 // O que a tela de Gastos mostra (F05): ler e escrever valores, agrupar por dia e dizer quem vê.
 import {
+  ehPorIgual,
+  mesmasPartes,
+  partesDe,
+  repartir,
   saldosPorPar,
   soDeQuemPagou,
   VALOR_MAX,
@@ -106,7 +110,53 @@ export const mesmoGasto = (g: Gasto, novo: Omit<NovoGasto, 'id'>): boolean =>
   g.total === novo.total &&
   g.informado === novo.informado &&
   (novo.moedaGrupo === null || g.moedaTotal === novo.moedaGrupo) &&
-  Object.keys(g.partes).sort().join() === [...novo.pessoas].sort().join();
+  mesmasPartes(g.partes, partesDe(novo, g.id));
+
+/** O gasto gravado foi dividido por valores? */
+export const ehPorValores = (g: Pick<Gasto, 'id' | 'total' | 'partes'>): boolean =>
+  !ehPorIgual(g.total, g.partes, g.id);
+
+/** O que os valores digitados dão, ou por que ainda não fecham. */
+export type Divisao =
+  /** Em centavos, na moeda do total. `resto`: quem estava em branco. */
+  | { partes: Record<string, number>; resto: string[] }
+  /** Na moeda paga. */
+  | { falta: number }
+  | { passa: number }
+  | { problema: 'todos_em_branco' | 'sem_resto' };
+
+/**
+ * Divide `total` conforme os valores digitados, que são na moeda paga, como `valor`; quem está em branco (null) divide o
+ * resto por igual. Uma repartição só, com o resto como peso: arredondar o resto antes de converter daria mais de 1 centavo
+ * de diferença entre quem está em branco.
+ */
+export function dividirPorValores(
+  valor: number,
+  total: number,
+  digitados: Record<string, number | null>,
+  idDoGasto: string,
+): Divisao {
+  const pessoas = Object.keys(digitados);
+  const resto = pessoas.filter((p) => digitados[p] === null);
+  if (resto.length === pessoas.length) return { problema: 'todos_em_branco' };
+  const sobra = valor - pessoas.reduce((soma, p) => soma + (digitados[p] ?? 0), 0);
+  if (sobra < 0) return { passa: -sobra };
+  if (resto.length === 0 && sobra > 0) return { falta: sobra };
+  // Não dá 1 centavo para cada um em branco.
+  if (sobra < resto.length) return { problema: 'sem_resto' };
+  const pesos = pessoas.map((p) => {
+    const digitado = digitados[p];
+    return digitado == null ? sobra : digitado * (resto.length || 1);
+  });
+  return { partes: repartir(total, pessoas, pesos, idDoGasto), resto };
+}
+
+/** Aumenta os valores digitados na mesma proporção, até somarem `valor`: é como o serviço da conta se divide. */
+export const completarNaProporcao = (
+  valor: number,
+  digitados: Record<string, number>,
+  idDoGasto: string,
+): Record<string, number> => repartir(valor, Object.keys(digitados), Object.values(digitados), idDoGasto);
 
 type QuemEsta = Pick<Gasto, 'pagador' | 'partes'>;
 
@@ -152,12 +202,25 @@ export const editouSemMudar = ({ acao, antes, depois }: VersaoDoGasto): boolean 
 
 type CampoDoHistorico = keyof typeof t.historico.campos;
 
-/** O que uma mudança trocou, na ordem da tela. Sem um dos lados, só o valor e a parte de `eu` do outro. */
+/** "Ana £12,00", para cada um da divisão. */
+export const partesComNomes = (
+  { partes, moedaTotal }: Pick<Gasto, 'partes' | 'moedaTotal'>,
+  nomeDe: (id: string) => string,
+): string[] =>
+  Object.keys(partes)
+    .sort()
+    .map((id) => t.nomeEParte(nomeDe(id), dinheiro(partes[id]!, moedaTotal)));
+
+/**
+ * O que uma mudança trocou, na ordem da tela. Sem um dos lados, só o valor e a parte de `eu` do outro. Se um dos lados é
+ * dividido por valores, a divisão diz a parte de cada um; por igual, só os nomes.
+ */
 export function oQueMudou(
   antes: DadosDoGasto | null,
   depois: DadosDoGasto | null,
   eu: string,
   nomeDe: (id: string) => string,
+  idDoGasto: string,
 ): { campo: CampoDoHistorico; texto: string }[] {
   const h = t.historico;
   const valor = (g: DadosDoGasto) => dinheiro(g.valor, g.moeda);
@@ -171,13 +234,14 @@ export function oQueMudou(
       { campo: 'parte', texto: parte(so) },
     ];
   }
+  const porValores = [antes, depois].some((g) => ehPorValores({ ...g, id: idDoGasto }));
   const campos: [CampoDoHistorico, (g: DadosDoGasto) => string][] = [
     ['descricao', (g) => g.descricao],
     ['valor', valor],
     ['convertido', (g) => convertido(g) ?? h.semConversao],
     ['dia', (g) => formatarData(g.dia)],
     ['pagador', (g) => nomeDe(g.pagador)],
-    ['divisao', (g) => Object.keys(g.partes).sort().map(nomeDe).join(', ')],
+    ['divisao', (g) => (porValores ? partesComNomes(g, nomeDe) : Object.keys(g.partes).sort().map(nomeDe)).join(', ')],
     ['parte', parte],
   ];
   return campos
@@ -206,19 +270,22 @@ export const comAcerto = (lista: GastosDaViagem, novo: Acerto): GastosDaViagem =
 
 // ---- Quem deve a quem ----
 
-/** O nome de alguém da lista, dizendo se já saiu da viagem. */
+/**
+ * O nome de alguém da lista, dizendo se já saiu da viagem. O servidor manda também quem já saiu: quem não está nela entrou
+ * na viagem depois da última leitura.
+ */
 export function nomeNaLista(pessoas: GastosDaViagem['pessoas'], id: string): string {
   const pessoa = pessoas.find((p) => p.id === id);
-  if (!pessoa) return textos.convites.exMembro;
+  if (!pessoa) return t.form.semNome;
   return pessoa.ativo ? pessoa.nome : textos.reservas.exMembro(pessoa.nome);
 }
 
-/** Quem tem contas abertas com `eu`, na ordem de `pessoas`. `saldo` positivo: a pessoa deve a `eu`. */
+/** Quem tem contas abertas com `eu`, na ordem de `pessoas`; quem falta nela, no fim. `saldo` positivo: a pessoa deve a `eu`. */
 export function paresAbertos(lista: GastosDaViagem, eu: string): { id: string; nome: string; saldo: number }[] {
   const saldos = saldosPorPar(eu, lista.gastos, lista.acertos);
-  return lista.pessoas
-    .filter((p) => Object.hasOwn(saldos, p.id))
-    .map((p) => ({ id: p.id, nome: nomeNaLista(lista.pessoas, p.id), saldo: saldos[p.id]! }));
+  return [...new Set([...lista.pessoas.map((p) => p.id), ...Object.keys(saldos)])]
+    .filter((id) => Object.hasOwn(saldos, id))
+    .map((id) => ({ id, nome: nomeNaLista(lista.pessoas, id), saldo: saldos[id]! }));
 }
 
 /** "Você deve £20,00 a Ana", "Ana deve £20,00 a você" ou "Tudo certo com Ana". */
