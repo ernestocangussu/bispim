@@ -105,6 +105,34 @@ export class Capas {
   envios: EnvioSim[] = [];
   /** Como a versão antiga do servidor: a viagem vem sem o campo `capa`. */
   antigo = false;
+  /** Enquanto houver, o `PUT` já aceito (sessão conferida) espera por ela antes de gravar e responder. */
+  private comporta: Promise<void> | null = null;
+
+  /**
+   * Segura os `PUT` depois de o servidor conferir a sessão, até `liberar()`. Com `m.segurar`, a sessão seria conferida só
+   * ao liberar, e o pedido de quem trocou de conta no meio receberia 409, e não 200.
+   */
+  segurarAceito(): () => void {
+    let abrir!: () => void;
+    this.comporta = new Promise<void>((ok) => (abrir = ok));
+    return () => {
+      this.comporta = null;
+      abrir();
+    };
+  }
+  /** Espera a comporta e responde como quem enviou. `null` se não há comporta. */
+  async responderAceito(m: MundoF10, metodo: string, caminho: string): Promise<Resp | null> {
+    if (!this.comporta) return null;
+    const quem = m.eu;
+    await this.comporta;
+    const agora = m.eu;
+    m.eu = quem;
+    try {
+      return this.responder(m, metodo, caminho, null) ?? null;
+    } finally {
+      m.eu = agora;
+    }
+  }
 
   /** Capa pronta no servidor, com uma cor por tema. */
   por(v: ViagemSim, o: Partial<CapaSim & Record<Tema, Buffer>> = {}): CapaSim {
@@ -194,7 +222,12 @@ export async function comCapas(page: Page, m: MundoF10, preparo?: (c: Capas) => 
   };
   m.tratar = async (rota) => {
     const req = rota.request();
-    if (SALVAR.test(`${req.method()} ${new URL(req.url()).pathname}`)) c.envios.push(await lerFormulario(page));
+    const { pathname } = new URL(req.url());
+    if (SALVAR.test(`${req.method()} ${pathname}`)) {
+      c.envios.push(await lerFormulario(page));
+      const r = await c.responderAceito(m, req.method(), pathname);
+      if (r) return rota.fulfill({ status: r.status, json: r.json });
+    }
     await tratar(rota);
   };
   return c;
@@ -364,3 +397,16 @@ export async function mostraCapa(page: Page, id: string, tema?: Tema): Promise<v
     })
     .toBe(true);
 }
+
+/** O endereço de memória da imagem ainda abre. */
+export const naMemoria = (page: Page, src: string) =>
+  page.evaluate(
+    (src) =>
+      new Promise<boolean>((ok) => {
+        const i = new Image();
+        i.onload = () => ok(true);
+        i.onerror = () => ok(false);
+        i.src = src;
+      }),
+    src,
+  );

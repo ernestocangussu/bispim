@@ -616,6 +616,46 @@ describe('M9 e M17: remover e apagar os arquivos', () => {
     expect(await novasNoKV(antes)).toEqual([]);
     expect(await env.DB.prepare('SELECT 1 FROM capa WHERE viagem_id = ?').bind(viagem).first()).toBeNull();
   });
+
+  it('M17: ao trocar, o KV falha ao apagar os dois arquivos antigos: 200, a capa nova vale inteira, e a falha vai para o log', async () => {
+    const ditos: string[] = [];
+    for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const)
+      vi.spyOn(console, m).mockImplementation((...a: unknown[]) => void ditos.push(a.map(String).join(' ')));
+    const antes = await chavesKV();
+    const { criador, viagem, capa } = await comCapa();
+    const segunda = id();
+    exigir(await por(criador, viagem, segunda, envio(capa)), 200);
+    const velhos = await novasNoKV(antes);
+    expect(velhos).toHaveLength(2);
+    expect(ditos, 'controle: a troca sem falha não vai para o log').toEqual([]);
+
+    const tentados: string[] = [];
+    let rejeitados = 0;
+    const kv = {
+      ...kvCom({}),
+      delete: async (k: string) => {
+        tentados.push(k);
+        await Promise.resolve();
+        rejeitados++;
+        throw new Error('KV delete() falhou (simulado)');
+      },
+    } as unknown as KVNamespace;
+    criador.enviar = viaApp(envCom(kv, { ...LIVRE, ANEXOS: kv }));
+    const [nova, e] = [id(), envio(segunda)];
+    const r = await por(criador, viagem, nova, e);
+    exigir(r, 200);
+    expect(r.json).toEqual({ ok: true });
+    // A exclusão pode terminar depois da resposta.
+    await vi.waitFor(() => expect([...new Set(tentados)].sort()).toEqual([...velhos].sort()));
+    await vi.waitFor(() => expect(rejeitados, 'a exclusão rejeitou').toBe(tentados.length));
+    await vi.waitFor(() => expect(ditos.length, 'a falha está no log').toBeGreaterThan(0));
+
+    criador.enviar = viaApp(LIVRE);
+    expect(await chavesKV(), 'os antigos continuam lá: a falha foi de verdade').toEqual(expect.arrayContaining(velhos));
+    expect(await capaDe(criador, viagem)).toEqual({ id: nova, ...DADOS });
+    await temImagens(criador, viagem, nova, e);
+    exigir(await imagem(criador, viagem, segunda, 'claro'), 404, 'nao_encontrado', 'a capa antiga');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

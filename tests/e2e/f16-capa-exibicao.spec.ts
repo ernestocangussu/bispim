@@ -6,6 +6,7 @@ import {
   imagemDe,
   imagemTela,
   mostraCapa,
+  naMemoria,
   VIAGEM,
   vigiarCapa,
   type Capas,
@@ -39,18 +40,6 @@ async function legivel(page: Page) {
   expect(ms.length).toBeGreaterThanOrEqual(2);
   expect(ms.filter((x) => x.ratio < 4.5)).toEqual([]);
 }
-/** O endereço de memória da imagem ainda abre. */
-const naMemoria = (page: Page, src: string) =>
-  page.evaluate(
-    (src) =>
-      new Promise<boolean>((ok) => {
-        const i = new Image();
-        i.onload = () => ok(true);
-        i.onerror = () => ok(false);
-        i.src = src;
-      }),
-    src,
-  );
 
 // ---------------------------------------------------------------------------------------------------------------------
 test('M5: outro membro vê a capa nova ao reler, a troca e a volta à praia', async ({ page }) => {

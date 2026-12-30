@@ -7,10 +7,12 @@ import {
   capaTela,
   dialogo,
   escolherCidade,
+  IMAGEM,
   imagemTela,
   lerImagem,
   mapaPronto,
   mostraCapa,
+  naMemoria,
   pareceNoite,
   pareceTerracota,
   REMOVER,
@@ -19,6 +21,7 @@ import {
   webpLiso,
 } from './f16-capa-apoio';
 import { painel, SEM_REDE } from './f14-tela-apoio';
+import { irEVoltar } from './f16-apoio';
 import { GERAL } from './f16-geral-apoio';
 import { abrirOpcoes, esperarLeitura, fecharCamada } from './f16-navegar';
 import { expect, test } from './helpers';
@@ -33,6 +36,9 @@ test.beforeEach(({ page: _ }, info) => {
 });
 
 const alerta = (page: Page) => dialogo(page).getByRole('alert').filter({ visible: true });
+/** A mensagem de que a capa mudou em outra tela. */
+const mudouEmOutraTela = (page: Page) =>
+  page.getByText(/capa.*(mudou|trocad|mudad)|(mudou|trocou).*capa/i).filter({ visible: true });
 const largura = async (page: Page) =>
   parseFloat(
     (
@@ -205,6 +211,37 @@ test('M3: arrastar e as setas do teclado movem o mapa, e o que se vê é o que s
   expect(c.envios[1]!.dados.larguraKm).toBe(13);
 });
 
+test('M3: com o computador ocupado e o mouse rápido, o mapa anda tudo o que o mouse andou', async ({ page }) => {
+  const { c } = await abrirComCapa(page);
+  await abrirDialogo(page);
+  await escolherCidade(page);
+  const caixa = (await botao(page, 'previa-capa').boundingBox())!;
+  const [SALTO, SALTOS] = [10, 30];
+  const [x, y] = [caixa.x + caixa.width / 2 - (SALTO * SALTOS) / 2, caixa.y + caixa.height / 2];
+  const cdp = await page.context().newCDPSession(page);
+  await page.mouse.move(x, y);
+  // Lento, vários movimentos caem no mesmo quadro. São 30 saltos, e não 10: num arraste curto, às vezes nenhum se perdia.
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  const enviados = [page.mouse.down()];
+  for (let i = 1; i <= SALTOS; i++) {
+    enviados.push(page.mouse.move(x + SALTO * i, y));
+    await new Promise((ok) => setTimeout(ok, 8)); // o ritmo de um mouse de 125 Hz, sem esperar a página
+  }
+  await Promise.all(enviados); // a página recebeu todos
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await page.waitForTimeout(300); // parado antes de soltar: sem embalo
+  await page.mouse.up();
+  await mapaPronto(page);
+  await botao(page, 'salvar-capa').click();
+  await salvou(page, () => c.da('v1')?.id);
+  const { lat, lng } = c.envios[0]!.dados;
+  const oeste = (-45.25 - lng) * 111.32 * Math.cos((12.5 * Math.PI) / 180);
+  const andou = oeste / (13 / caixa.width);
+  // 3 px de folga: menos que um salto, para um só movimento perdido já reprovar. Sem pressa, a conta dá 300,2.
+  expect(Math.abs(andou - SALTO * SALTOS), `o mouse andou 300 px, e o mapa, ${andou.toFixed(1)}`).toBeLessThan(3);
+  expect(lat, 'só para o lado').toBeCloseTo(12.5, 4);
+});
+
 test('M4: salvar antes de a prévia terminar salva o enquadramento certo, com o mapa inteiro', async ({ page }) => {
   const { c, mapa } = await abrirComCapa(page);
   await abrirDialogo(page);
@@ -341,6 +378,46 @@ test('M9: "Voltar à foto padrão" só com capa, e pede confirmação; a praia v
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+test('M8: a conta é trocada em outra aba com o PUT a caminho: a resposta atrasada não devolve a imagem à memória', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __imagens: string[] };
+    w.__imagens = [];
+    const criar = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (o) => {
+      const src = criar(o);
+      if (o instanceof Blob && o.type.startsWith('image/')) w.__imagens.push(src);
+      return src;
+    };
+  });
+  const { m, c } = await abrirComCapa(page);
+  await abrirDialogo(page);
+  await escolherCidade(page);
+  // O app relê ao voltar depois de um minuto. O minuto passa antes de salvar: com o PUT a caminho, ele estouraria o prazo
+  // do pedido, e a resposta nunca chegaria.
+  await page.clock.fastForward(61_000);
+  const responder = c.segurarAceito();
+  await botao(page, 'salvar-capa').click();
+  await expect.poll(() => c.envios.length).toBe(1);
+  await irEVoltar(page, () => Promise.resolve(m.entrarComo(m.pessoas.get('bia')!)));
+  await expect(page.getByTestId('status')).toHaveText('Conectado como Bia');
+  await esperarLeitura(page);
+  await expect(imagemTela(page)).toHaveAttribute('data-capa', 'praia');
+  const resposta = page.waitForResponse((r) => r.request().method() === 'PUT');
+  responder();
+  expect((await resposta).status(), 'a resposta atrasada chegou').toBe(200);
+  await page.waitForTimeout(500);
+  expect(m.contarEnviados(IMAGEM), 'a Bia ainda não baixou nada').toBe(0);
+  const imagens = await page.evaluate(() => (window as unknown as { __imagens: string[] }).__imagens);
+  const vivas = await Promise.all(imagens.map((src) => naMemoria(page, src)));
+  expect.soft(vivas.filter(Boolean), 'imagens da Ana na memória, com a Bia conectada').toHaveLength(0);
+  // A Bia relê e vê a capa nova: a imagem tem de vir do servidor, com a sessão dela.
+  await irEVoltar(page, () => page.clock.fastForward(61_000));
+  await mostraCapa(page, c.da('v1')!.id);
+  expect(await m.contarEnviadosDepois(IMAGEM), 'a Bia baixa a dela').toBe(1);
+});
+
 test('M12: a capa mudou enquanto o diálogo estava aberto: a tela relê, mostra a atual e diz que mudou', async ({
   page,
 }) => {
@@ -350,9 +427,7 @@ test('M12: a capa mudou enquanto o diálogo estava aberto: a tela relê, mostra 
   const { id } = c.por(v);
   await botao(page, 'salvar-capa').click();
   await mostraCapa(page, id);
-  await expect(
-    page.getByText(/capa.*(mudou|trocad|mudad)|(mudou|trocou).*capa/i).filter({ visible: true }),
-  ).toBeVisible();
+  await expect(mudouEmOutraTela(page)).toBeVisible();
   expect(await m.contarEnviadosDepois(SALVAR), 'não insiste sozinho').toBe(1);
   expect(c.da('v1')!.id).toBe(id);
 });
@@ -368,9 +443,8 @@ test('M13: a resposta do PUT se perde, mas a capa foi salva: segue como sucesso'
   expect(await m.contarEnviadosDepois(SALVAR)).toBe(1);
 });
 
-test('M13: a resposta se perde e a releitura também falha: a mensagem fica no diálogo; ao salvar de novo, a tela mostra a capa do servidor', async ({
-  page,
-}) => {
+/** Salva; o servidor grava, mas a resposta e a releitura se perdem. Depois, a rede volta. */
+async function salvarSemSaber(page: Page) {
   const { m, c } = await abrirComCapa(page);
   await abrirDialogo(page);
   await escolherCidade(page);
@@ -380,11 +454,38 @@ test('M13: a resposta se perde e a releitura também falha: a mensagem fica no d
   await expect(alerta(page)).toBeVisible();
   await expect(alerta(page)).not.toHaveText('');
   await expect(imagemTela(page)).toHaveAttribute('data-capa', 'praia');
+  expect(c.da('v1'), 'o servidor gravou').toMatchObject({ larguraKm: 13 });
+  expect(await largura(page), 'o enquadramento fica').toBe(13);
   m.religar();
   await mapaPronto(page);
+  return { m, c };
+}
+
+test('M13 e M12: a resposta se perde e a releitura também falha: a mensagem fica no diálogo; salvar de novo, sem mexer, segue como sucesso', async ({
+  page,
+}) => {
+  const { c } = await salvarSemSaber(page);
   await botao(page, 'salvar-capa').click();
-  // Vale tanto repetir o mesmo id (200) quanto receber 409 e reler: o que não pode é a tela ficar diferente do servidor.
   await salvou(page, () => c.da('v1')?.id);
+  await page.waitForTimeout(300); // tempo de um aviso aparecer
+  await expect(mudouEmOutraTela(page), 'a capa é a dela').toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0);
+  const { cidade, lat, lng, larguraKm } = c.envios[0]!.dados;
+  expect(c.da('v1')).toMatchObject({ cidade, lat, lng, larguraKm });
+});
+
+test('M13 e M12: a resposta se perde e a releitura também falha; com outro enquadramento, salvar de novo grava o novo', async ({
+  page,
+}) => {
+  const { c } = await salvarSemSaber(page);
+  await botao(page, 'aproximar').click();
+  await botao(page, 'aproximar').click();
+  const km = await largura(page);
+  expect(km).toBeLessThan(13);
+  await mapaPronto(page);
+  await botao(page, 'salvar-capa').click();
+  await salvou(page, () => c.da('v1')?.id);
+  expect(c.da('v1')!.larguraKm, 'a capa que vale é a do enquadramento novo').toBeCloseTo(km, 0);
 });
 
 for (const [nome, resp] of [
