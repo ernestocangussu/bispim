@@ -102,15 +102,19 @@ export function useVivo() {
   return vivo;
 }
 
-/** Hook que diz se a tela tem `minima` px ou mais de largura. */
-function larguraMinima(minima: number) {
-  const consulta = window.matchMedia(`(min-width: ${minima}px)`);
+/** Hook que diz se a condição do CSS vale agora. */
+function condicao(css: string) {
+  const consulta = window.matchMedia(css);
   const assinar = (f: () => void) => {
     consulta.addEventListener('change', f);
     return () => consulta.removeEventListener('change', f);
   };
   return () => useSyncExternalStore(assinar, () => consulta.matches);
 }
+const larguraMinima = (minima: number) => condicao(`(min-width: ${minima}px)`);
+
+/** O aparelho está no modo escuro. */
+export const useEscuro = condicao('(prefers-color-scheme: dark)');
 
 /** 900 px ou mais: a barra lateral do computador cabe ao lado da tela. */
 export const useLargo = larguraMinima(900);

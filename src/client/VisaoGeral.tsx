@@ -28,6 +28,7 @@ const ICONES_POR_DIA = 2;
 interface Props {
   viagem: Viagem;
   usuarioId: string;
+  aoSumirCapa: () => void;
   /** O nome da viagem, sobre a capa. */
   titulo: RefObject<HTMLHeadingElement | null>;
   /** O botão das opções da viagem. */
@@ -239,7 +240,13 @@ export function VisaoGeral(props: Props) {
         {props.opcoes}
       </div>
       <div className="geral-grade">
-        <CapaNoComputador viagem={v} titulo={titulo} larga={lateral === null} />
+        <CapaNoComputador
+          conta={props.usuarioId}
+          viagem={v}
+          titulo={titulo}
+          aoSumirCapa={props.aoSumirCapa}
+          larga={lateral === null}
+        />
         {lateral}
 
         {listas && partes.some((p) => p.desatualizada) && (

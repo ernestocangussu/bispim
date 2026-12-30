@@ -107,6 +107,8 @@ interface CamadaProps {
   testid: string;
   /** Uma ação desta camada está em curso: nada a fecha. */
   travada?: boolean;
+  /** Folha mais larga no computador. */
+  larga?: boolean;
   /** Tocar fora também pede para fechar. */
   foraFecha?: boolean;
   /** Menu: `data-testid` do botão que o abriu; ele aparece logo abaixo. */
@@ -141,6 +143,7 @@ export function Camada({
   titulo,
   testid,
   travada = false,
+  larga = false,
   foraFecha = true,
   ancora,
   noEndereco = false,
@@ -232,7 +235,7 @@ export function Camada({
       aria-labelledby={`${id}-titulo`}
       aria-describedby={descricao}
       data-testid={testid}
-      className={`camada ${tipo}${alca ? ' com-alca' : ''}`}
+      className={`camada ${tipo}${alca ? ' com-alca' : ''}${larga ? ' folha-larga' : ''}`}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented) return;
         e.preventDefault();

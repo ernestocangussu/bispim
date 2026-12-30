@@ -486,5 +486,22 @@ export const acerto = sqliteTable(
   (t) => [index('acerto_viagem_id_idx').on(t.viagemId)],
 );
 
+// Capa da viagem com o mapa de uma cidade (F16, PR 4b), já desenhado: uma imagem por tema, no KV dos anexos. Sem linha, a
+// viagem mostra a foto padrão.
+export const capa = sqliteTable('capa', {
+  viagemId: text('viagem_id')
+    .primaryKey()
+    .references(() => viagem.id, { onDelete: 'cascade' }),
+  id: text('id').notNull().unique(), // UUID criado no navegador: outro a cada troca
+  cidade: text('cidade').notNull(),
+  // O enquadramento, para reabrir o mapa como estava.
+  lat: real('lat').notNull(),
+  lng: real('lng').notNull(),
+  larguraKm: real('largura_km').notNull(),
+  chaveClaro: text('chave_claro').notNull().unique(),
+  chaveEscuro: text('chave_escuro').notNull().unique(),
+  criadoEm: integer('criado_em').notNull(),
+});
+
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

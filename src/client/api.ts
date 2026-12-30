@@ -1,6 +1,7 @@
 // Chamadas à API de viagens, convites e pessoas (F14). Os erros chegam como `{"erro": codigo}`.
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
+import type { Cidade, DadosDaCapa, Enquadramento, TemaDaCapa } from '../shared/capa';
 import { ErroConta } from './conta';
 import type { Acerto, Gasto, GastoTirado, Moeda, Taxas, VersaoDoGasto } from '../shared/gasto';
 import type { TipoLugar } from '../shared/ponto-osm';
@@ -24,6 +25,12 @@ export interface Membro {
   papel: Papel;
 }
 
+/** Capa com o mapa de uma cidade (F16, PR 4b). As imagens vêm de `baixarCapa`. */
+export interface CapaDaViagem extends Enquadramento {
+  id: string;
+  cidade: string;
+}
+
 export interface Viagem {
   id: string;
   nome: string;
@@ -33,6 +40,8 @@ export interface Viagem {
   membrosConvidam: boolean;
   podeConvidar: boolean;
   membros: Membro[];
+  /** null: a foto padrão. Opcional: logo depois de uma publicação, a viagem pode vir de um servidor sem ela. */
+  capa?: CapaDaViagem | null;
 }
 
 export interface ConvitePendente {
@@ -209,7 +218,9 @@ async function pedir<T>(
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
   const cabecalhos: Record<string, string> = {};
-  if (corpo !== undefined) cabecalhos['content-type'] = 'application/json';
+  // O navegador põe o do formulário, com a divisa das partes.
+  const formulario = corpo instanceof FormData;
+  if (corpo !== undefined && !formulario) cabecalhos['content-type'] = 'application/json';
   if (conta !== null) cabecalhos['x-conta'] = conta;
   const leitura = metodo === 'GET';
   let resposta: Response;
@@ -219,7 +230,7 @@ async function pedir<T>(
       credentials: 'same-origin',
       cache: 'no-store',
       headers: cabecalhos,
-      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      body: corpo === undefined || formulario ? corpo : JSON.stringify(corpo),
       signal: limiteMs === undefined ? undefined : AbortSignal.timeout(limiteMs),
     });
   } catch {
@@ -253,6 +264,46 @@ export const cancelarConvite = (conta: string, id: string, conviteId: string) =>
   pedir<void>(conta, 'DELETE', `${rota(id)}/convites/${encodeURIComponent(conviteId)}`);
 export const cancelarTodosConvites = (conta: string, id: string) =>
   pedir<void>(conta, 'DELETE', `${rota(id)}/convites`);
+
+// ---- Capa com o mapa (F16, PR 4b) ----
+
+/** Quanto a tela espera pela busca e pelas imagens. Num envio, depois disso, vale a resposta perdida. */
+const ESPERA_DA_BUSCA_MS = 10_000;
+const ESPERA_DO_ENVIO_MS = 30_000;
+
+const rotaCapa = (id: string, capaId: string) => `${rota(id)}/capa/${encodeURIComponent(capaId)}`;
+
+/** Não grava nada: sem resposta, basta tentar de novo. */
+export async function buscarCidades(conta: string, id: string, texto: string): Promise<Cidade[]> {
+  try {
+    const corpo = { texto };
+    return (await pedir<{ cidades: Cidade[] }>(conta, 'POST', `${rota(id)}/capa/cidades`, corpo, ESPERA_DA_BUSCA_MS))
+      .cidades;
+  } catch (e) {
+    throw e instanceof ErroRespostaPerdida ? new ErroSemConexao() : e;
+  }
+}
+
+/** `dados.anterior`: a capa que a pessoa viu; se a de agora é outra, 409 `capa_mudou`. Repetir o `capaId` não muda nada. */
+export function gravarCapa(
+  conta: string,
+  id: string,
+  capaId: string,
+  dados: DadosDaCapa,
+  imagens: Record<TemaDaCapa, Blob>,
+) {
+  const corpo = new FormData();
+  corpo.set('dados', JSON.stringify(dados));
+  corpo.set('claro', imagens.claro, 'claro.webp');
+  corpo.set('escuro', imagens.escuro, 'escuro.webp');
+  return pedir<{ ok: true }>(conta, 'PUT', rotaCapa(id, capaId), corpo, ESPERA_DO_ENVIO_MS);
+}
+
+export const tirarCapa = (conta: string, id: string, capaId: string) =>
+  pedir<void>(conta, 'DELETE', rotaCapa(id, capaId));
+
+export const baixarCapa = (conta: string, id: string, capaId: string, tema: TemaDaCapa) =>
+  baixar(conta, `${rotaCapa(id, capaId)}/${tema}`, ESPERA_DO_ENVIO_MS);
 
 /** Remover outra pessoa, ou sair (o próprio id). */
 export const removerMembro = (conta: string, id: string, userId: string) =>
@@ -580,15 +631,19 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
  * Baixa o arquivo por `fetch`, com o `X-Conta` (abrir a URL direto não leva o cabeçalho). O 503
  * `anexo_indisponivel` chega como ErroApi com esse código: a tela escolhe o texto pelo número de tentativas.
  */
-export async function baixarAnexo(conta: string, id: string, reservaId: string, anexoId: string): Promise<Blob> {
+export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
+  baixar(conta, rotaAnexo(id, reservaId, anexoId));
+
+async function baixar(conta: string, caminho: string, limiteMs?: number): Promise<Blob> {
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
   let resposta: Response;
   try {
-    resposta = await fetch(rotaAnexo(id, reservaId, anexoId), {
+    resposta = await fetch(caminho, {
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { 'x-conta': conta },
+      signal: limiteMs === undefined ? undefined : AbortSignal.timeout(limiteMs),
     });
   } catch {
     throw new ErroSemConexao();

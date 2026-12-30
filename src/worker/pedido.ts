@@ -100,6 +100,10 @@ function soCampos<Campo extends string>(corpo: Record<string, unknown> | null, c
 const ID_MAX = 64;
 export const idAceito = (id: unknown): id is string => typeof id === 'string' && id !== '' && id.length <= ID_MAX;
 
+/** Id criado no aparelho. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const ehUuid = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
+
 /** Texto do único campo esperado no corpo, talvez vazio; null se o corpo não for só isso. */
 export async function lerTexto(req: Request, campo: string): Promise<string | null> {
   const valor = (await lerCampos(req, [campo]))?.[campo];

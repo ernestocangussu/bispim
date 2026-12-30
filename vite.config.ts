@@ -97,6 +97,8 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: teste ? '../../dist/client-teste' : '../../dist/client',
       emptyOutDir: true,
+      // Os avisos de licença (`@license`) vão junto do código que copiou deles.
+      rolldownOptions: { output: { comments: { legal: true } } },
     },
     server: {
       // `npm run dev:client` (opcional) usa a API do `wrangler dev`.
