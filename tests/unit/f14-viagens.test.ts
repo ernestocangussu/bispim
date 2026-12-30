@@ -538,10 +538,14 @@ describe('Convite: criar, consultar e aceitar', () => {
 
   it('Interface: /api/convites/* tem limite de 30 por minuto por IP', async () => {
     const a = new Aparelho();
+    // Fora da faixa de `ip()` (10.x.x.x): nenhum outro teste gasta a cota deste IP.
+    a.ip = '192.0.2.1';
     // 61 pedidos: mesmo com a virada do minuto no meio, uma das janelas passa de 30.
     const rs = await Promise.all(
       Array.from({ length: 61 }, () => a.pedir('POST', '/api/convites/consultar', { token: tokenAleatorio() })),
     );
+    const fora = rs.filter((r) => r.status !== 404 && r.status !== 429).map((r) => `${r.status} ${r.texto}`);
+    expect(fora, `respostas fora de 404 e 429: ${fora.join(' | ')}`).toEqual([]);
     const barrados = rs.filter((r) => r.status === 429);
     expect(barrados.length).toBeGreaterThan(0);
     expect(barrados[0]!.json).toEqual({ erro: 'muitas_tentativas' });
