@@ -529,12 +529,6 @@ test('G59: quem saiu da viagem fica com o valor à vista; digitar ou trocar o mo
 test.describe('G59: na edição', () => {
   for (const [nome, tirar, resto, pedido] of [
     [
-      'a caixa dele',
-      (page: Page) => tirarQuemSaiu(page, 'caio'),
-      { ana: '£11,00', bia: '£19,00' },
-      { pessoas: ['ana', 'bia'], partes: { ana: 1100, bia: 1900 } },
-    ],
-    [
       'a caixa de outra pessoa',
       (page: Page) => campo(page, 'pessoa-duda').check(),
       { ana: '£11,00', bia: '£9,50', duda: '£9,50' },
@@ -583,7 +577,7 @@ test.describe('G59: na edição', () => {
       expect(enviados[0]).toMatchObject({ rev: 1, valor: 3000, total: 3000, ...pedido });
     });
 
-  test('G59 e G28, edição: o Caio já estava no gasto e sai: nada trava, e a parte dele não é redistribuída', async ({
+  test('G59 e G28, edição: o Caio já estava no gasto e sai: nada trava, a parte dele não é redistribuída e continua editável', async ({
     page,
   }) => {
     const { m, v } = await abrirGastos(page, {
@@ -599,9 +593,11 @@ test.describe('G59: na edição', () => {
     await expect(campo(page, 'pessoa-caio')).toBeChecked();
     await expect(digitado(page, 'caio')).toHaveValue('12,00');
     await partesNaTela(page, { ana: '£11,00', bia: '£7,00', caio: '£12,00' });
+    await digitar(page, { caio: '13' });
+    await partesNaTela(page, { ana: '£11,00', bia: '£6,00', caio: '£13,00' });
     await salvar(page).click();
     await semCamada(page);
-    expect(corpos(m, EDITAR_GASTO)).toMatchObject([{ rev: 1, partes: { ana: 1100, bia: 700, caio: 1200 } }]);
+    expect(corpos(m, EDITAR_GASTO)).toMatchObject([{ rev: 1, partes: { ana: 1100, bia: 600, caio: 1300 } }]);
   });
 });
 

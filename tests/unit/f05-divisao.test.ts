@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { repartir } from '../../src/shared/gasto';
 import { exigir, pessoa } from './f03-apoio';
 import type { Pessoa } from './f14-apoio';
 import {
@@ -220,6 +221,45 @@ describe('Corrigir um gasto por valores', () => {
     expect(igual.partes).toEqual({ [ana.id]: 1500, [beto.id]: 1500 });
     const antigo = await editar(ana, viagem, igual, { descricao: 'Do app antigo' });
     expect(antigo).toMatchObject({ descricao: 'Do app antigo', partes: igual.partes });
+  });
+
+  it('P539: `PUT` por igual, com `partes` nulo ou ausente: os centavos saem do id do gasto; depois, o app antigo corrige', async () => {
+    const { viagem, ana, beto, caio } = await cena();
+    const quem = [ana, beto, caio];
+    const porIgual = (id: string) =>
+      repartir(
+        1000,
+        quem.map((p) => p.id),
+        [1, 1, 1],
+        id,
+      );
+    const ids = (de: number) =>
+      [0, 1, 2, 3, 4, 5].map((n) => `00000000-0000-4000-8000-${String(de + n).padStart(12, '0')}`);
+    const casos = [
+      {
+        nome: 'nulo, num gasto por valores',
+        ids: ids(1),
+        antes: { partes: { [ana.id]: 100, [beto.id]: 200, [caio.id]: 700 } },
+        muda: { partes: null },
+      },
+      // Sem `partes`, só num gasto por igual (G58). De £9,00, sem centavo sobrando: os de £10,00 vêm do PUT.
+      { nome: 'ausente, num gasto por igual', ids: ids(7), antes: { valor: 900 }, muda: { valor: 1000, total: 1000 } },
+    ];
+    for (const { nome, ids, antes, muda } of casos) {
+      // O centavo que sobra cai em cada um dos três: com qualquer id fixo (viagem, pessoa), algum gasto daria diferente.
+      const comCentavo = ids.map((id) => quem.findIndex((p) => porIgual(id)[p.id] === 334));
+      expect([...new Set(comCentavo)].sort(), nome).toEqual([0, 1, 2]);
+      for (const id of ids) {
+        const onde = `${nome}: ${id}`;
+        const g = await lancar(ana, viagem, quem, { id, ...antes });
+        const novo = await editar(ana, viagem, g, muda);
+        expect.soft(novo.partes, onde).toEqual(porIgual(id));
+        expect.soft((await umGasto(beto, viagem, id)).partes, `${onde}, gravado`).toEqual(porIgual(id));
+        const antigo = await mudar(ana, viagem, id, semPartes(novo, { descricao: 'Do app antigo' }));
+        expect.soft(antigo.status, `${onde}, app antigo: ${antigo.texto}`).toBe(200);
+        expect.soft((await umGasto(beto, viagem, id)).partes, `${onde}, depois do app antigo`).toEqual(porIgual(id));
+      }
+    }
   });
 
   it('"Só eu" num gasto por valores, com `partes` nulo: fica só da Ana, e a dívida some', async () => {
