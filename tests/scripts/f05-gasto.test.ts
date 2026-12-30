@@ -10,12 +10,24 @@ import {
 } from '../../src/shared/gasto';
 
 // F05, PR 1, funções puras da Interface: conversão (G2, G5), partes (G6), dívida por par e leitura do valor digitado.
+// PR 4c: quem saiu da viagem com a folha aberta (G44, G28) e a edição sem mudança (G42, P515).
 // API: tests/unit/f05-*.test.ts; tela: tests/e2e/f05-*.spec.ts. Pessoas e valores inventados.
 
 const TAXAS = { gbpE6: 837_180, brlE6: 6_123_450 };
 // O caminho em variável: o tsconfig dos scripts não compila src/client.
 const CAMINHO = new URL('../../src/client/gastos.ts', import.meta.url).href;
-const { lerValor } = (await import(/* @vite-ignore */ CAMINHO)) as { lerValor(texto: string): number | null };
+type Pessoas = { id: string; nome: string; ativo: boolean }[];
+type NoGasto = { pagador: string; partes: Record<string, number> };
+const { lerValor, editouSemMudar, quemSaiu, pessoasDoGasto } = (await import(/* @vite-ignore */ CAMINHO)) as {
+  lerValor(texto: string): number | null;
+  editouSemMudar(v: object): boolean;
+  quemSaiu(
+    pessoas: Pessoas,
+    escolha: { pagador: string; pessoas: string[] },
+    base: NoGasto | null,
+  ): { pagador: string | null; divisao: string[] };
+  pessoasDoGasto(pessoas: Pessoas, base: NoGasto | null): Pessoas;
+};
 type Moeda = (typeof MOEDAS)[number];
 type Gasto = Parameters<typeof saldosPorPar>[1][number];
 
@@ -210,5 +222,101 @@ describe('lerValor', () => {
     ['12a', null],
   ])('Interface e B6: "%s" → %s', (texto, valor) => {
     expect(lerValor(texto)).toBe(valor);
+  });
+});
+
+describe('editouSemMudar', () => {
+  const dados = {
+    ...{ pagador: 'ana', descricao: 'Jantar inventado', dia: '2027-06-15', moeda: 'EUR', valor: 5000 },
+    ...{ moedaTotal: 'GBP', total: 4186, taxaDia: '2027-06-14', informado: false, partes: { ana: 2093, bia: 2093 } },
+  };
+  const versao = (o: object) => ({ rev: 1, acao: 'editou', por: 'bia', em: 1, antes: dados, depois: dados, ...o });
+
+  it('G42, P515: edição com antes e depois iguais, mesmo com as partes em outra ordem', () => {
+    expect(editouSemMudar(versao({}))).toBe(true);
+    expect(editouSemMudar(versao({ depois: structuredClone(dados) }))).toBe(true);
+    expect(editouSemMudar(versao({ depois: { ...dados, partes: { bia: 2093, ana: 2093 } } }))).toBe(true);
+  });
+
+  it.each([
+    ['pagador', 'bia'],
+    ['descricao', 'Jantar Inventado'],
+    ['dia', '2027-06-14'],
+    ['moeda', 'BRL'],
+    ['valor', 5001],
+    ['moedaTotal', 'EUR'],
+    ['total', 4187],
+    ['taxaDia', null],
+    ['informado', true],
+    ['partes', { ana: 2092, bia: 2094 }],
+    ['partes', { ana: 2093, caio: 2093 }],
+    ['partes', { ana: 2093, bia: 2093, caio: 0 }],
+  ])('G42, P515: só %s mudou, para %j: não é "sem mudança"', (campo, valor) => {
+    expect(editouSemMudar(versao({ depois: { ...dados, [campo]: valor } }))).toBe(false);
+    expect(editouSemMudar(versao({ antes: { ...dados, [campo]: valor } }))).toBe(false);
+  });
+
+  it('G42, P515: excluir e restaurar, com os dados iguais, e incluir e tirar continuam como estavam', () => {
+    for (const acao of ['excluiu', 'restaurou']) expect(editouSemMudar(versao({ acao })), acao).toBe(false);
+    expect(editouSemMudar(versao({ antes: null })), 'incluiu').toBe(false);
+    expect(editouSemMudar(versao({ depois: null })), 'tirou').toBe(false);
+  });
+});
+
+describe('quemSaiu e pessoasDoGasto', () => {
+  const nomes = { ana: 'Ana', bia: 'Bia', caio: 'Caio', duda: 'Duda' };
+  type Id = keyof typeof nomes;
+  /** Todos na viagem, menos `fora`: com `ativo: false`, ou fora da lista. */
+  const grupo = (fora: Id[], como: 'inativo' | 'ausente'): Pessoas =>
+    (Object.keys(nomes) as Id[])
+      .filter((id) => como === 'inativo' || !fora.includes(id))
+      .map((id) => ({ id, nome: nomes[id], ativo: !fora.includes(id) }));
+  const NINGUEM = { pagador: null, divisao: [] };
+  /** Gasto corrigido: o Caio pagou; a Ana e a Duda dividem. */
+  const BASE: NoGasto = { pagador: 'caio', partes: { ana: 500, duda: 500 } };
+
+  for (const como of ['inativo', 'ausente'] as const) {
+    const saiu = (fora: Id[], pagador: Id, pessoas: Id[], base: NoGasto | null = null) => {
+      const r = quemSaiu(grupo(fora, como), { pagador, pessoas }, base);
+      return { ...r, divisao: [...r.divisao].sort() };
+    };
+
+    it(`G44: gasto novo, quem saiu ${como}: pagador, divisão, os dois papéis, duas pessoas`, () => {
+      expect(saiu(['caio'], 'caio', ['ana', 'bia'])).toEqual({ pagador: 'caio', divisao: [] });
+      expect(saiu(['caio'], 'ana', ['ana', 'caio'])).toEqual({ pagador: null, divisao: ['caio'] });
+      expect(saiu(['caio'], 'caio', ['ana', 'caio'])).toEqual({ pagador: 'caio', divisao: ['caio'] });
+      expect(saiu(['bia', 'caio'], 'caio', ['ana', 'bia'])).toEqual({ pagador: 'caio', divisao: ['bia'] });
+      expect(saiu(['bia', 'caio'], 'ana', ['ana', 'bia', 'caio'])).toEqual({ pagador: null, divisao: ['bia', 'caio'] });
+    });
+
+    it(`G44: ninguém saiu, ou quem saiu (${como}) não está na escolha: sem pendência`, () => {
+      expect(saiu([], 'caio', ['ana', 'bia', 'caio'])).toEqual(NINGUEM);
+      expect(saiu(['duda'], 'caio', ['ana', 'bia', 'caio'])).toEqual(NINGUEM);
+      expect(saiu([], 'ana', ['ana', 'bia'], BASE)).toEqual(NINGUEM);
+    });
+
+    it(`G44 e G28: correção, ex-membro (${como}) que já estava no gasto vale em qualquer papel`, () => {
+      expect(saiu(['caio', 'duda'], 'caio', ['ana', 'duda'], BASE)).toEqual(NINGUEM);
+      expect(saiu(['caio', 'duda'], 'duda', ['ana', 'caio'], BASE), 'papéis trocados').toEqual(NINGUEM);
+    });
+
+    it(`G44 e G28: correção, quem saiu (${como}) e não estava no gasto trava, ao lado do ex-membro que estava`, () => {
+      expect(saiu(['bia', 'caio'], 'bia', ['ana', 'caio'], BASE)).toEqual({ pagador: 'bia', divisao: [] });
+      expect(saiu(['bia', 'caio'], 'caio', ['ana', 'bia'], BASE)).toEqual({ pagador: null, divisao: ['bia'] });
+      expect(saiu(['bia', 'duda'], 'bia', ['ana', 'bia', 'duda'], BASE)).toEqual({ pagador: 'bia', divisao: ['bia'] });
+    });
+
+    it(`G26: o gasto de agora não tem mais o ex-membro (${como}) da escolha: trava`, () => {
+      const deAgora = { pagador: 'bia', partes: { ana: 500, bia: 500 } };
+      expect(saiu(['caio'], 'caio', ['ana', 'caio'], deAgora)).toEqual({ pagador: 'caio', divisao: ['caio'] });
+    });
+  }
+
+  const ids = (p: Pessoas) => p.map((x) => x.id).sort();
+  it('G28: na folha entram os ativos e só os ex-membros que já estavam no gasto, em qualquer papel', () => {
+    const p = grupo(['bia', 'caio', 'duda'], 'inativo');
+    expect(ids(pessoasDoGasto(p, null)), 'gasto novo').toEqual(['ana']);
+    expect(ids(pessoasDoGasto(p, BASE)), 'quem pagou e quem dividia').toEqual(['ana', 'caio', 'duda']);
+    expect(ids(pessoasDoGasto(grupo([], 'inativo'), BASE)), 'ninguém saiu').toEqual(['ana', 'bia', 'caio', 'duda']);
   });
 });

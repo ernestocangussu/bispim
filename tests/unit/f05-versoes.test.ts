@@ -47,6 +47,9 @@ const dados = (g: Gasto): Dados => {
 };
 const pausa = () => new Promise((ok) => setTimeout(ok, 5));
 const nomes = (l: { nome: string }[]) => l.map((p) => p.nome).sort();
+/** Troca por "#" os UUIDs e os horários em ms, que mudam a cada rodada e podem conter por acaso o número procurado. */
+const semIdsNemHoras = (texto: string) =>
+  texto.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '#').replace(/\b1[7-9]\d{11}\b/g, '#');
 
 describe('G27: o histórico', () => {
   it('G27 e G29: da mais nova à mais antiga, com quem, quando, a ação e o antes e depois inteiros', async () => {
@@ -112,7 +115,8 @@ describe('G27: o histórico', () => {
     ]);
     // O Beto está na versão em que o Caio também estava; a Duda, só nas que ele não vê.
     expect(nomes(v.pessoas)).toEqual(['Ana', 'Beto', 'Caio']);
-    for (const pista of ['Segredo', duda.id, 'Duda', '777']) expect(r.texto.includes(pista), pista).toBe(false);
+    for (const pista of ['Segredo', duda.id, 'Duda']) expect(r.texto.includes(pista), pista).toBe(false);
+    expect(semIdsNemHoras(r.texto), 'o valor do meio, em qualquer campo').not.toContain('777');
 
     // Quem esteve em todas vê todas.
     expect((await versoes(ana, viagem, g1.id)).versoes.map((x) => x.rev)).toEqual(

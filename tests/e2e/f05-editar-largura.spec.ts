@@ -3,15 +3,19 @@ import {
   abrirDetalhe,
   abrirEdicaoGasto,
   abrirGastos,
+  avisoSemNome,
+  conflitoComDuda,
   detalhe,
   type Gastos,
   PEDIDO_DO_TOTAL,
   pedidoDoTotal,
   perguntarRestaurar,
+  reler,
   salvar,
+  textoSemNome,
 } from './f05-apoio';
 import { semCamada } from './f05-acertos-apoio';
-import { aumentar, conferir } from './f05-largura-apoio';
+import { aumentar, comecoEFimAoRolar, conferir } from './f05-largura-apoio';
 import type { MundoF10 } from './f10-apoio';
 import type { ViagemSim } from './f14-tela-apoio';
 import { alcancavel } from './f16-apoio';
@@ -82,6 +86,58 @@ for (const tema of ['light', 'dark'] as const)
       await alcancavel(salvar(page), 'Salvar');
       await page.getByTestId('gasto-pessoa-p17').evaluate((e) => (e.closest('label') ?? e).scrollIntoView());
       await alcancavel(salvar(page), 'Salvar, com a folha rolada');
+    });
+
+    test(`P516, G24 e G26: ${nome}: a edição com o conflito e o "sem cotação" juntos, inteira, com Salvar à vista`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: tema });
+      const { g } = await abrirGastos(page, { mais: cheia });
+      await aumentar(page, letra);
+      await abrirEdicaoGasto(page, 'g1');
+      // O gasto é de 13/06, sem cotação no servidor simulado.
+      await page.getByTestId('gasto-valor').fill('999999,97');
+      const sem = page.getByTestId('gasto-sem-cotacao');
+      await expect(sem).toBeVisible();
+      await page.getByTestId('gasto-total').fill('999999,99');
+      g.editar('g1', 'bia', { descricao: 'W'.repeat(80) });
+      await salvar(page).click();
+      const conflito = page.getByTestId('gasto-conflito');
+      await expect(conflito).toContainText('mudou');
+      await expect(sem, 'os dois juntos').toBeVisible();
+      for (const [onde, alvo] of [
+        ['conflito', conflito],
+        ['sem cotação', sem],
+      ] as const) {
+        await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await conferir(page, `${onde}, os dois juntos, ${nome}`, folha('dialogo-gasto'));
+        await alcancavel(salvar(page), `Salvar, ${onde}`);
+      }
+    });
+
+    test(`P524: ${nome}: o aviso de quem falta na lista, com a falha antes, e "Tentar de novo", inteiros, com o conflito e Salvar à vista`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: tema });
+      const x = await abrirGastos(page, { mais: cheia });
+      await aumentar(page, letra);
+      await abrirEdicaoGasto(page, 'g1');
+      await page.getByTestId('gasto-descricao').fill('W'.repeat(80));
+      await conflitoComDuda(page, x, 'pagador');
+      await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+      // Como no P522: o aviso pode ficar mais alto que a área visível, conforme a fonte; o botão e a linha, não.
+      await comecoEFimAoRolar(avisoSemNome(page), 'aviso');
+      await conferir(page, `aviso, ${nome}`, folha('dialogo-gasto'));
+      for (const [onde, alvo] of [
+        ['Tentar de novo', reler(page)],
+        ['quem falta, na divisão', page.getByTestId('gasto-pessoa-duda')],
+      ] as const) {
+        await alvo.evaluate((e) => (e.closest('label') ?? e).scrollIntoView({ block: 'center' }));
+        await expect(alvo, onde).toBeInViewport({ ratio: 1 });
+        await conferir(page, `${onde}, ${nome}`, folha('dialogo-gasto'));
+        await alcancavel(salvar(page), `Salvar, ${onde}`);
+        if (onde === 'Tentar de novo') await alcancavel(alvo, onde);
+      }
     });
 
     test(`G27 e G29: ${nome}: o histórico, o excluído, a pergunta e as linhas de quem foi tirado, inteiros`, async ({

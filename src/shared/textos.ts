@@ -4,6 +4,9 @@
 const emLista = (itens: string[]) =>
   itens.length < 2 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`;
 
+/** "Caio saiu da viagem.", "Caio e Bia saíram da viagem." */
+const sairam = (nomes: string[]) => `${emLista(nomes)} ${nomes.length === 1 ? 'saiu' : 'saíram'} da viagem.`;
+
 /** Uma frase de saldo no meio de outra: "Você deve…" vira "você deve…"; o nome de alguém continua como é. */
 const noMeio = (saldo: string) => saldo.replace(/^(Você|Tudo) /, (inicio) => inicio.toLocaleLowerCase('pt-BR'));
 
@@ -842,6 +845,9 @@ export const textos = {
     naoExiste: 'Este gasto não está mais disponível para você.',
     semRespostaCriar:
       'Sem resposta do servidor. A lista foi atualizada, e o gasto não está nela: salve de novo. Ele não entra duas vezes.',
+    /** Com a folha dele já fechada. Lançar de novo é outro gasto: não promete que ele não entra duas vezes. */
+    semRespostaDescartado:
+      'Sem resposta do servidor. O gasto não está na lista. Confira de novo daqui a pouco e, se faltar, lance outra vez.',
     semRespostaEditar: 'Sem resposta do servidor. A lista foi atualizada, e a mudança não está nela: salve de novo.',
     jaSalvoComo: (descricao: string, valor: string) =>
       `O primeiro envio tinha chegado: ${descricao}, ${valor}, já está na lista. Se salvar agora, entra outro gasto.`,
@@ -893,6 +899,8 @@ export const textos = {
       confirmarDesfazer: (valor: string) => `Desfazer o pagamento de ${valor}?`,
       efeitoDesfazer: 'O valor volta para as contas de vocês dois. O pagamento fica na lista, riscado, com o seu nome.',
       desfeito: 'Pagamento desfeito.',
+      /** Com a confirmação dele já fechada: `nome` é o de `comPessoa`. */
+      esteDesfeito: (nome: string) => `${nome} desfeito.`,
       desfeitoPor: (nome: string) => `Desfeito por ${nome}`,
       desfeitoPorVoce: 'Desfeito por você',
       naoExiste: 'Este pagamento não está mais disponível para você.',
@@ -918,6 +926,13 @@ export const textos = {
       descricao: 'Descrição',
       pagador: 'Quem pagou',
       divididoEntre: 'Dividido entre',
+      // Alguém escolhido na folha não está mais na viagem.
+      saiu: (nomes: string[]) => `${sairam(nomes)} Confira quem pagou e quem divide.`,
+      pagadorSaiu: (nome: string) => `${sairam([nome])} Escolha quem pagou.`,
+      divisaoSaiu: (nomes: string[]) => `${sairam(nomes)} Desmarque e confira quem divide.`,
+      // Alguém entrou no gasto depois da última leitura da lista, que é de onde vêm os nomes.
+      semNome: 'alguém da viagem',
+      faltaNome: 'Falta o nome de alguém que está neste gasto. Para salvar, a lista precisa ser atualizada.',
       soEu: 'Só eu',
       dia: 'Dia',
       buscandoCotacao: 'Buscando a cotação…',
