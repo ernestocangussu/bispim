@@ -186,6 +186,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const [editando, setEditando] = useState(false);
   // O diálogo da capa, com a que a pessoa viu ao abrir: se outra tela a trocar no meio, salvar é recusado.
   const [trocandoCapa, setTrocandoCapa] = useState<{ capa: CapaDaViagem | null } | null>(null);
+  // As capas já enviadas desde a última troca confirmada: sem a resposta, qualquer uma pode ser a que vale no servidor.
+  const enviadas = useRef<{ capa: CapaDaViagem; anterior: string | null }[]>([]);
   const noIphone = useTelaDeIphone();
   const [convite, setConvite] = useState<ConviteNovo | null>(null);
   const [versao, setVersao] = useState(0);
@@ -535,6 +537,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   /** A capa gravada (null: a foto padrão) aparece já, antes da releitura, e o foco volta ao botão do menu. */
   async function depoisDaCapa(capa: CapaDaViagem | null, mensagem: string) {
     if (!vivo.current) return;
+    enviadas.current = [];
     setPedido(null);
     setTrocandoCapa(null);
     setAtual((a) => a && { ...a, viagem: { ...a.viagem, capa } });
@@ -543,21 +546,46 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     if ((await reler()) === 'velha') aviso(textos.viagem.gravouSemAtualizar(mensagem));
   }
 
-  function salvarCapa(anterior: CapaDaViagem | null, nova: CapaEscolhida, desenhar: () => Promise<ImagensDaCapa>) {
+  /**
+   * Envia a capa. Se o servidor diz que a de agora não é `anterior`, ela pode ser uma que esta tela enviou sem receber a
+   * resposta: aí não foi outra tela que a trocou, e a nova entra no lugar dela.
+   */
+  async function enviarCapa(capa: CapaDaViagem, anterior: string | null, imagens: ImagensDaCapa) {
+    const { id: capaId, ...dados } = capa;
+    const outras = enviadas.current.map((e) => e.capa.id).filter((x) => x !== capaId);
+    if (!enviadas.current.some((e) => e.capa.id === capaId)) enviadas.current.push({ capa, anterior });
+    try {
+      await gravarCapa(conta, id, capaId, { ...dados, anterior }, imagens);
+    } catch (e) {
+      if (!(e instanceof ErroApi) || e.codigo !== 'capa_mudou') throw e;
+      // Se esta leitura falhar, vale o erro dela: nada foi gravado agora, e o diálogo continua aberto.
+      const deAgora = outras.length > 0 ? (await abrirViagem(conta, id)).capa?.id : undefined;
+      if (deAgora === undefined || !outras.includes(deAgora)) {
+        enviadas.current = [];
+        throw e;
+      }
+      await gravarCapa(conta, id, capaId, { ...dados, anterior: deAgora }, imagens);
+    }
+  }
+
+  function salvarCapa(antes: CapaDaViagem | null, nova: CapaEscolhida, desenhar: () => Promise<ImagensDaCapa>) {
     const { cidade, lat, lng, larguraKm } = nova;
-    const capa = { id: crypto.randomUUID(), cidade, lat, lng, larguraKm };
+    const anterior = antes?.id ?? null;
+    // Salvar de novo sem mudar nada repete o mesmo id: se o envio de antes valeu, o servidor só confirma.
+    const ultima = enviadas.current.at(-1);
+    const igual =
+      ultima?.anterior === anterior &&
+      ultima.capa.cidade === cidade &&
+      ultima.capa.lat === lat &&
+      ultima.capa.lng === lng &&
+      ultima.capa.larguraKm === larguraKm;
+    const capa = igual ? ultima.capa : { id: crypto.randomUUID(), cidade, lat, lng, larguraKm };
     let imagens: ImagensDaCapa;
     tentar(
       async () => {
         imagens = await desenhar();
         try {
-          await gravarCapa(
-            conta,
-            id,
-            capa.id,
-            { cidade, lat, lng, larguraKm, anterior: anterior?.id ?? null },
-            imagens,
-          );
+          await enviarCapa(capa, anterior, imagens);
         } catch (e) {
           // Numa falha do servidor, a troca ainda pode ter valido: quem diz é a viagem.
           if (!(e instanceof ErroApi) || e.status < 500) throw e;
@@ -566,7 +594,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         }
       },
       () => {
-        lembrarCapa(conta, id, capa.id, imagens);
+        // Se a conta foi trocada no meio, a memória das imagens já é da outra.
+        if (vivo.current) lembrarCapa(conta, id, capa.id, imagens);
         return depoisDaCapa(capa, textos.capa.salva);
       },
       (a) => a.viagem.capa?.id === capa.id,

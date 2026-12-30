@@ -2550,6 +2550,11 @@
     color: #fff;
     font-size: 0.75rem;
   }
+  /* No meio: à esquerda ou à direita, uma das linhas do iPhone a cortaria. */
+  .recorte:not(.recorte-iphone) > span {
+    left: 50%;
+    translate: -50%;
+  }
   .recorte-iphone > span {
     top: auto;
     bottom: 0.25rem;

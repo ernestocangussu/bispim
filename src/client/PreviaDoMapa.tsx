@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { Enquadramento } from '../shared/capa';
 import { textos } from '../shared/textos';
 import { recorteDa, useTema } from './imagens-da-capa';
@@ -72,7 +73,10 @@ export function PreviaDoMapa(props: Props) {
   useEffect(() => previa.current?.enquadrar(enquadramento), [enquadramento]);
 
   function mover(dx: number, dy: number) {
-    if (!travada && previa.current) aoMover(previa.current.mover(dx, dy));
+    if (travada || !previa.current) return;
+    const centro = previa.current.mover(dx, dy);
+    // flushSync: com o computador ocupado, o efeito acima atrasaria, e devolveria o mapa a um centro de movimentos atrás.
+    flushSync(() => aoMover(centro));
   }
 
   function aoTeclar(e: KeyboardEvent<HTMLDivElement>) {
