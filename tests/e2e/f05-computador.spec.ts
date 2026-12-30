@@ -4,7 +4,9 @@ import {
   abrirDetalhe,
   abrirEdicaoGasto,
   avisoSaiu,
+  avisoSemNome,
   comCaioEDuda,
+  conflitoComDuda,
   DESFAZER,
   EDITAR_GASTO,
   erroDoGasto,
@@ -21,9 +23,12 @@ import {
   pedidoDoTotal,
   perguntarRestaurar,
   preencher,
+  reabrirEdicao,
+  reler,
   RESTAURAR,
   salvar,
   TAXA,
+  textoSemNome,
   tirarQuemSaiu,
 } from './f05-apoio';
 import {
@@ -809,6 +814,38 @@ test.describe('G44: alguém sai da viagem com a folha aberta', () => {
       { rev: 2, pagador: 'ana', valor: 3000, descricao: 'Da Ana' },
     ]);
   });
+});
+
+// Os dois papéis, a folha do conflito e a releitura demorada: f05-editar.spec.ts.
+test('P524: na folha reaberta, quem pagou falta na lista: nem o botão nem Enter enviam até reler, e o pedido leva a Duda', async ({
+  page,
+}) => {
+  const x = await abrir(page);
+  const { m, g } = x;
+  await abrirEdicaoGasto(page, 'g1');
+  await campo(page, 'descricao').fill('Da Ana');
+  await conflitoComDuda(page, x, 'pagador');
+  await reabrirEdicao(page, 'g1', 'Da Ana, de novo');
+  await expect(campo(page, 'pagador').locator('option:checked')).toHaveText('alguém da viagem');
+  await campo(page, 'descricao').focus();
+  await enter(page);
+  expect(await m.contarEnviadosDepois(EDITAR_GASTO), 'Enter').toBe(1);
+  await salvar(page).click();
+  expect(await m.contarEnviadosDepois(EDITAR_GASTO), 'Salvar').toBe(1);
+  await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+  await expect(avisoSaiu(page)).toHaveCount(0);
+  m.religar();
+  await reler(page).click();
+  await expect(avisoSemNome(page)).toHaveCount(0);
+  await expect(campo(page, 'pagador').locator('option:checked')).toHaveText('Duda');
+  await campo(page, 'descricao').focus();
+  await enter(page);
+  await semCamada(page);
+  const enviados = m.corpos(EDITAR_GASTO) as { pessoas: string[] }[];
+  expect(enviados).toHaveLength(2);
+  expect(enviados[1]).toMatchObject({ rev: 2, pagador: 'duda', descricao: 'Da Ana, de novo' });
+  expect([...enviados[1]!.pessoas].sort()).toEqual(['ana', 'bia']);
+  expect(g.porId('g1')).toMatchObject({ rev: 3, pagador: 'duda' });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

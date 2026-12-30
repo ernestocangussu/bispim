@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { abrirIphone, J, type MundoF10 } from './f10-apoio';
-import { ERRO_404, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
+import { ERRO_404, type Pessoa, type Resp, SEM_REDE, type ViagemSim } from './f14-tela-apoio';
 import { irEVoltar } from './f16-apoio';
 import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect } from './helpers';
@@ -568,5 +568,50 @@ export async function mudarMembros(page: Page, v: ViagemSim, ativos: string[]): 
   await irEVoltar(page, () => page.waitForTimeout(100));
   await releitura;
   await esperarLeitura(page);
+}
+// P524: quem está no gasto e falta na lista de pessoas.
+export const avisoSemNome = (page: Page) => page.getByTestId('gasto-sem-nome');
+export const reler = (page: Page) => page.getByTestId('gasto-reler');
+const FALTA = 'Falta o nome de alguém que está neste gasto. Para salvar, a lista precisa ser atualizada.';
+/** O aviso inteiro, com o botão; `falhou`: a releitura já falhou. */
+export const textoSemNome = (falhou: boolean) =>
+  new RegExp(`^\\s*${falhou ? 'Não foi possível atualizar a lista\\.\\s*' : ''}${FALTA}\\s*Tentar de novo\\s*$`);
+/**
+ * Com a edição de `id` aberta e mudada: a Duda entra na viagem, a Bia a põe no gasto, e a Ana salva e recebe o conflito. A
+ * releitura da lista falha, ou fica presa até a função devolvida ser chamada.
+ */
+export async function conflitoComDuda(
+  page: Page,
+  { m, v, g }: { m: MundoF10; v: ViagemSim; g: Gastos },
+  papel: 'pagador' | 'divisão',
+  o: { id?: string; releitura?: 'falha' | 'presa' } = {},
+): Promise<() => void> {
+  const id = o.id ?? 'g1';
+  await esperarLeitura(page);
+  v.ativos.push(m.pessoa('Duda', 'duda').id);
+  const pessoas = Object.keys(g.porId(id)!.partes);
+  g.editar(id, 'bia', papel === 'pagador' ? { pagador: 'duda' } : { pessoas: [...pessoas, 'duda'] });
+  const lidas = m.contar(LER_GASTOS);
+  let soltar = () => {};
+  let falhou: Promise<unknown> = Promise.resolve();
+  if (o.releitura === 'presa') soltar = m.segurar(LER_GASTOS);
+  else {
+    for (const casa of [LER_GASTOS, LER_VERSOES]) m.regra(casa, SEM_REDE, 'resposta', 99);
+    falhou = page.waitForEvent('requestfailed', (r) => LER_GASTOS.test(`${r.method()} ${new URL(r.url()).pathname}`));
+  }
+  await salvar(page).click();
+  await expect(page.getByTestId('gasto-conflito')).toBeVisible();
+  await falhou;
+  await expect.poll(() => m.contar(LER_GASTOS), 'o conflito pede a lista de novo').toBe(lidas + 1);
+  expect(m.contar(EDITAR_GASTO)).toBe(1);
+  return soltar;
+}
+/** Fecha a folha, descarta o que foi digitado, abre a edição de novo e muda só a descrição. */
+export async function reabrirEdicao(page: Page, id: string, descricao: string): Promise<void> {
+  await page.getByTestId('fechar-folha').click();
+  await page.getByTestId('confirmar').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await abrirEdicaoGasto(page, id);
+  await page.getByTestId('gasto-descricao').fill(descricao);
 }
 export { esperarLeitura };

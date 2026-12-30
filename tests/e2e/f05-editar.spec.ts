@@ -5,7 +5,9 @@ import {
   abrirEdicaoGasto,
   abrirGastos,
   avisoSaiu,
+  avisoSemNome,
   comCaioEDuda,
+  conflitoComDuda,
   detalhe,
   EDITAR_GASTO,
   erroDoGasto,
@@ -23,9 +25,12 @@ import {
   pedidoDoTotal,
   perguntarRestaurar,
   preencher,
+  reabrirEdicao,
+  reler,
   RESTAURAR,
   salvar,
   TAXA,
+  textoSemNome,
   tirarQuemSaiu,
 } from './f05-apoio';
 import { abrirDesfazer, abrirDevendo, acerto, meuSaldo, par, semCamada } from './f05-acertos-apoio';
@@ -1365,4 +1370,137 @@ test.describe('G44: alguém sai da viagem com a folha de edição aberta', () =>
       expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: pagou ? 'ana' : 'bia', descricao: 'Da Ana' });
       expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
     });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('P524: quem está no gasto e falta na lista de pessoas', () => {
+  type M = Awaited<ReturnType<typeof abrirGastos>>['m'];
+  /** Os pedidos de correção que saíram, com quem pagou e quem divide. */
+  const corpos = (m: M) =>
+    (m.corpos(EDITAR_GASTO) as Corpo[]).map((c) => ({ ...c, pessoas: [...(c.pessoas as string[])].sort() }));
+  /** Toca em Salvar e confere que nada além do primeiro pedido, o do conflito, saiu. */
+  async function naoEnvia(page: Page, m: M, quando: string) {
+    await salvar(page).click();
+    const enviados = await m.contarEnviadosDepois(EDITAR_GASTO);
+    expect(corpos(m).slice(1), `Salvar ${quando}`).toEqual([]);
+    expect(enviados, `Salvar ${quando}`).toBe(1);
+    await expect(folhaGasto(page)).toBeVisible();
+  }
+  const pagou = (page: Page) => campo(page, 'pagador').locator('option:checked');
+  const nomeNaDivisao = (page: Page, id: string) => page.locator('label').filter({ has: campo(page, `pessoa-${id}`) });
+  const abrir = async (page: Page) => {
+    const x = await abrirGastos(page, { mais: (g, v) => void g.por(v, { id: 'g1', pessoas: ['ana', 'bia'] }) });
+    await abrirEdicaoGasto(page, 'g1');
+    await campo(page, 'descricao').fill('Da Ana');
+    return x;
+  };
+
+  test('P524: a folha reaberta (pagador): "alguém da viagem" pagou, nada sai até reler, e o pedido leva a Duda', async ({
+    page,
+  }) => {
+    const x = await abrir(page);
+    const { m, g } = x;
+    await conflitoComDuda(page, x, 'pagador');
+    await reabrirEdicao(page, 'g1', 'Da Ana, de novo');
+    await expect(pagou(page), 'ninguém no lugar da Duda').toHaveText('alguém da viagem');
+    await naoEnvia(page, m, 'sem o nome');
+    await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    m.religar();
+    await reler(page).click();
+    await expect(avisoSemNome(page)).toHaveCount(0);
+    await expect(pagou(page)).toHaveText('Duda');
+    await expect(campo(page, 'descricao')).toHaveValue('Da Ana, de novo');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'duda', valor: 1000, descricao: 'Da Ana, de novo' });
+    expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
+    expect(g.porId('g1')).toMatchObject({ rev: 3, pagador: 'duda' });
+  });
+
+  test('P524: a folha reaberta (divisão): "alguém da viagem" fica marcado, nada sai até reler, e o pedido leva a Duda', async ({
+    page,
+  }) => {
+    const x = await abrir(page);
+    const { m, g } = x;
+    await conflitoComDuda(page, x, 'divisão');
+    await reabrirEdicao(page, 'g1', 'Da Ana, de novo');
+    await naoEnvia(page, m, 'sem o nome');
+    await expect(campo(page, 'pessoa-duda')).toBeChecked();
+    await expect(nomeNaDivisao(page, 'duda')).toContainText('alguém da viagem');
+    await expect(campo(page, 'quem-ve')).toContainText('alguém da viagem');
+    await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await campo(page, 'pessoa-bia').uncheck();
+    await expect(campo(page, 'pessoa-duda'), 'sem a Bia').toBeChecked();
+    await campo(page, 'pessoa-bia').check();
+    await expect(campo(page, 'pessoa-duda'), 'com a Bia de volta').toBeChecked();
+    await naoEnvia(page, m, 'depois de mexer na divisão');
+    m.religar();
+    await reler(page).click();
+    await expect(avisoSemNome(page)).toHaveCount(0);
+    await expect(nomeNaDivisao(page, 'duda')).toContainText('Duda');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'ana', valor: 1000, descricao: 'Da Ana, de novo' });
+    expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia', 'duda']);
+    expect(g.porId('g1')!.partes).toEqual({ ana: 334, bia: 333, duda: 333 });
+  });
+
+  test('P524 e G26: na folha do conflito, a Duda é opção, sem estar escolhida; relida a lista, Salvar grava por cima', async ({
+    page,
+  }) => {
+    const x = await abrir(page);
+    const { m } = x;
+    await conflitoComDuda(page, x, 'pagador');
+    await expect(conflito(page)).toContainText('alguém da viagem pagou');
+    await naoEnvia(page, m, 'sem o nome');
+    await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+    await expect(avisoSaiu(page)).toHaveCount(0);
+    await expect(campo(page, 'pagador')).toHaveValue('ana');
+    await expect(campo(page, 'pagador').locator('option[value="duda"]')).toHaveText('alguém da viagem');
+    await expect(campo(page, 'pessoa-duda')).not.toBeChecked();
+    m.religar();
+    await reler(page).click();
+    await expect(avisoSemNome(page)).toHaveCount(0);
+    await expect(conflito(page)).toContainText('Duda pagou');
+    await expect(campo(page, 'pagador').locator('option[value="duda"]')).toHaveText('Duda');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'ana', descricao: 'Da Ana' });
+    expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
+  });
+
+  test('P524: a releitura demora: nada sai durante a espera, nem na primeira leitura nem na de "Tentar de novo"', async ({
+    page,
+  }) => {
+    const x = await abrir(page);
+    const { m } = x;
+    const soltarPrimeira = await conflitoComDuda(page, x, 'divisão', { releitura: 'presa' });
+    await reabrirEdicao(page, 'g1', 'Da Ana, de novo');
+    await naoEnvia(page, m, 'com a primeira leitura a caminho');
+    await expect(avisoSemNome(page), 'nada falhou ainda').toContainText('Falta o nome de alguém');
+    await expect(avisoSemNome(page)).not.toContainText('Não foi possível');
+    m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    soltarPrimeira();
+    await expect(avisoSemNome(page)).toHaveText(textoSemNome(true));
+    await naoEnvia(page, m, 'depois da falha');
+    m.religar();
+    const soltarSegunda = m.segurar(LER_GASTOS);
+    const lidas = m.contar(LER_GASTOS);
+    await reler(page).click();
+    await expect.poll(() => m.contar(LER_GASTOS), 'a leitura saiu e está presa').toBe(lidas + 1);
+    await naoEnvia(page, m, 'com a segunda leitura a caminho');
+    await expect(avisoSemNome(page)).toBeVisible();
+    soltarSegunda();
+    await expect(avisoSemNome(page)).toHaveCount(0);
+    expect(await m.contarEnviadosDepois(EDITAR_GASTO), 'os toques da espera não salvam sozinhos').toBe(1);
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia', 'duda']);
+  });
 });
