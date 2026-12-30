@@ -28,18 +28,37 @@ export interface DocumentoPdf {
 }
 
 let biblioteca: Promise<Biblioteca> | null = null;
+let carregou = false;
 let falhas = 0;
 
 /** Carrega o leitor. Pode ser chamada antes de o arquivo chegar, para ganhar tempo. */
 export function carregarLeitor(): Promise<Biblioteca> {
   // O navegador pode guardar a falha de um módulo até a página recarregar: a nova tentativa usa outro endereço.
   const endereco = `${__PASTA_PDFJS__}pdf.min.mjs${falhas > 0 ? `?${falhas}` : ''}`;
-  biblioteca ??= (import(/* @vite-ignore */ endereco) as Promise<Biblioteca>).catch((e: unknown) => {
-    biblioteca = null;
-    falhas++;
-    throw new ErroLeitor('pdf.js', { cause: e });
-  });
-  return biblioteca;
+  if (biblioteca) return biblioteca;
+  const esta: Promise<Biblioteca> = (import(/* @vite-ignore */ endereco) as Promise<Biblioteca>).then(
+    (lida) => {
+      if (biblioteca === esta) carregou = true;
+      return lida;
+    },
+    (e: unknown) => {
+      // Largado antes de falhar: já conta como falha, e outro pode estar a caminho.
+      if (biblioteca === esta) {
+        biblioteca = null;
+        falhas++;
+      }
+      throw new ErroLeitor('pdf.js', { cause: e });
+    },
+  );
+  biblioteca = esta;
+  return esta;
+}
+
+/** Um `import` preso na rede não dá para cancelar, e prenderia todo PDF aberto depois: o próximo pede o leitor de novo. */
+export function largarLeitorPreso() {
+  if (!biblioteca || carregou) return;
+  biblioteca = null;
+  falhas++;
 }
 
 /**

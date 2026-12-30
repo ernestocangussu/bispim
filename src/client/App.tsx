@@ -37,7 +37,30 @@ import {
 import { TelaRecuperar } from './TelaRecuperar';
 import { Botao, Campo, focoPerdido, MensagensContext } from './ui';
 
-type Estado = { tipo: 'carregando' } | { tipo: 'pronto'; usuario: Usuario | null };
+type Estado =
+  | { tipo: 'carregando' }
+  | { tipo: 'pronto'; usuario: Usuario | null }
+  /**
+   * Não se sabe se há sessão: a leitura falhou. `depois`: o que falta fazer com a conta lida, se antes da falha uma ação
+   * (entrar, criar conta, recuperar) deu certo; null: foi ao abrir o app.
+   */
+  | { tipo: 'sem-resposta'; depois: ((usuario: Usuario | null) => void) | null };
+
+/** Quanto se espera pela sessão depois de uma ação que falhou, com a mensagem dela já na tela (I01). */
+const ESPERA_DEPOIS_DA_FALHA_MS = 10_000;
+
+/** Leituras da sessão que podem se cruzar. `emDia` false: uma pedida depois já respondeu, e é ela que vale. */
+function leitorDaSessao() {
+  let pedidas = 0;
+  let ultimaBoa = 0;
+  return async (limiteMs?: number) => {
+    const numero = ++pedidas;
+    const usuario = await buscarUsuario(limiteMs);
+    const emDia = numero > ultimaBoa;
+    if (emDia) ultimaBoa = numero;
+    return { usuario, emDia };
+  };
+}
 
 /** Convite da URL (`?convite=`). null sem o parâmetro. */
 function lerConviteDaUrl(): string | null {
@@ -86,7 +109,8 @@ export function App() {
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  // A ação falhou, a mensagem já está na tela, e só falta reler a sessão. `ocupado` continua valendo.
+  const [lerSessao] = useState(leitorDaSessao);
+  // A ação terminou, com a mensagem ou o resultado já na tela, e só falta reler a sessão. `ocupado` continua valendo.
   const [relendo, setRelendo] = useState(false);
   const [convite, setConvite] = useState<string | null>(lerConviteDaUrl);
   // O cadastro recusou o convite: quem o reservou pode já ter conta, e entrar conclui.
@@ -161,10 +185,10 @@ export function App() {
         // Vários pedidos podem receber o 409 juntos: uma releitura basta.
         if (saindo.current || relendo) return;
         relendo = true;
-        buscarUsuario().then(
-          (atual) => {
+        lerSessao().then(
+          ({ usuario: atual, emDia }) => {
             relendo = false;
-            if (!valendo || saindo.current) return;
+            if (!valendo || saindo.current || !emDia) return;
             setEstado({ tipo: 'pronto', usuario: atual });
             mensagens.erro(atual ? textos.errosApi.conta_mudou : textos.errosApi.sem_sessao);
           },
@@ -181,7 +205,7 @@ export function App() {
       esquecerDeixados();
       esquecerCapas();
     };
-  }, [usuarioId, mensagens]);
+  }, [usuarioId, mensagens, lerSessao]);
 
   // Com o app já aberto, tocar no link só muda o fragmento: a página não recarrega.
   useEffect(() => {
@@ -205,7 +229,8 @@ export function App() {
       })
       .catch((e: unknown) => {
         if (!ativo) return;
-        setEstado({ tipo: 'pronto', usuario: null });
+        // Sem saber se há sessão, a tela de entrar diria a quem está conectado que saiu da conta.
+        setEstado({ tipo: 'sem-resposta', depois: null });
         setErro(mensagemDe(e));
       });
     return () => {
@@ -230,17 +255,61 @@ export function App() {
     recomecar(inicioComConvite(), mensagem);
   }
 
-  // Executa uma ação de conta e, se der certo, relê a sessão no servidor.
-  /** Devolve true se a ação e a releitura da sessão deram certo. */
-  async function executar(acao: () => Promise<void>, aoConcluir?: (usuario: Usuario | null) => void): Promise<boolean> {
+  /** "Tentar de novo" em `sem-resposta`: só relê a sessão e segue de onde parou, sem repetir o passkey. */
+  async function conferirSessao() {
+    if (estado.tipo !== 'sem-resposta') return;
+    const { depois } = estado;
+    setErro(null);
+    setOcupado(true);
+    try {
+      const { usuario, emDia } = await lerSessao();
+      if (!emDia) return;
+      if (depois) largarEnderecoDeOutra(usuario);
+      setEstado({ tipo: 'pronto', usuario });
+      depois?.(usuario);
+    } catch (e) {
+      setErro(mensagemDe(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  /**
+   * Executa uma ação de conta e, se der certo, relê a sessão no servidor. Devolve true se a ação deu certo e a tela já
+   * mostra o resultado. `semReleitura`, se a ação deu certo e só a releitura falhou:
+   * - `perguntar`: pode haver uma sessão nova: a tela oferece conferir de novo. Com uma conta já na tela, vale `ficar`;
+   * - `ficar`: a ação não troca a sessão: a tela segue, sem erro;
+   * - `sair`: a sessão acabou.
+   */
+  async function executar(
+    acao: () => Promise<void>,
+    aoConcluir?: (usuario: Usuario | null) => void,
+    semReleitura: 'perguntar' | 'ficar' | 'sair' = 'perguntar',
+  ): Promise<boolean> {
     setErro(null);
     setConviteRecusado(false);
     setOcupado(true);
     try {
       await acao();
-      const usuario = await buscarUsuario();
-      largarEnderecoDeOutra(usuario);
-      setEstado({ tipo: 'pronto', usuario });
+      // Com o resultado na folha da conta (o código), ela já pode ser fechada.
+      if (contaNaTela.current !== null && semReleitura !== 'sair') setRelendo(true);
+      let lida: Awaited<ReturnType<typeof lerSessao>>;
+      try {
+        lida = await lerSessao();
+      } catch (e) {
+        if (semReleitura === 'sair') lida = { usuario: null, emDia: true };
+        else if (semReleitura === 'ficar' || contaNaTela.current !== null) return true;
+        else {
+          setEstado({ tipo: 'sem-resposta', depois: aoConcluir ?? (() => {}) });
+          setErro(mensagemDe(e));
+          return false;
+        }
+      }
+      const { usuario, emDia } = lida;
+      if (emDia) {
+        largarEnderecoDeOutra(usuario);
+        setEstado({ tipo: 'pronto', usuario });
+      }
       aoConcluir?.(usuario);
       return true;
     } catch (e) {
@@ -249,8 +318,9 @@ export function App() {
       // A tela estava desatualizada: mostra a sessão que existe. Sem resposta, fica como está.
       if (e instanceof ErroJaConectado || e instanceof ErroSessaoMudou) {
         setRelendo(true);
-        const usuario = await buscarUsuario(AbortSignal.timeout(10_000)).catch(() => undefined);
-        if (usuario !== undefined) {
+        const lida = await lerSessao(ESPERA_DEPOIS_DA_FALHA_MS).catch(() => null);
+        if (lida?.emDia) {
+          const { usuario } = lida;
           largarEnderecoDeOutra(usuario, mensagemDe(e));
           // Com a folha fechada durante a releitura, a mensagem pode ter saído da tela: a conta não troca calada.
           if (contaNaTela.current !== null && contaNaTela.current !== usuario?.id) mensagens.erro(mensagemDe(e));
@@ -337,7 +407,9 @@ export function App() {
       ? textos.status.verificando
       : usuario
         ? textos.status.conectadoComo(usuario.nome)
-        : textos.status.semSessao;
+        : estado.tipo === 'sem-resposta'
+          ? textos.status.semResposta
+          : textos.status.semSessao;
 
   const semSessao = estado.tipo === 'pronto' && !usuario;
   const telaRecuperar = recuperando || codigoDoLink !== null;
@@ -357,11 +429,12 @@ export function App() {
 
   function sairDaConta() {
     saindo.current = true;
-    void executar(sair, () => {
+    const aoConcluir = () => {
       // O endereço e a mensagem da tela anterior não ficam para quem entrar depois (C6, C39).
       guardarUltimaConta(null);
       navegar(inicioComConvite(), { substituir: true, outroUso: true });
-    }).then((saiu) => {
+    };
+    void executar(sair, aoConcluir, 'sair').then((saiu) => {
       if (!saiu) saindo.current = false;
     });
   }
@@ -414,7 +487,16 @@ export function App() {
               )}
             </Casca>
           ) : (
-            <Entrada principal={principal} carregando={!semSessao}>
+            <Entrada principal={principal} carregando={estado.tipo === 'carregando'}>
+              {estado.tipo === 'sem-resposta' && (
+                <div data-testid="sessao-sem-resposta" className="pilha">
+                  <p className="text-center">{textos.conta.naoConferiu}</p>
+                  <Botao data-testid="conferir-sessao" ocupado={ocupado} onClick={() => void conferirSessao()}>
+                    {textos.viagens.tentarDeNovo}
+                  </Botao>
+                </div>
+              )}
+
               {semSessao && telaRecuperar && (
                 <TelaRecuperar
                   key={codigoDoLink}

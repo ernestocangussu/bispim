@@ -3,7 +3,6 @@ import { CONTEXTO_RECUPERACAO, FRAGMENTO_RECUPERAR } from '../shared/recuperacao
 import { textos } from '../shared/textos';
 import {
   cadastrarPasskey,
-  chamar,
   entrar,
   ErroCodigoInvalido,
   ErroConta,
@@ -11,6 +10,7 @@ import {
   ErroPasskeyJaCadastrado,
   ErroSessaoMudou,
   json,
+  lerComPrazo,
   postJson,
 } from './conta';
 
@@ -68,7 +68,7 @@ export interface Situacao {
 }
 
 export async function buscarSituacao(): Promise<Situacao> {
-  return json<Situacao>(await chamar(API, { cache: 'no-store' }));
+  return lerComPrazo(API, json<Situacao>, { cache: 'no-store' });
 }
 
 /**

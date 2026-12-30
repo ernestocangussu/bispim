@@ -205,6 +205,11 @@ export function Reservas(props: Props) {
   const tentativas = useRef(new Map<string, number>());
   const abridor = useRef<string | null>(null);
 
+  // O detalhe fechou, ou a tela saiu: o arquivo que vinha para ele para de ser baixado.
+  const download = useRef<AbortController | null>(null);
+  const idNoDetalhe = detalhe?.id;
+  useLayoutEffect(() => () => download.current?.abort(), [idNoDetalhe]);
+
   // Um arquivo solto fora de uma reserva não pode fazer o navegador abri-lo no lugar do app.
   useEffect(() => {
     const segurar = (e: globalThis.DragEvent) => {
@@ -792,11 +797,18 @@ export function Reservas(props: Props) {
     void rodar(async () => {
       erro(null);
       aviso(null);
+      const controle = new AbortController();
+      download.current = controle;
       try {
-        const conteudo = await baixarAnexo(conta, viagemId, r.id, a.id);
+        const conteudo = await baixarAnexo(conta, viagemId, r.id, a.id, controle.signal);
         tentativas.current.delete(a.id);
         salvarArquivo(conteudo, a.nome);
       } catch (e) {
+        if (controle.signal.aborted) {
+          // O fim da ação não leva o foco para longe da reserva que estava aberta.
+          focarAoTerminar([seletorDe(`abrir-reserva-${r.id}`), titulo, 'main']);
+          return;
+        }
         if (!vivo.current || telaSemConta(e)) return;
         if (e instanceof ErroApi && e.codigo === 'anexo_indisponivel') {
           // A linha existe, o arquivo ainda não chegou a este local do KV. Da terceira vez em diante, avisa a perda.

@@ -3,7 +3,7 @@ import { TIPOS_ARQUIVO, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import { baixarAnexo, ErroApi, ErroSemConexao, mensagemDe, servidorResponde, type AnexoReserva } from './api';
 import { Icone } from './icones';
-import { abrirPdf, carregarLeitor, ErroLeitor, ErroPdfComSenha } from './leitorPdf';
+import { abrirPdf, carregarLeitor, ErroLeitor, ErroPdfComSenha, largarLeitorPreso } from './leitorPdf';
 import { Botao, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import { telaSemConta } from './useReservas';
 import { modoDeAbrir } from './visor';
@@ -118,7 +118,7 @@ export function AnexosNoIphone({ conta, viagemId, reservaId, anexos, tentativas,
       try {
         // Ao lado do arquivo, para ganhar tempo. A falha, se houver, aparece em `abrirPdf`.
         if (modo === 'pdf') carregarLeitor().catch(() => {});
-        const arquivo = await baixarAnexo(conta, viagemId, reservaId, a.id);
+        const arquivo = await baixarAnexo(conta, viagemId, reservaId, a.id, controle.signal);
         controle.signal.throwIfAborted();
         tentativas.delete(a.id);
         const conteudo = await abrirConteudo(a.nome, arquivo, controle.signal);
@@ -129,6 +129,8 @@ export function AnexosNoIphone({ conta, viagemId, reservaId, anexos, tentativas,
         aberto.current = conteudo;
         setVisor({ id: a.id, conteudo });
       } catch (e) {
+        // A rede que travou o arquivo pode ter travado o leitor, pedido junto.
+        if (e instanceof ErroSemConexao) largarLeitorPreso();
         await explicar(e, a, controle.signal);
       } finally {
         setAbrindo(null);

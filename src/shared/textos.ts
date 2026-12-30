@@ -18,6 +18,7 @@ export const textos = {
     verificando: 'Verificando…',
     conectadoComo: (nome: string) => `Conectado como ${nome}`,
     semSessao: 'Sem sessão',
+    semResposta: 'Sem resposta',
   },
   campoNome: {
     rotulo: 'Seu nome',
@@ -40,6 +41,7 @@ export const textos = {
     titulo: 'Sua conta',
     abrirSemCodigo: 'Sua conta. Falta guardar um código de recuperação.',
     planejar: 'Planejar no computador',
+    naoConferiu: 'Não deu para conferir a sua conta.',
   },
   erros: {
     generico: 'Não foi possível concluir. Tente de novo.',

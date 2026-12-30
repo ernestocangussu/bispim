@@ -8,8 +8,11 @@ interface Props {
   /** Código do link do dono: é consultado sozinho ao abrir. */
   codigoDoLink: string | null;
   ocupado: boolean;
-  /** Executa a ação, mostra o erro dela e relê a sessão; `aoConcluir` roda, e devolve true, se tudo deu certo. */
-  executar: (acao: () => Promise<void>, aoConcluir?: () => void) => Promise<boolean>;
+  /**
+   * Executa a ação, mostra o erro dela e relê a sessão; `aoConcluir` roda, e devolve true, se tudo deu certo. `ficar`: se
+   * só a releitura falhar, a tela segue como está.
+   */
+  executar: (acao: () => Promise<void>, aoConcluir?: () => void, semReleitura?: 'ficar') => Promise<boolean>;
   /** Fecha esta tela: a pessoa desistiu, ou já entrou na conta. */
   aoFechar: () => void;
 }
@@ -22,7 +25,8 @@ export function TelaRecuperar({ codigoDoLink, ocupado, executar, aoFechar }: Pro
   const consultou = useRef(false);
 
   function consultar() {
-    void executar(async () => setNome(await consultarCodigo(codigo)));
+    // Conferir o código não abre sessão.
+    void executar(async () => setNome(await consultarCodigo(codigo)), undefined, 'ficar');
   }
 
   useEffect(() => {

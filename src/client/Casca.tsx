@@ -21,7 +21,7 @@ interface Props {
   principal: RefObject<HTMLElement | null>;
   /** Uma ação de conta (sair, gerar código) está em curso. */
   ocupado: boolean;
-  /** Essa ação falhou, e a sessão está sendo relida: a folha da conta já pode ser fechada. */
+  /** Essa ação terminou, e a sessão está sendo relida: a folha da conta já pode ser fechada. */
   relendo: boolean;
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   aoSair: () => void;
