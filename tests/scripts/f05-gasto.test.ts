@@ -449,18 +449,33 @@ describe('editouSemMudar', () => {
 });
 
 // PR 5, P537: a resposta se perdeu, e o aparelho compara o gasto relido com o que pediu.
-describe('mesmoGasto', () => {
+// Três ids seguidos: o centavo que sobra de £10,00 cai em cada um dos três, e um id trocado não coincide sempre com o certo.
+describe.each([
+  { fim: 1, IGUAL: { ana: 333, beto: 333, caio: 334 } },
+  { fim: 2, IGUAL: { ana: 334, beto: 333, caio: 333 } },
+  { fim: 3, IGUAL: { ana: 333, beto: 334, caio: 333 } },
+])('mesmoGasto, id de final $fim', ({ fim, IGUAL }) => {
   const PEDIDO: Pedido = {
     ...{ descricao: 'Jantar inventado', dia: '2027-06-15', moeda: 'GBP', valor: 1000, pagador: 'ana' },
     ...{ pessoas: ['ana', 'beto', 'caio'], moedaGrupo: 'GBP', total: 1000, informado: false },
   };
-  /** O gasto gravado por esse pedido, com estas partes. Neste id, o centavo que sobra de £10,00 para 3 é do Caio. */
+  /** O gasto gravado por esse pedido, com estas partes. */
   const gravado = (partes: Partes): Gasto => ({
-    ...{ id: '00000000-0000-4000-8000-000000000001', criadoPor: 'ana', pagador: 'ana', descricao: PEDIDO.descricao },
+    ...{
+      id: `00000000-0000-4000-8000-00000000000${fim}`,
+      criadoPor: 'ana',
+      pagador: 'ana',
+      descricao: PEDIDO.descricao,
+    },
     ...{ dia: PEDIDO.dia, moeda: 'GBP', valor: 1000, moedaTotal: 'GBP', total: 1000, taxaDia: null, informado: false },
     ...{ rev: 1, criadoEm: 1, partes, excluido: null },
   });
-  const IGUAL = { ana: 333, beto: 333, caio: 334 };
+  /** As mesmas partes, com o centavo em cada uma das outras duas pessoas. */
+  const TROCADAS = [
+    { ana: 334, beto: 333, caio: 333 },
+    { ana: 333, beto: 334, caio: 333 },
+    { ana: 333, beto: 333, caio: 334 },
+  ].filter((p) => JSON.stringify(p) !== JSON.stringify(IGUAL));
   const VALORES = { ana: 100, beto: 200, caio: 700 };
 
   it('G53: por valores: as mesmas partes, em qualquer ordem; 1 centavo trocado é outro gasto', () => {
@@ -478,16 +493,24 @@ describe('mesmoGasto', () => {
     const novo = { ...PEDIDO, ...extra };
     expect(mesmoGasto(gravado(IGUAL), novo)).toBe(true);
     const outraOrdem = { ...novo, pessoas: ['caio', 'ana', 'beto'] };
-    expect(mesmoGasto(gravado({ caio: 334, beto: 333, ana: 333 }), outraOrdem), 'outra ordem').toBe(true);
+    expect(mesmoGasto(gravado(Object.fromEntries(Object.entries(IGUAL).reverse())), outraOrdem), 'outra ordem').toBe(
+      true,
+    );
     expect(mesmoGasto(gravado(VALORES), novo), 'gravado por valores').toBe(false);
-    expect(mesmoGasto(gravado({ ana: 334, beto: 333, caio: 333 }), novo), 'centavo em outra pessoa').toBe(false);
+    expect(TROCADAS).toHaveLength(2);
+    for (const t of TROCADAS)
+      expect(mesmoGasto(gravado(t), novo), `centavo em outra pessoa: ${JSON.stringify(t)}`).toBe(false);
   });
 
   it('G53: gravado por igual, e pedido por valores: é outro gasto', () => {
     expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: VALORES })).toBe(false);
-    expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: { ana: 334, beto: 333, caio: 333 } }), '1 centavo').toBe(
-      false,
-    );
+    expect(TROCADAS).toHaveLength(2);
+    for (const t of TROCADAS)
+      expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: t }), `1 centavo: ${JSON.stringify(t)}`).toBe(false);
+  });
+
+  it('G53: `partes` idênticas às de por igual: é o mesmo gasto', () => {
+    expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: IGUAL })).toBe(true);
   });
 });
 

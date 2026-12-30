@@ -324,6 +324,31 @@ describe('G53: o mesmo pedido de novo', () => {
     expect([r.status, r.json]).toEqual([409, { erro: 'gasto_ja_salvo', gasto }]);
   });
 
+  it('P540: por igual, £10,00 para 3, 6 ids em sequência: o mesmo POST dá 201 e 200, e o mesmo PUT, 200 e 200', async () => {
+    const { viagem, ana, beto, caio } = await cena();
+    const comCentavo = new Set<string>();
+    for (const n of [21, 22, 23, 24, 25, 26]) {
+      const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      const c = corpo(ana, [ana, beto, caio], { id });
+      const a = await postar(ana, viagem, c);
+      expect.soft(a.status, `POST ${id}: ${a.texto}`).toBe(201);
+      const b = await nadaMuda(() => postar(ana, viagem, c), `POST repetido ${id}`);
+      expect.soft([b.status, b.json], `POST repetido ${id}`).toEqual([200, a.json]);
+
+      const gasto = await umGasto(ana, viagem, id);
+      expect(Object.values(gasto.partes).sort(), id).toEqual([333, 333, 334]);
+      comCentavo.add(Object.keys(gasto.partes).find((p) => gasto.partes[p] === 334)!);
+      const edicao = corpoDe(gasto, { descricao: 'Almoço inventado', partes: null });
+      const d = await mudar(ana, viagem, id, edicao);
+      expect.soft(d.status, `PUT ${id}: ${d.texto}`).toBe(200);
+      const e = await nadaMuda(() => mudar(ana, viagem, id, edicao), `PUT repetido ${id}`);
+      expect.soft([e.status, e.json], `PUT repetido ${id}`).toEqual([200, d.json]);
+      expect.soft(await historicoInteiro(id), id).toEqual(['editou']);
+    }
+    // O centavo caiu em cada um dos três: com um id trocado na conta, algum destes gastos daria diferente.
+    expect([...comCentavo].sort()).toEqual([ana.id, beto.id, caio.id].sort());
+  });
+
   it('PUT: a mesma edição: 200 e uma versão; com a mesma rev e outra parte: gasto_mudou, com o de agora', async () => {
     const { viagem, ana, beto, gasto } = await porValores();
     const c = corpoDe(gasto, { partes: { [ana.id]: 1000, [beto.id]: 2000 } });
