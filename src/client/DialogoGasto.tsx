@@ -5,6 +5,8 @@ import {
   diaAceito,
   diasAceitos,
   MOEDAS,
+  partesDe,
+  repartir,
   soDeQuemPagou,
   valorAceito,
   type Gasto,
@@ -16,23 +18,29 @@ import { alterado } from './alterado';
 import { ErroApi, lerCotacao, type Cotacao, type GastosDaViagem, type NovoGasto } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { hojeLocal } from './datas';
+import { BotaoDaDivisao, DivisaoDoGasto } from './DivisaoDoGasto';
 import {
+  completarNaProporcao,
   convertido,
   diaEMes,
   dinheiro,
+  dividirPorValores,
+  ehPorValores,
   gastoRepetido,
   lerValor,
   mesmoGasto,
   minhaParte,
   nomeNaLista,
+  partesComNomes,
   passaDoMaximo,
   pessoasDoGasto,
   quemSaiu,
   quemVe,
   valorNoCampo,
+  type Divisao,
 } from './gastos';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
-import { Botao, Campo, comEnter, ErroDoCampo, useAoSairDoCampo, useVivo } from './ui';
+import { Botao, Campo, comEnter, ErroDoCampo, seletorDe, useAoSairDoCampo, useFoco, useVivo } from './ui';
 import { useTeclado } from './useTeclado';
 
 const t = textos.gastos;
@@ -40,7 +48,7 @@ const tf = t.form;
 const PARTE = 'gasto';
 
 /** Na ordem da tela: com mais de um erro, o foco vai ao primeiro. */
-const CAMPOS = ['valor', 'total', 'descricao', 'pagador', 'pessoas', 'dia'] as const;
+const CAMPOS = ['valor', 'total', 'descricao', 'pagador', 'pessoas', 'divisao', 'dia'] as const;
 type CampoDoGasto = (typeof CAMPOS)[number];
 type Erros = Partial<Record<CampoDoGasto, string>>;
 
@@ -101,6 +109,10 @@ type Cotacoes = Record<string, Cotacao | 'lendo' | 'falhou'>;
 
 /** O total de um gasto em que ele foi digitado, como está no campo antes de a pessoa mexer. */
 const totalDe = (g: Gasto): TotalDigitado => ({ moeda: g.moedaTotal, texto: null });
+
+/** Os campos de um gasto por valores, sem conversão: as partes são o que foi digitado. */
+const camposDe = (g: Gasto): Record<string, string> =>
+  Object.fromEntries(Object.entries(g.partes).map(([id, parte]) => [id, valorNoCampo(parte)]));
 
 function EscolhaDeMoeda({
   rotulo,
@@ -181,6 +193,11 @@ export function DialogoGasto({
     ...foraDaLista.map((id) => ({ id, nome: nomeForaDaLista })),
   ];
   const todos = dados.pessoas.filter((p) => p.ativo).map((p) => p.id);
+  /**
+   * As partes gravadas de um gasto por valores e convertido, como estavam quando a folha abriu: o que foi digitado, na moeda
+   * paga, não fica no banco. Nunca as de um conflito, que são a divisão de outra pessoa.
+   */
+  const [gravadas] = useState(() => (gasto && gasto.moeda !== gasto.moedaTotal && ehPorValores(gasto) ? gasto : null));
   const [inicial] = useState(() => ({
     valor: gasto ? valorNoCampo(gasto.valor) : '',
     moeda: gasto?.moeda ?? dados.moeda ?? ('GBP' as Moeda),
@@ -190,6 +207,9 @@ export function DialogoGasto({
     dia: gasto?.dia ?? hojeLocal(),
     escolha: 'GBP' as Moeda,
     digitado: gasto?.informado ? totalDe(gasto) : null,
+    porValores: gasto ? ehPorValores(gasto) : false,
+    /** O digitado para cada pessoa, na moeda paga. Continua aqui com ela desmarcada, ou por igual. */
+    partes: gasto && !gravadas && ehPorValores(gasto) ? camposDe(gasto) : ({} as Record<string, string>),
   }));
   // Vai com o pedido: repetir depois de uma resposta perdida não duplica o gasto.
   const [idDoGasto, setIdDoGasto] = useState(() => gasto?.id ?? (crypto.randomUUID() as string));
@@ -304,6 +324,105 @@ export function DialogoGasto({
         : { total: converter(valor, form.moeda, moedaGrupo, cotacao), taxaDia: cotacao.taxaDia };
   const total = !converte ? valor : digitando ? lerValor(digitado) : ((mantida ?? automatico)?.total ?? null);
 
+  // ---- Quanto cabe a cada um ----
+
+  const pedirFoco = useFoco(raiz);
+  const podeEscolher = pessoas.length > 1;
+  const porValores = podeEscolher && form.porValores;
+  /** A pessoa tocou em "Refazer a divisão": valem os campos, e não mais as partes gravadas. */
+  const [refeita, setRefeita] = useState(false);
+  const mantidas = porValores && !refeita ? gravadas : null;
+  /** As partes gravadas eram deste valor, nesta moeda e entre estas pessoas. */
+  const precisaRefazer =
+    mantidas !== null &&
+    (mantidas.valor !== valor ||
+      mantidas.moeda !== form.moeda ||
+      Object.keys(mantidas.partes).sort().join() !== [...pessoas].sort().join());
+  const comCampos = porValores && !mantidas;
+  const textoDaParte = (id: string) => (form.partes[id] ?? '').trim();
+  const digitados = Object.fromEntries(pessoas.map((id) => [id, lerValor(textoDaParte(id))]));
+  const invalidas = comCampos ? pessoas.filter((id) => textoDaParte(id) !== '' && digitados[id] === null) : [];
+  // Falta ou passa mesmo antes de haver o total convertido: a conta é na moeda paga.
+  const divisao: Divisao | null =
+    comCampos && valor !== null && invalidas.length === 0
+      ? dividirPorValores(valor, total ?? valor, digitados, idDoGasto)
+      : null;
+  const resto = divisao && 'partes' in divisao ? divisao.resto : [];
+  /** O que se grava é isto, que está na tela. */
+  const partes = !podeEscolher || total === null ? null : partesNaTela(total);
+  function partesNaTela(total: number): Record<string, number> | null {
+    if (!porValores) return partesDe({ total, pessoas }, idDoGasto);
+    if (!mantidas) return divisao && 'partes' in divisao ? divisao.partes : null;
+    if (precisaRefazer) return null;
+    const pesos = pessoas.map((id) => mantidas.partes[id]!);
+    return repartir(total, pessoas, pesos, idDoGasto);
+  }
+  const falta = divisao && 'falta' in divisao ? divisao.falta : null;
+  /** Falta ou passa: curto, para acompanhar o que se digita. */
+  const diferenca =
+    falta !== null
+      ? tf.faltam(dinheiro(falta, form.moeda))
+      : divisao && 'passa' in divisao
+        ? tf.passou(dinheiro(divisao.passa, form.moeda))
+        : null;
+  const problemaDaDivisao = precisaRefazer
+    ? tf.precisaRefazer
+    : invalidas.length > 0
+      ? tf.parteInvalida
+      : comCampos && pessoas.every((id) => textoDaParte(id) === '')
+        ? tf.todosEmBranco
+        : diferenca !== null
+          ? tf.naoFecha(diferenca)
+          : divisao && 'problema' in divisao
+            ? tf.semResto
+            : null;
+  /** Já tentou salvar assim. */
+  const [cobrouDivisao, setCobrouDivisao] = useState(false);
+  const erroDaDivisao = cobrouDivisao ? problemaDaDivisao : null;
+  /** O digitado antes de "Dividir o que falta na proporção", até a próxima mudança nos campos. */
+  const [antesDaProporcao, setAntesDaProporcao] = useState<Record<string, string> | null>(null);
+  /** Quem dividia antes de "Só eu", até a próxima mudança na divisão. */
+  const [antesDeSoEu, setAntesDeSoEu] = useState<string[] | null>(null);
+
+  function mudarDivisao(parte: Partial<Pick<typeof form, 'pessoas' | 'partes' | 'porValores'>>) {
+    setCobrouDivisao(false);
+    mudar(parte, 'pessoas');
+  }
+
+  function mudarPessoas(novas: string[]) {
+    setAntesDaProporcao(null);
+    setAntesDeSoEu(null);
+    mudarDivisao({ pessoas: novas });
+  }
+
+  function alternarSoEu() {
+    if (!soEu) {
+      mudarPessoas([conta]);
+      setAntesDeSoEu(ficaram);
+      return;
+    }
+    // De novo, voltam os de antes. Aberta já só com a pessoa, marca quem estava no gasto ou, se era só dela, todos.
+    const antes = (antesDeSoEu ?? inicial.pessoas).filter((id) => pessoasPossiveis.some((p) => p.id === id));
+    mudarPessoas(antes.some((p) => p !== conta) ? antes : todos);
+  }
+
+  function dividirNaProporcao() {
+    if (falta === null || valor === null) return;
+    const completas = completarNaProporcao(valor, digitados as Record<string, number>, idDoGasto);
+    setAntesDaProporcao(antesDaProporcao ?? form.partes);
+    const textos = Object.entries(completas).map(([id, parte]) => [id, valorNoCampo(parte)]);
+    mudarDivisao({ partes: { ...form.partes, ...(Object.fromEntries(textos) as Record<string, string>) } });
+    // O botão tocado some.
+    pedirFoco([seletorDe('gasto-desfazer-proporcao')]);
+  }
+
+  function desfazerProporcao() {
+    if (!antesDaProporcao) return;
+    mudarDivisao({ partes: antesDaProporcao });
+    setAntesDaProporcao(null);
+    pedirFoco([seletorDe('gasto-dividir-proporcao'), seletorDe('divisao-valores')]);
+  }
+
   const pedidas = useRef(new Set<string>());
   const aoPerder = useRef(aoPerderViagem);
   useEffect(() => {
@@ -368,6 +487,7 @@ export function DialogoGasto({
     }
     if (pessoas.length === 0) e.pessoas = textos.errosApi.sem_pessoas;
     else if (pagador !== conta && !pessoas.includes(conta)) e.pessoas = textos.errosApi.voce_nao_esta_no_gasto;
+    if (problemaDaDivisao) e.divisao = problemaDaDivisao;
     if (!diaValido) e.dia = tf.diaInvalido;
     return e;
   }
@@ -377,10 +497,11 @@ export function DialogoGasto({
     const primeiro = CAMPOS.find((c) => novos[c] ?? errosDeSaida[c]);
     if (!primeiro) return;
     const campo = raiz.current?.querySelector(`[data-campo="${primeiro}"]`);
-    const alvo = campo?.querySelector<HTMLElement>('[data-saiu]') ?? campo?.querySelector<HTMLElement>('input, select');
+    const aConferir = primeiro === 'divisao' ? '[data-confira]' : '[data-saiu]';
+    const alvo = campo?.querySelector<HTMLElement>(aConferir) ?? campo?.querySelector<HTMLElement>('input, select');
     alvo?.focus();
     // Só com o foco, a mensagem embaixo do campo pode ficar atrás do pé da folha.
-    if (errosDeSaida[primeiro]) alvo?.scrollIntoView({ block: 'center' });
+    if (errosDeSaida[primeiro] || primeiro === 'divisao') alvo?.scrollIntoView({ block: 'center' });
   }
 
   /** O gasto igual a este, na pergunta; e o último que a pessoa já disse que é outro. */
@@ -405,13 +526,20 @@ export function DialogoGasto({
     // Clicou em Salvar direto do campo do dia: a saída dele só é tratada depois do clique.
     decidirDia();
     setCobrou(alguemSaiu);
+    setCobrouDivisao(problemaDaDivisao !== null);
     if (faltaNome) {
       aoLimparErro();
       avisoSemNome.current?.querySelector('button')?.focus();
       avisoSemNome.current?.scrollIntoView({ block: 'center' });
       return;
     }
-    if (alguemSaiu || Object.keys(problemas).length > 0 || valor === null || total === null) {
+    if (
+      alguemSaiu ||
+      Object.keys(problemas).length > 0 ||
+      valor === null ||
+      total === null ||
+      (porValores && !partes)
+    ) {
       // As mensagens ficam nos campos.
       aoLimparErro();
       recusar(problemas);
@@ -429,6 +557,8 @@ export function DialogoGasto({
       moedaGrupo: dividido ? moedaGrupo : null,
       total,
       informado: digitando,
+      // Quem corrige um gasto por valores diz que agora é por igual: sem isso, o servidor recusa, como a um app antigo.
+      ...(porValores ? { partes } : base && ehPorValores(base) && { partes: null }),
     };
     if (base && !emDuvida.current && mesmoGasto(base, novo)) {
       // Nada a gravar: uma mudança vazia ficaria no histórico.
@@ -480,12 +610,15 @@ export function DialogoGasto({
     if (revDoConflito !== undefined) avisoDeConflito.current?.scrollIntoView({ block: 'nearest' });
   }, [revDoConflito]);
   const tc = t.conflito;
-  const nomeNoConflito = (id: string) => (foraDaLista.includes(id) ? nomeForaDaLista : nomeNaLista(dados.pessoas, id));
+  const nomeNoConflito = (id: string) => (foraDaLista.includes(id) ? nomeForaDaLista : nomeNaLista(todasAsPessoas, id));
+  const nomeOuVoce = (id: string) => (id === conta ? textos.viagem.voce : nomeNoConflito(id));
   function textoDoConflito(g: Gasto) {
     if (g.excluido) {
       const { por } = g.excluido;
       return <p>{por === conta ? tc.excluidoPorVoce : tc.excluido(nomeNoConflito(por))}</p>;
     }
+    // A parte de cada um, se a de agora ou a desta folha é por valores.
+    const comPartes = porValores || [g, gasto].some((x) => x && ehPorValores(x));
     const pagou = g.pagador === conta ? t.vocePagou : t.pagou(nomeNoConflito(g.pagador));
     const agora = [
       g.descricao,
@@ -493,7 +626,7 @@ export function DialogoGasto({
       convertido(g),
       diaEMes(g.dia),
       pagou,
-      tc.entre(Object.keys(g.partes).map((id) => (id === conta ? textos.viagem.voce : nomeNoConflito(id)))),
+      tc.entre(comPartes ? partesComNomes(g, nomeOuVoce) : Object.keys(g.partes).map(nomeOuVoce)),
       minhaParte(g, conta),
     ];
     return (
@@ -520,6 +653,14 @@ export function DialogoGasto({
     'aria-invalid': errosNaTela[campo] !== undefined,
     'aria-describedby': errosNaTela[campo] ? `${idHtml}-${campo}` : undefined,
   });
+
+  /** Na ordem da tela. */
+  const marcadas = linhasDaDivisao.map((p) => p.id).filter((id) => pessoas.includes(id));
+  // O campo mais perto da mensagem, que fica embaixo da lista.
+  const ultimaMarcada = marcadas.slice(-1);
+  /** Com o erro à vista, ele já diz o mesmo. */
+  const situacaoDaDivisao =
+    diferenca ?? (resto.length > 0 ? tf.restoInclui : problemaDaDivisao !== erroDaDivisao ? problemaDaDivisao : null);
 
   /** Nos campos de texto. No do dia, Enter faz só o que o navegador já faz. */
   const aoTeclar = noComputador ? comEnter(() => void salvar()) : undefined;
@@ -743,36 +884,69 @@ export function DialogoGasto({
               data-testid="gasto-so-eu"
               aria-pressed={soEu}
               ocupado={ocupado}
-              // De novo, volta a marcar todos ou, ao corrigir um gasto dividido, quem estava nele.
-              onClick={() => {
-                const antes = inicial.pessoas.filter((id) => pessoasPossiveis.some((p) => p.id === id));
-                mudar({ pessoas: !soEu ? [conta] : antes.some((p) => p !== conta) ? antes : todos }, 'pessoas');
-              }}
+              onClick={alternarSoEu}
             >
               {tf.soEu}
             </Botao>
           </div>
-          <div className="grupo pessoas-do-gasto">
-            {linhasDaDivisao.map((p) => (
-              <label key={p.id} className="opcao">
-                <input
-                  type="checkbox"
-                  data-testid={`gasto-pessoa-${p.id}`}
-                  data-saiu={saiu.divisao.includes(p.id) || undefined}
-                  checked={pessoas.includes(p.id)}
-                  aria-disabled={ocupado || undefined}
-                  onChange={() => {
-                    if (ocupado) return;
-                    // Mexer na divisão já tira dela quem saiu da viagem.
-                    const marcada = pessoas.includes(p.id);
-                    mudar({ pessoas: marcada ? ficaram.filter((x) => x !== p.id) : [...ficaram, p.id] }, 'pessoas');
-                  }}
-                />
-                <span>{p.id === conta ? `${p.nome} (${textos.viagem.voce})` : p.nome}</span>
-              </label>
-            ))}
-          </div>
-          {erroDe('pessoas')}
+          <DivisaoDoGasto
+            linhas={linhasDaDivisao.map(({ id, nome }) => ({
+              id,
+              nome: id === conta ? `${nome} (${textos.viagem.voce})` : nome,
+              marcada: pessoas.includes(id),
+              saiu: saiu.divisao.includes(id),
+            }))}
+            modo={!podeEscolher ? null : porValores ? 'valores' : 'igual'}
+            campos={comCampos ? form.partes : null}
+            moeda={form.moeda}
+            partes={partes}
+            moedaTotal={converte ? moedaGrupo : form.moeda}
+            resto={resto}
+            confira={problemaDaDivisao === null ? [] : invalidas.length > 0 ? invalidas : ultimaMarcada}
+            idDoErro={erroDaDivisao ? `${idHtml}-divisao` : null}
+            somenteLeitura={doCampo('divisao').readOnly}
+            ocupado={ocupado}
+            aoMudarModo={(sim) => mudarDivisao({ porValores: sim })}
+            // Mexer em quem divide já tira da divisão quem saiu da viagem. O valor dele não passa a ninguém antes disso.
+            aoMarcar={(id) => mudarPessoas(pessoas.includes(id) ? ficaram.filter((x) => x !== id) : [...ficaram, id])}
+            aoDigitar={(id, texto) => {
+              setAntesDaProporcao(null);
+              mudarDivisao({ partes: { ...form.partes, [id]: texto } });
+            }}
+            aoTeclar={aoTeclar}
+          >
+            {erroDe('pessoas')}
+            {situacaoDaDivisao && (
+              <p data-testid="gasto-divisao-situacao" role="status" className={diferenca ? 'nao-fecha' : 'leve'}>
+                {situacaoDaDivisao}
+              </p>
+            )}
+            {falta !== null && (
+              <BotaoDaDivisao testid="gasto-dividir-proporcao" ocupado={ocupado} aoTocar={dividirNaProporcao}>
+                {tf.dividirNaProporcao}
+              </BotaoDaDivisao>
+            )}
+            {comCampos && antesDaProporcao && (
+              <BotaoDaDivisao testid="gasto-desfazer-proporcao" ocupado={ocupado} aoTocar={desfazerProporcao}>
+                {tf.desfazerProporcao}
+              </BotaoDaDivisao>
+            )}
+            {mantidas && (
+              <BotaoDaDivisao
+                testid="gasto-refazer-divisao"
+                data-confira
+                ocupado={ocupado}
+                aoTocar={() => {
+                  setRefeita(true);
+                  setCobrouDivisao(false);
+                  pedirFoco([seletorDe(`gasto-parte-${marcadas[0]}`)], true);
+                }}
+              >
+                {tf.refazerDivisao}
+              </BotaoDaDivisao>
+            )}
+            <ErroDoCampo id={`${idHtml}-divisao`} testid="erro-gasto-divisao" mensagem={erroDaDivisao} />
+          </DivisaoDoGasto>
         </div>
 
         <div data-campo="dia">

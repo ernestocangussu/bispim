@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   converter,
   DESCRICAO_MAX,
+  ehPorIgual,
   GASTOS_POR_VIAGEM_MAX,
   MOEDAS,
   repartir,
@@ -11,6 +12,7 @@ import {
 
 // F05, PR 1, funções puras da Interface: conversão (G2, G5), partes (G6), dívida por par e leitura do valor digitado.
 // PR 4c: quem saiu da viagem com a folha aberta (G44, G28) e a edição sem mudança (G42, P515).
+// PR 5: dividir por valores (G48 a G52): a leitura de "por igual", o que falta, passa ou sobra, e a proporção.
 // API: tests/unit/f05-*.test.ts; tela: tests/e2e/f05-*.spec.ts. Pessoas e valores inventados.
 
 const TAXAS = { gbpE6: 837_180, brlE6: 6_123_450 };
@@ -18,16 +20,39 @@ const TAXAS = { gbpE6: 837_180, brlE6: 6_123_450 };
 const CAMINHO = new URL('../../src/client/gastos.ts', import.meta.url).href;
 type Pessoas = { id: string; nome: string; ativo: boolean }[];
 type NoGasto = { pagador: string; partes: Record<string, number> };
-const { lerValor, editouSemMudar, quemSaiu, pessoasDoGasto } = (await import(/* @vite-ignore */ CAMINHO)) as {
-  lerValor(texto: string): number | null;
-  editouSemMudar(v: object): boolean;
-  quemSaiu(
-    pessoas: Pessoas,
-    escolha: { pagador: string; pessoas: string[] },
-    base: NoGasto | null,
-  ): { pagador: string | null; divisao: string[] };
-  pessoasDoGasto(pessoas: Pessoas, base: NoGasto | null): Pessoas;
+type Partes = Record<string, number>;
+type Divisao =
+  | { partes: Partes; resto: string[] }
+  | { falta: number }
+  | { passa: number }
+  | { problema: 'todos_em_branco' | 'sem_resto' };
+/** O corpo do `POST`, sem o `id`. */
+type Pedido = {
+  descricao: string;
+  dia: string;
+  moeda: Moeda;
+  valor: number;
+  pagador: string;
+  pessoas: string[];
+  moedaGrupo: Moeda;
+  total: number;
+  informado: boolean;
+  partes?: Partes | null;
 };
+const { lerValor, editouSemMudar, mesmoGasto, quemSaiu, pessoasDoGasto, dividirPorValores, completarNaProporcao } =
+  (await import(/* @vite-ignore */ CAMINHO)) as {
+    lerValor(texto: string): number | null;
+    editouSemMudar(v: object): boolean;
+    mesmoGasto(g: Gasto, novo: Pedido): boolean;
+    quemSaiu(
+      pessoas: Pessoas,
+      escolha: { pagador: string; pessoas: string[] },
+      base: NoGasto | null,
+    ): { pagador: string | null; divisao: string[] };
+    pessoasDoGasto(pessoas: Pessoas, base: NoGasto | null): Pessoas;
+    dividirPorValores(valor: number, total: number, digitados: Record<string, number | null>, id: string): Divisao;
+    completarNaProporcao(valor: number, digitados: Partes, id: string): Partes;
+  };
 type Moeda = (typeof MOEDAS)[number];
 type Gasto = Parameters<typeof saldosPorPar>[1][number];
 
@@ -137,6 +162,166 @@ describe('repartir', () => {
           ),
         ),
       ).toBe(total);
+    }
+  });
+});
+
+// PR 5: `repartir` fica congelada. Se um destes números mudar, gastos por igual já gravados passam a parecer "por valores":
+// não acerte o teste, desfaça a mudança. São os da versão publicada antes do PR 5.
+describe('repartir congelada', () => {
+  const N = ['1', '2', '3', '4'].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  it.each([
+    [N[0]!, [3333, 3333, 3334], [0, 1, 0, 0], [2, 3, 3, 2]],
+    [N[1]!, [3334, 3333, 3333], [0, 0, 1, 0], [2, 2, 3, 3]],
+    [N[2]!, [3333, 3334, 3333], [0, 0, 0, 1], [3, 2, 2, 3]],
+    [N[3]!, [3333, 3333, 3334], [1, 0, 0, 0], [3, 3, 2, 2]],
+    ['7d9f0a52-3c1e-4b7a-9f42-1b6c5e8d2a90', [3334, 3333, 3333], [0, 1, 0, 0], [2, 3, 3, 2]],
+  ])('PR 5, Interface: %s: £100,00 para 3, £0,01 e £0,10 para 4', (id, cem, um, dez) => {
+    const quem = ['ana', 'beto', 'caio', 'duda'];
+    for (const [total, certo] of [
+      [10_000, cem],
+      [1, um],
+      [10, dez],
+    ] as const) {
+      const p = quem.slice(0, certo.length);
+      const partes = repartir(
+        total,
+        p,
+        p.map(() => 1),
+        id,
+      );
+      expect(partes, `${total}`).toEqual(Object.fromEntries(p.map((x, i) => [x, certo[i]])));
+      expect(ehPorIgual(total, partes, id), `${total}: lido como por igual`).toBe(true);
+    }
+  });
+
+  it('PR 5, G48 e G51: com os valores como pesos: 12,50 e 17,50 em £25,12 e em £33,75, com qualquer id', () => {
+    for (const id of N) {
+      expect(repartir(2512, ['ana', 'beto'], [1250, 1750], id)).toEqual({ ana: 1047, beto: 1465 });
+      expect(repartir(3375, ['ana', 'beto'], [1250, 1750], id)).toEqual({ ana: 1406, beto: 1969 });
+      // G52: €30,00 em outro dia, a 0,9 (£27,00), pelas partes gravadas: 1125,36 e 1574,64.
+      expect(repartir(2700, ['ana', 'beto'], [1047, 1465], id)).toEqual({ ana: 1125, beto: 1575 });
+    }
+  });
+});
+
+describe('ehPorIgual', () => {
+  const ID = '00000000-0000-4000-8000-000000000001';
+  it('PR 5: por igual em qualquer ordem das pessoas; por valores, com 1 centavo de diferença ou no lugar errado', () => {
+    // Neste id, o centavo que sobra de £10,00 para 3 é do Caio.
+    expect(ehPorIgual(1000, { ana: 333, beto: 333, caio: 334 }, ID)).toBe(true);
+    expect(ehPorIgual(1000, { caio: 334, beto: 333, ana: 333 }, ID)).toBe(true);
+    expect(ehPorIgual(1000, { ana: 334, beto: 333, caio: 333 }, ID)).toBe(false);
+    expect(ehPorIgual(1000, { ana: 500, beto: 500 }, ID)).toBe(true);
+    expect(ehPorIgual(1000, { ana: 501, beto: 499 }, ID)).toBe(false);
+    expect(ehPorIgual(1000, { ana: 1000, beto: 0 }, ID)).toBe(false);
+    expect(ehPorIgual(1000, { ana: 1000 }, ID)).toBe(true);
+  });
+
+  it('PR 5: 5 mil gastos por igual sorteados, com as pessoas em outra ordem: nenhum é lido como por valores', () => {
+    const n = sorteio(51);
+    for (let i = 0; i < 5000; i++) {
+      const p = Array.from({ length: 1 + n(20) }, (_, k) => `p${k}`);
+      const total = i % 7 === 0 ? VALOR_MAX - n(50) : 1 + n(i % 2 ? 40 : 1_000_000);
+      const partes = repartir(
+        total,
+        p,
+        p.map(() => 1),
+        `g${i}`,
+      );
+      expect(ehPorIgual(total, Object.fromEntries(Object.entries(partes).reverse()), `g${i}`), `${total}`).toBe(true);
+    }
+  });
+});
+
+describe('dividirPorValores', () => {
+  const ID = '00000000-0000-4000-8000-000000000001';
+  const dividir = (valor: number, total: number, digitados: Record<string, number | null>, id = ID) => {
+    const r = dividirPorValores(valor, total, digitados, id);
+    return 'resto' in r ? { ...r, resto: [...r.resto].sort() } : r;
+  };
+
+  it('G48: sem conversão, a parte é o digitado; €30,00 com 12,50 e 17,50 vira £10,47 e £14,65', () => {
+    expect(dividir(3000, 3000, { ana: 1250, beto: 1750 })).toEqual({ partes: { ana: 1250, beto: 1750 }, resto: [] });
+    expect(dividir(3000, 2512, { ana: 1250, beto: 1750 })).toEqual({ partes: { ana: 1047, beto: 1465 }, resto: [] });
+  });
+
+  it('G49: £100,00, Ana 10 e três em branco: £30,00 cada um; convertido, o resto também se divide por igual', () => {
+    expect(dividir(10_000, 10_000, { ana: 1000, beto: null, caio: null, duda: null })).toEqual({
+      partes: { ana: 1000, beto: 3000, caio: 3000, duda: 3000 },
+      resto: ['beto', 'caio', 'duda'],
+    });
+    // €40,00 a 0,83718: £33,49. A Ana fica com um quarto (8,3725) e os outros com três oitavos (12,55875).
+    expect(dividir(4000, 3349, { ana: 1000, beto: null, caio: null })).toEqual({
+      partes: { ana: 837, beto: 1256, caio: 1256 },
+      resto: ['beto', 'caio'],
+    });
+  });
+
+  it('G50: falta e passa, na moeda paga; todos em branco; não sobra 1 centavo para cada um em branco', () => {
+    expect(dividir(3375, 3375, { ana: 1250, beto: 1750 })).toEqual({ falta: 375 });
+    expect(dividir(3375, 2825, { ana: 1250, beto: 1750 }), 'convertido').toEqual({ falta: 375 });
+    expect(dividir(2900, 2900, { ana: 1250, beto: 1750 })).toEqual({ passa: 100 });
+    expect(dividir(2900, 2428, { ana: 1250, beto: 1750 }), 'convertido').toEqual({ passa: 100 });
+    expect(dividir(1000, 1000, { ana: null, beto: null })).toEqual({ problema: 'todos_em_branco' });
+    expect(dividir(1000, 1000, { ana: 1000, beto: null })).toEqual({ problema: 'sem_resto' });
+    expect(dividir(1000, 1000, { ana: 999, beto: null, caio: null })).toEqual({ problema: 'sem_resto' });
+    expect(dividir(1000, 1000, { ana: 999, beto: null })).toEqual({ partes: { ana: 999, beto: 1 }, resto: ['beto'] });
+    expect(dividir(1000, 1000, { ana: 1100, beto: null }), 'passou, com alguém em branco').toEqual({ passa: 100 });
+  });
+
+  it('G50: a parte que a conversão leva a zero é aceita', () => {
+    expect(dividir(10_000, 100, { ana: 1, beto: 9999 })).toEqual({ partes: { ana: 0, beto: 100 }, resto: [] });
+  });
+
+  it('G48 e G49: em 5 mil contas sorteadas: a soma, o digitado ao centavo, a proporção e o resto por igual', () => {
+    const n = sorteio(52);
+    for (let i = 0; i < 5000; i++) {
+      const quem = Array.from({ length: 2 + n(i % 10 ? 4 : 19) }, (_, k) => `p${k}`);
+      const brancos = quem.filter((_, k) => k > 0 && n(3) === 0);
+      const teto = i % 11 === 0 ? 4_000_000 : i % 3 === 0 ? 20 : 20_000;
+      const digitados: Record<string, number | null> = {};
+      for (const p of quem) digitados[p] = brancos.includes(p) ? null : 1 + n(teto);
+      const digitado = Object.values(digitados).reduce<number>((a, b) => a + (b ?? 0), 0);
+      const resto = brancos.length ? brancos.length + n(teto) : 0;
+      const valor = digitado + resto;
+      const total = i % 2 ? valor : 1 + n(2 * valor);
+      const onde = JSON.stringify({ i, valor, total, digitados });
+      const r = dividir(valor, total, digitados, `g${i}`);
+      if (!('partes' in r)) throw new Error(`${onde}: ${JSON.stringify(r)}`);
+      expect(Object.keys(r.partes).sort(), onde).toEqual([...quem].sort());
+      expect(r.resto, onde).toEqual([...brancos].sort());
+      expect(soma(r.partes), onde).toBe(total);
+      const doResto = brancos.map((p) => r.partes[p]!);
+      if (brancos.length) expect(Math.max(...doResto) - Math.min(...doResto), onde).toBeLessThanOrEqual(1);
+      for (const p of quem) {
+        const exato = ((digitados[p] ?? resto / brancos.length) * total) / valor;
+        expect(Math.abs(r.partes[p]! - exato), `${p} ${onde}`).toBeLessThan(1.0001);
+        if (valor === total && digitados[p] !== null) expect(r.partes[p], `${p} ${onde}`).toBe(digitados[p]);
+      }
+      const outra = Object.fromEntries(Object.entries(digitados).reverse());
+      expect(dividir(valor, total, outra, `g${i}`), `outra ordem ${onde}`).toEqual(r);
+    }
+  });
+});
+
+describe('completarNaProporcao', () => {
+  it('G51: 12,50 e 17,50 numa conta de £33,75 viram 14,06 e 19,69', () => {
+    expect(completarNaProporcao(3375, { ana: 1250, beto: 1750 }, 'g')).toEqual({ ana: 1406, beto: 1969 });
+  });
+
+  it('G51: em 2 mil contas sorteadas: a soma é o valor, na proporção, e ninguém fica com menos do que digitou', () => {
+    const n = sorteio(53);
+    for (let i = 0; i < 2000; i++) {
+      const digitados = Object.fromEntries(Array.from({ length: 2 + n(19) }, (_, k) => [`p${k}`, 1 + n(5000)]));
+      const s = soma(digitados);
+      const valor = s + 1 + n(s);
+      const r = completarNaProporcao(valor, digitados, `g${i}`);
+      expect(soma(r), `${i}`).toBe(valor);
+      for (const [p, d] of Object.entries(digitados)) {
+        expect(r[p], `${i} ${p}`).toBeGreaterThanOrEqual(d);
+        expect(Math.abs(r[p]! - (d * valor) / s), `${i} ${p}`).toBeLessThan(1.0001);
+      }
     }
   });
 });
@@ -260,6 +445,72 @@ describe('editouSemMudar', () => {
     for (const acao of ['excluiu', 'restaurou']) expect(editouSemMudar(versao({ acao })), acao).toBe(false);
     expect(editouSemMudar(versao({ antes: null })), 'incluiu').toBe(false);
     expect(editouSemMudar(versao({ depois: null })), 'tirou').toBe(false);
+  });
+});
+
+// PR 5, P537: a resposta se perdeu, e o aparelho compara o gasto relido com o que pediu.
+// Três ids seguidos: o centavo que sobra de £10,00 cai em cada um dos três, e um id trocado não coincide sempre com o certo.
+describe.each([
+  { fim: 1, IGUAL: { ana: 333, beto: 333, caio: 334 } },
+  { fim: 2, IGUAL: { ana: 334, beto: 333, caio: 333 } },
+  { fim: 3, IGUAL: { ana: 333, beto: 334, caio: 333 } },
+])('mesmoGasto, id de final $fim', ({ fim, IGUAL }) => {
+  const PEDIDO: Pedido = {
+    ...{ descricao: 'Jantar inventado', dia: '2027-06-15', moeda: 'GBP', valor: 1000, pagador: 'ana' },
+    ...{ pessoas: ['ana', 'beto', 'caio'], moedaGrupo: 'GBP', total: 1000, informado: false },
+  };
+  /** O gasto gravado por esse pedido, com estas partes. */
+  const gravado = (partes: Partes): Gasto => ({
+    ...{
+      id: `00000000-0000-4000-8000-00000000000${fim}`,
+      criadoPor: 'ana',
+      pagador: 'ana',
+      descricao: PEDIDO.descricao,
+    },
+    ...{ dia: PEDIDO.dia, moeda: 'GBP', valor: 1000, moedaTotal: 'GBP', total: 1000, taxaDia: null, informado: false },
+    ...{ rev: 1, criadoEm: 1, partes, excluido: null },
+  });
+  /** As mesmas partes, com o centavo em cada uma das outras duas pessoas. */
+  const TROCADAS = [
+    { ana: 334, beto: 333, caio: 333 },
+    { ana: 333, beto: 334, caio: 333 },
+    { ana: 333, beto: 333, caio: 334 },
+  ].filter((p) => JSON.stringify(p) !== JSON.stringify(IGUAL));
+  const VALORES = { ana: 100, beto: 200, caio: 700 };
+
+  it('G53: por valores: as mesmas partes, em qualquer ordem; 1 centavo trocado é outro gasto', () => {
+    const g = gravado(VALORES);
+    expect(mesmoGasto(g, { ...PEDIDO, partes: { ...VALORES } })).toBe(true);
+    const outraOrdem = { ...PEDIDO, pessoas: ['caio', 'beto', 'ana'], partes: { caio: 700, beto: 200, ana: 100 } };
+    expect(mesmoGasto(g, outraOrdem), 'outra ordem').toBe(true);
+    expect(mesmoGasto(g, { ...PEDIDO, partes: { ana: 101, beto: 199, caio: 700 } }), '1 centavo').toBe(false);
+  });
+
+  it.each([
+    ['ausente', {}],
+    ['nulo', { partes: null }],
+  ])('G53: `partes` %s é por igual: o mesmo que o gravado por igual, e outro que o gravado por valores', (_, extra) => {
+    const novo = { ...PEDIDO, ...extra };
+    expect(mesmoGasto(gravado(IGUAL), novo)).toBe(true);
+    const outraOrdem = { ...novo, pessoas: ['caio', 'ana', 'beto'] };
+    expect(mesmoGasto(gravado(Object.fromEntries(Object.entries(IGUAL).reverse())), outraOrdem), 'outra ordem').toBe(
+      true,
+    );
+    expect(mesmoGasto(gravado(VALORES), novo), 'gravado por valores').toBe(false);
+    expect(TROCADAS).toHaveLength(2);
+    for (const t of TROCADAS)
+      expect(mesmoGasto(gravado(t), novo), `centavo em outra pessoa: ${JSON.stringify(t)}`).toBe(false);
+  });
+
+  it('G53: gravado por igual, e pedido por valores: é outro gasto', () => {
+    expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: VALORES })).toBe(false);
+    expect(TROCADAS).toHaveLength(2);
+    for (const t of TROCADAS)
+      expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: t }), `1 centavo: ${JSON.stringify(t)}`).toBe(false);
+  });
+
+  it('G53: `partes` idênticas às de por igual: é o mesmo gasto', () => {
+    expect(mesmoGasto(gravado(IGUAL), { ...PEDIDO, partes: IGUAL })).toBe(true);
   });
 });
 

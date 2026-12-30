@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { repartir } from '../../src/shared/gasto';
 import { abrirIphone, J, type MundoF10 } from './f10-apoio';
 import { ERRO_404, type Pessoa, type Resp, SEM_REDE, type ViagemSim } from './f14-tela-apoio';
 import { irEVoltar } from './f16-apoio';
@@ -6,7 +7,9 @@ import { esperarLeitura, esperarParada } from './f16-navegar';
 import { expect } from './helpers';
 
 // F05, telas: a API de gastos e de acertos simulada com estado, por cima da da F10. Segue a seção Interface da spec, sem usar o
-// código do app; f05-contrato.passkey.spec.ts a compara com o servidor de verdade. Pessoas, valores e taxas inventados.
+// código do app, menos `repartir`: a spec não diz a posição tirada do id, e outra conta faria um gasto por igual parecer "por
+// valores" (P533). Os resultados fixos dela estão em tests/scripts/f05-gasto.test.ts; f05-contrato.passkey.spec.ts e
+// f05-editar-contrato.passkey.spec.ts comparam o simulado com o servidor de verdade. Pessoas, valores e taxas inventados.
 
 export type Moeda = 'GBP' | 'EUR' | 'BRL';
 export interface GastoSim {
@@ -65,6 +68,8 @@ interface Corpo {
   moedaGrupo: Moeda | null;
   total: number;
   informado: boolean;
+  /** PR 5: a parte de cada um, na moeda do total; ausente ou null, por igual. */
+  partes?: Record<string, number> | null;
 }
 
 interface CorpoAcerto {
@@ -118,7 +123,7 @@ export class Gastos {
       informado: false,
       rev: 1,
       criadoEm: (this.relogio += 1000),
-      partes: this.repartir(total, pessoas),
+      partes: this.porIgual(total, pessoas, o.id),
       excluido: null,
       editado: false,
       ...resto,
@@ -146,13 +151,13 @@ export class Gastos {
     this.guardar(g, 'restaurou', por);
     g.excluido = null;
   }
-  /** Muda o gasto, como se `por` o tivesse editado. Sem `total`, sem conversão. */
+  /** Muda o gasto, como se `por` o tivesse editado. Sem `total`, sem conversão; sem `partes`, por igual. */
   editar(id: string, por: string, o: Partial<GastoSim> & { pessoas?: string[] }): GastoSim {
     const g = this.porId(id)!;
     const { pessoas = Object.keys(g.partes), ...resto } = o;
     this.guardar(g, 'editou', por);
     Object.assign(g, { total: o.valor ?? g.total }, resto, { editado: true });
-    g.partes = this.repartir(g.total, pessoas);
+    g.partes = o.partes ?? this.porIgual(g.total, pessoas, g.id);
     return g;
   }
   /** Os gastos em que a pessoa já esteve e não está mais, pela última versão em que estava. */
@@ -222,10 +227,15 @@ export class Gastos {
       this.acertos.some((a) => a.viagemId === v.id && this.doPar(a, id))
     );
   }
-  private repartir(total: number, pessoas: string[]): Record<string, number> {
-    const [base, sobra] = [Math.floor(total / pessoas.length), total % pessoas.length];
-    return Object.fromEntries([...pessoas].sort().map((p, i) => [p, base + (i < sobra ? 1 : 0)]));
-  }
+  private porIgual = (total: number, pessoas: string[], id: string): Record<string, number> =>
+    repartir(
+      total,
+      pessoas,
+      pessoas.map(() => 1),
+      id,
+    );
+  private mesmasPartes = (a: Record<string, number>, b: Record<string, number>) =>
+    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((p) => a[p] === b[p]);
   private readonly soMeu = (g: Pick<GastoSim, 'pagador' | 'partes'>) =>
     Object.keys(g.partes).every((p) => p === g.pagador);
   moeda(viagem: string): Moeda | null {
@@ -358,8 +368,9 @@ export class Gastos {
     const conta = this.converter(v, c);
     if ('status' in conta) return conta;
     const { id, dia, moeda, valor, pagador, pessoas } = c;
+    const partes = c.partes ?? this.porIgual(conta.total, pessoas, id);
     const g = this.por(v, {
-      ...{ id, criadoPor: eu, pagador, descricao: c.descricao.trim(), dia, moeda, valor, pessoas, ...conta },
+      ...{ id, criadoPor: eu, pagador, descricao: c.descricao.trim(), dia, moeda, valor, partes, ...conta },
       criadoEm: Date.now(),
     });
     return { status: 201, json: { gasto: this.json(g) } };
@@ -377,11 +388,15 @@ export class Gastos {
     const invalido = this.invalido(eu, c);
     if (invalido) return invalido;
     if (g.excluido || c.rev !== g.rev) return erro(409, 'gasto_mudou', agora());
+    // PR 5, G58: um app antigo, que não conhece `partes`, apagaria a divisão por valores.
+    if (c.partes === undefined && !this.mesmasPartes(g.partes, this.porIgual(g.total, Object.keys(g.partes), g.id)))
+      return erro(400, 'corpo_invalido');
     if (this.versoesDe(g.id).length >= MUDANCAS_MAX) return erro(409, 'limite_de_mudancas');
     const conta = this.converter(v, c, g);
     if ('status' in conta) return conta;
     const { dia, moeda, valor, pagador, pessoas } = c;
-    this.editar(g.id, eu, { descricao: c.descricao.trim(), dia, moeda, valor, pagador, pessoas, ...conta });
+    const partes = c.partes ?? this.porIgual(conta.total, pessoas, g.id);
+    this.editar(g.id, eu, { descricao: c.descricao.trim(), dia, moeda, valor, pagador, partes, ...conta });
     return { status: 200, json: agora() };
   }
 
@@ -408,7 +423,17 @@ export class Gastos {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(c.dia)) return erro(400, 'dia_invalido');
     if (c.pessoas.length === 0) return erro(400, 'sem_pessoas');
     if (c.pagador !== eu && !c.pessoas.includes(eu)) return erro(400, 'voce_nao_esta_no_gasto');
-    return null;
+    return this.partesInvalidas(c);
+  }
+  private partesInvalidas({ partes, pagador, pessoas, total }: Corpo): Resp {
+    if (partes === undefined || partes === null) return null;
+    if (typeof partes !== 'object' || pessoas.every((p) => p === pagador)) return erro(400, 'corpo_invalido');
+    const v = Object.values(partes);
+    const certas =
+      Object.keys(partes).sort().join() === [...pessoas].sort().join() &&
+      v.every((x) => Number.isInteger(x) && x >= 0 && x <= VALOR_MAX) &&
+      v.reduce((a, b) => a + b, 0) === total;
+    return certas ? null : erro(400, 'partes_invalidas');
   }
   private igual = (g: GastoSim, c: Corpo) =>
     g.descricao === c.descricao.trim() &&
@@ -416,7 +441,7 @@ export class Gastos {
     g.moeda === c.moeda &&
     g.valor === c.valor &&
     g.pagador === c.pagador &&
-    Object.keys(g.partes).sort().join() === [...c.pessoas].sort().join();
+    this.mesmasPartes(g.partes, c.partes ?? this.porIgual(g.total, c.pessoas, g.id));
 
   /** Quem pode entrar, a moeda do grupo e o total. `g`: o gasto de agora, ao editar. */
   private converter(

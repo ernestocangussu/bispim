@@ -26,12 +26,13 @@ interface Props {
 }
 
 function Historico({
-  gasto: { id, rev },
+  gasto,
   conta,
   viagemId,
   pessoas,
   aoSumir,
 }: Pick<Props, 'gasto' | 'conta' | 'viagemId' | 'pessoas' | 'aoSumir'>) {
+  const { id, rev } = gasto;
   const [lido, setLido] = useState<HistoricoDoGasto | 'falhou' | null>(null);
   const [tentativa, setTentativa] = useState(0);
   const sumir = useRef(aoSumir);
@@ -56,10 +57,13 @@ function Historico({
 
   function nomeDe(quem: string): string {
     if (quem === conta) return textos.viagem.voce;
-    // A lista traz todos os membros ativos: quem só está no histórico já saiu da viagem.
-    const so = pessoas.some((p) => p.id === quem) || lido === null || lido === 'falhou';
-    const nome = so ? undefined : lido.pessoas.find((p) => p.id === quem)?.nome;
-    return nome === undefined ? nomeNaLista(pessoas, quem) : textos.reservas.exMembro(nome);
+    const naLista = pessoas.some((p) => p.id === quem) || lido === null || lido === 'falhou';
+    const nome = naLista ? undefined : lido.pessoas.find((p) => p.id === quem)?.nome;
+    if (nome === undefined) return nomeNaLista(pessoas, quem);
+    // A lista traz os membros e quem está no gasto: quem só está no histórico já saiu da viagem. Quem está no gasto e falta
+    // nela entrou depois da última leitura.
+    const noGasto = [gasto.pagador, gasto.criadoPor, gasto.excluido?.por, ...Object.keys(gasto.partes)].includes(quem);
+    return noGasto ? nome : textos.reservas.exMembro(nome);
   }
   const acaoDe = ({ acao, antes, depois }: VersaoDoGasto) =>
     !antes ? th.incluiu : !depois ? th.tirou : th.acoes[acao];
@@ -103,7 +107,7 @@ function Historico({
                   {quando(v.em)}
                   {editouSemMudar(v) && ` · ${th.semMudanca}`}
                 </span>
-                {oQueMudou(v.antes, v.depois, conta, nomeDe).map(({ campo, texto }) => (
+                {oQueMudou(v.antes, v.depois, conta, nomeDe, id).map(({ campo, texto }) => (
                   <span key={campo} className="linha-sub mudanca-do-gasto">
                     {th.campos[campo]}: <b>{texto}</b>
                   </span>

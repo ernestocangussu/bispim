@@ -1,7 +1,7 @@
 // Gastos do grupo (F05): ler e lançar; corrigir, excluir e restaurar estão em mudancas-gasto.ts. Só quem pagou e quem está na divisão veem um gasto, e nem o criador da viagem vê os outros: o
 // filtro está no SQL de cada comando. Como no resto do app, a permissão é conferida no mesmo SQL que grava; as leituras do
 // batch só explicam a recusa.
-import { converter, GASTOS_POR_VIAGEM_MAX, repartir, soDeQuemPagou, valorAceito } from '../shared/gasto';
+import { converter, GASTOS_POR_VIAGEM_MAX, mesmasPartes, partesDe, soDeQuemPagou, valorAceito } from '../shared/gasto';
 import type { Acerto, DadosDoGasto, Gasto, GastoTirado, Moeda } from '../shared/gasto';
 import { acertoDa, LINHA_DE_ACERTO, VEJO_ACERTO, type LinhaDeAcerto } from './acertos';
 import { AGORA } from './convite';
@@ -130,6 +130,11 @@ export interface NovoGasto extends Pick<Gasto, 'id' | 'descricao' | 'dia' | 'moe
   total: number;
   /** O total foi digitado, em vez de convertido. */
   informado: boolean;
+  /**
+   * Por valores: quanto cabe a cada um em `pessoas`, somando `total`. null: por igual. Ausente também é por igual, mas um
+   * app de antes desta opção não sabe que o gasto que corrige é por valores: aí, a correção é recusada.
+   */
+  partes?: Record<string, number> | null;
 }
 
 export type RecusaGasto =
@@ -178,15 +183,6 @@ export async function conferirTotal(db: D1Database, novo: PedidoDeGasto, gravado
   return { ...conta, taxaDia, recusa: valorAceito(total) ? mudou(total, taxaDia) : { erro: 'valor_invalido' } };
 }
 
-/** Quanto cabe a cada pessoa. */
-export const partesDe = ({ total, pessoas }: PedidoDeGasto, id: string) =>
-  repartir(
-    total,
-    pessoas,
-    pessoas.map(() => 1),
-    id,
-  );
-
 /** O gasto gravado é o que este pedido deixaria? */
 export function mesmoGasto(g: Gasto, novo: PedidoDeGasto, { moedaTotal, informado }: Conversao): boolean {
   return (
@@ -198,8 +194,7 @@ export function mesmoGasto(g: Gasto, novo: PedidoDeGasto, { moedaTotal, informad
     g.moedaTotal === moedaTotal &&
     g.total === novo.total &&
     g.informado === informado &&
-    Object.keys(g.partes).length === novo.pessoas.length &&
-    novo.pessoas.every((p) => Object.hasOwn(g.partes, p))
+    mesmasPartes(g.partes, partesDe(novo, g.id))
   );
 }
 

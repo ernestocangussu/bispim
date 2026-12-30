@@ -1187,6 +1187,33 @@ test('P518, P471: a restauração descartada que não gravou não avisa nada, e 
   expect(await m.contarEnviadosDepois(RESTAURAR)).toBe(1);
 });
 
+for (const caso of ['o detalhe foi reaberto', 'a releitura falha'] as const)
+  test(`P523: a restauração descartada que não gravou, e ${caso}: avisa, com a descrição do gasto`, async ({
+    page,
+  }) => {
+    const { m, g } = await abrirDevendo(page, { mais: (g) => g.excluir('g1', 'ana') });
+    await perguntarRestaurar(page, 'g1');
+    m.segurar(RESTAURAR);
+    const soltar = m.segurar(LER_GASTOS);
+    await confirmar(page);
+    await expect.poll(() => m.contar(RESTAURAR)).toBe(1);
+    await page.clock.fastForward(10_500);
+    await expect(visivel(page, 'Sem resposta. Conferindo…')).toHaveCount(1);
+    await page.getByTestId('cancelar').click();
+    await expect(painel(page)).toHaveCount(0);
+    await esperarParada(page);
+    if (await detalhe(page).isVisible()) await page.getByTestId('fechar-folha').click();
+    await semCamada(page);
+    await expect(erro(page), 'ainda não se sabe').toHaveCount(0);
+    if (caso === 'a releitura falha') m.regra(LER_GASTOS, SEM_REDE, 'resposta', 99);
+    else await abrirDetalhe(page, 'g1');
+    soltar();
+    await expect(erro(page).filter({ hasText: 'Jantar inventado' }).first()).toBeVisible();
+    await expect(visivel(page, 'Gasto restaurado.')).toHaveCount(0);
+    expect(g.porId('g1')!.excluido).not.toBeNull();
+    expect(await m.contarEnviadosDepois(RESTAURAR)).toBe(1);
+  });
+
 // ---------------------------------------------------------------------------------------------------------------------
 // As combinações: tests/scripts/f05-gasto.test.ts; o gasto novo: f05-gastos.spec.ts.
 test.describe('G44: alguém sai da viagem com a folha de edição aberta', () => {
@@ -1446,7 +1473,7 @@ test.describe('P524: quem está no gasto e falta na lista de pessoas', () => {
     expect(corpos(m)).toHaveLength(2);
     expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'ana', valor: 1000, descricao: 'Da Ana, de novo' });
     expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia', 'duda']);
-    expect(g.porId('g1')!.partes).toEqual({ ana: 334, bia: 333, duda: 333 });
+    expect(g.porId('g1')!.partes).toEqual({ ana: 333, bia: 333, duda: 334 });
   });
 
   test('P524 e G26: na folha do conflito, a Duda é opção, sem estar escolhida; relida a lista, Salvar grava por cima', async ({
@@ -1472,6 +1499,29 @@ test.describe('P524: quem está no gasto e falta na lista de pessoas', () => {
     expect(corpos(m)).toHaveLength(2);
     expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'ana', descricao: 'Da Ana' });
     expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
+  });
+
+  test('P529 e G26: na folha do conflito, a Duda, nova na divisão, vem desmarcada; o pé não a cita, e Salvar grava sem ela', async ({
+    page,
+  }) => {
+    const x = await abrir(page);
+    const { m, g } = x;
+    await conflitoComDuda(page, x, 'divisão');
+    await expect(conflito(page)).toContainText('alguém da viagem');
+    await expect(campo(page, 'pessoa-duda')).not.toBeChecked();
+    await expect(campo(page, 'quem-ve')).toHaveText('Ana e Bia veem este gasto');
+    m.religar();
+    if ((await avisoSemNome(page).count()) > 0) await reler(page).click();
+    await expect(avisoSemNome(page)).toHaveCount(0);
+    await expect(nomeNaDivisao(page, 'duda')).toContainText('Duda');
+    await expect(campo(page, 'pessoa-duda'), 'relida a lista, continua desmarcada').not.toBeChecked();
+    await expect(campo(page, 'quem-ve')).toHaveText('Ana e Bia veem este gasto');
+    await salvar(page).click();
+    await semCamada(page);
+    expect(corpos(m)).toHaveLength(2);
+    expect(corpos(m)[1]).toMatchObject({ rev: 2, pagador: 'ana', descricao: 'Da Ana' });
+    expect(corpos(m)[1]!.pessoas).toEqual(['ana', 'bia']);
+    expect(g.porId('g1')!.partes).toEqual({ ana: 500, bia: 500 });
   });
 
   test('P524: a releitura demora: nada sai durante a espera, nem na primeira leitura nem na de "Tentar de novo"', async ({

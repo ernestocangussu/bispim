@@ -5,7 +5,7 @@ import { contas, NOMES, type Quem } from './f05-contrato-apoio';
 import { MundoF10 } from './f10-apoio';
 import { expect, TEM_BANCO, test } from './helpers';
 
-// F05, PR 3: a tela contra o servidor de verdade (wrangler dev), e o simulado dos testes de tela (f05-apoio.ts) contra o mesmo
+// F05, PR 3 e PR 5 (`partes`): a tela contra o servidor de verdade (wrangler dev), e o simulado dos testes de tela (f05-apoio.ts) contra o mesmo
 // servidor, ao editar, restaurar e ler as versões. Chromium com passkey virtual. Sem câmbio: a conversão é a digitada.
 
 test.skip(!TEM_BANCO, 'precisa do servidor local');
@@ -89,7 +89,7 @@ test('Interface: o servidor simulado responde como o de verdade ao editar, resta
     },
   };
   type Lado = (typeof lados)['real'];
-  const [G1, G2, G3] = [randomUUID(), randomUUID(), randomUUID()];
+  const [G1, G2, G3, G4] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const lista = (l: Lado) => `/api/viagens/${l.viagem}/gastos`;
   const um =
     (id: string, fim = '') =>
@@ -107,7 +107,32 @@ test('Interface: o servidor simulado responde como o de verdade ao editar, resta
   const rev = (n: unknown) => () => ({ rev: n });
   const semBeto = (n: number) => gasto((l) => ({ pessoas: [l.ids.Ana], descricao: 'Sem o Beto', rev: n }));
   const euro = { moeda: 'EUR', valor: 5000, total: 4300, informado: true };
+  const soDela = (extra: Extra) => gasto((l) => ({ pessoas: [l.ids.Ana], partes: { [l.ids.Ana]: 1000 }, ...extra }));
   type Passo = [string, number, Quem, string, (l: Lado) => string, ((l: Lado) => unknown)?];
+  /** PR 5: a parte da Ana e a do Beto. */
+  const partes = (a: unknown, b: unknown) => (l: Lado) => ({ [l.ids.Ana]: a, [l.ids.Beto]: b });
+  const por = (p: ReturnType<typeof partes>, extra: Extra = {}) => gasto((l) => ({ partes: p(l), ...extra }));
+  const porValores: Passo[] = [
+    ['partes que não somam', 400, 'Ana', 'POST', lista, por(partes(300, 699), { id: G4 })],
+    ['parte negativa', 400, 'Ana', 'POST', lista, por(partes(-1, 1001), { id: G4 })],
+    ['partes que não são objeto', 400, 'Ana', 'POST', lista, gasto({ id: G4, partes: 'x' })],
+    ['partes só do Beto', 400, 'Ana', 'POST', lista, gasto((l) => ({ id: G4, partes: { [l.ids.Beto]: 1000 } }))],
+    ['só de quem pagou, com partes', 400, 'Ana', 'POST', lista, soDela({ id: G4 })],
+    ['lança por valores', 201, 'Ana', 'POST', lista, por(partes(300, 700), { id: G4 })],
+    ['repete por valores', 200, 'Ana', 'POST', lista, por(partes(300, 700), { id: G4 })],
+    ['repete com outra divisão', 409, 'Ana', 'POST', lista, por(partes(301, 699), { id: G4 })],
+    ['repete sem partes', 409, 'Ana', 'POST', lista, gasto({ id: G4 })],
+    ['app antigo', 400, 'Ana', 'PUT', um(G4), gasto({ rev: 1, descricao: 'Outra' })],
+    ['app antigo, quem não pode', 403, 'Beto', 'PUT', um(G4), gasto({ rev: 1 })],
+    ['app antigo, rev velha', 409, 'Ana', 'PUT', um(G4), gasto({ rev: 9 })],
+    ['muda só a divisão', 200, 'Ana', 'PUT', um(G4), por(partes(0, 1000), { rev: 1 })],
+    ['repete a divisão', 200, 'Ana', 'PUT', um(G4), por(partes(0, 1000), { rev: 1 })],
+    ['outra divisão, rev velha', 409, 'Ana', 'PUT', um(G4), por(partes(1, 999), { rev: 1 })],
+    ['volta a por igual', 200, 'Ana', 'PUT', um(G4), gasto({ rev: 2, partes: null })],
+    ['versões por valores', 200, 'Beto', 'GET', um(G4, '/versoes')],
+    ['lista por valores', 200, 'Beto', 'GET', lista],
+    ['exclui o por valores', 204, 'Ana', 'DELETE', um(G4), rev(3)],
+  ];
   const semCaio: Passo[] = [
     ['lança', 201, 'Ana', 'POST', lista, gasto({ id: G1 })],
     ['versões, nenhuma', 200, 'Beto', 'GET', um(G1, '/versoes')],
@@ -239,6 +264,7 @@ test('Interface: o servidor simulado responde como o de verdade ao editar, resta
       expect.soft(normal(lados.sim, s), `${nome}: simulado diferente do servidor`).toEqual(normal(lados.real, r));
     }
   };
+  await rodar(porValores);
   await rodar(semCaio);
   // O Caio entra nos dois lados.
   const convite = await real.pedir('Ana', 'POST', `/api/viagens/${real.viagem}/convites`);
