@@ -154,10 +154,16 @@ export function DialogoGasto({
   /** O gasto corrigido: o de quando a folha abriu ou, depois de um conflito, o de agora. */
   const [base, setBase] = useState(gasto ?? null);
   const [conflito, setConflito] = useState<{ rev: number; por: Autor | null } | null>(null);
+  // Sem gasto nenhum, quem sai some da lista: fica guardado aqui, como quem saiu.
+  const [conhecidas, setConhecidas] = useState(dados.pessoas);
+  const novas = dados.pessoas.filter((p) => !conhecidas.some((c) => c.id === p.id));
+  if (novas.length > 0) setConhecidas([...conhecidas, ...novas]);
+  const sumiram = conhecidas.filter((c) => !dados.pessoas.some((p) => p.id === c.id));
+  const todasAsPessoas = [...dados.pessoas, ...sumiram.map((p) => ({ ...p, ativo: false }))];
   // Quem já saiu da viagem só continua num gasto em que já estava.
-  const pessoasPossiveis = pessoasDoGasto(dados.pessoas, base).map((p) => ({
+  const pessoasPossiveis = pessoasDoGasto(todasAsPessoas, base).map((p) => ({
     ...p,
-    nome: nomeNaLista(dados.pessoas, p.id),
+    nome: nomeNaLista(todasAsPessoas, p.id),
   }));
   const todos = dados.pessoas.filter((p) => p.ativo).map((p) => p.id);
   const [inicial] = useState(() => ({
@@ -192,12 +198,7 @@ export function DialogoGasto({
 
   // Alguém pode ter saído da viagem com a folha aberta. Continua à vista, e a folha não salva, até a pessoa mudar isso.
   const saiu = quemSaiu(dados.pessoas, form, base);
-  // Sem gasto nenhum, quem sai some da lista: o nome fica guardado.
-  const [conhecidas, setConhecidas] = useState(dados.pessoas);
-  const novas = dados.pessoas.filter((p) => !conhecidas.some((c) => c.id === p.id));
-  if (novas.length > 0) setConhecidas([...conhecidas, ...novas]);
-  const nomeDeQuemSaiu = (id: string) =>
-    [...dados.pessoas, ...conhecidas].find((p) => p.id === id)?.nome ?? textos.convites.exMembro;
+  const nomeDeQuemSaiu = (id: string) => todasAsPessoas.find((p) => p.id === id)?.nome ?? textos.convites.exMembro;
   const alguemSaiu = saiu.pagador !== null || saiu.divisao.length > 0;
   /** O que falta mudar por isso, em cada campo. Quem voltou à viagem não está aqui. */
   const errosDeSaida: Erros = {

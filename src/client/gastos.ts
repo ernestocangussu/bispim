@@ -110,23 +110,27 @@ export const mesmoGasto = (g: Gasto, novo: Omit<NovoGasto, 'id'>): boolean =>
 
 type QuemEsta = Pick<Gasto, 'pagador' | 'partes'>;
 
+const jaEstava = (base: QuemEsta | null, id: string): boolean =>
+  base !== null && (id === base.pagador || Object.hasOwn(base.partes, id));
+
 /** Quem pode pagar ou dividir: os membros e, ao corrigir (`base`), quem já saiu da viagem mas já estava no gasto. */
 export const pessoasDoGasto = (pessoas: GastosDaViagem['pessoas'], base: QuemEsta | null): GastosDaViagem['pessoas'] =>
-  pessoas.filter((p) => p.ativo || (base !== null && (p.id === base.pagador || Object.hasOwn(base.partes, p.id))));
+  pessoas.filter((p) => p.ativo || jaEstava(base, p.id));
 
 /**
  * De quem está escolhido na folha, quem não pode mais estar no gasto porque saiu da viagem: o pagador (ou null) e os da
- * divisão. Enquanto houver alguém, a folha não salva: ninguém entra no lugar sem a pessoa escolher.
+ * divisão. Quem já estava no gasto corrigido vale, mesmo que não venha em `pessoas`. Enquanto houver alguém, a folha não
+ * salva: ninguém entra no lugar sem a pessoa escolher.
  */
 export function quemSaiu(
   pessoas: GastosDaViagem['pessoas'],
   escolha: Pick<NovoGasto, 'pagador' | 'pessoas'>,
   base: QuemEsta | null,
 ): { pagador: string | null; divisao: string[] } {
-  const podem = new Set(pessoasDoGasto(pessoas, base).map((p) => p.id));
+  const pode = (id: string) => jaEstava(base, id) || pessoas.some((p) => p.ativo && p.id === id);
   return {
-    pagador: podem.has(escolha.pagador) ? null : escolha.pagador,
-    divisao: escolha.pessoas.filter((id) => !podem.has(id)),
+    pagador: pode(escolha.pagador) ? null : escolha.pagador,
+    divisao: escolha.pessoas.filter((id) => !pode(id)),
   };
 }
 

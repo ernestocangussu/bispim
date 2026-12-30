@@ -465,6 +465,8 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
     feitoFechada?: string;
     naoExiste: string;
     mensagem?: (e: unknown) => string;
+    /** Descartada pela pessoa, sem resposta, e a releitura mostra que não gravou: não avisa nada. */
+    calaSeDescartada?: boolean;
   }) {
     const mensagemDoErro = o.mensagem ?? mensagemDe;
     // Depois dos 10 s, a pessoa pode ter fechado a confirmação e aberto outra coisa.
@@ -490,6 +492,9 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
         const pronto = lida && o.pronto(lida);
         if (!pronto) {
           const sumiu = lida !== null && pronto === null;
+          const p = naTela.current;
+          const descartada = !aberta() && !(p?.tipo === 'ver' && p.id === o.id);
+          if (o.calaSeDescartada && descartada && incerto(e) && pronto === false) return;
           if (sumiu) erro(sobre(o.naoExiste));
           else erro(sobre(!lida && incerto(e) ? textos.viagem.semRespostaSemAtualizar : mensagemDoErro(e)));
           // Com a resposta perdida, dá para tentar de novo daqui; nas recusas, a tela estava velha.
@@ -537,6 +542,8 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
       },
       feito: t.restaurado,
       naoExiste: t.naoExiste,
+      // O gasto continua excluído, como a pessoa o deixou.
+      calaSeDescartada: true,
       mensagem: (e) =>
         e instanceof ErroApi && e.codigo === 'moeda_do_grupo_mudou'
           ? t.restaurarOutraMoeda(t.moedas[g.moedaTotal], t.moedas[(e.corpo as Pick<Gasto, 'moeda'>).moeda])
