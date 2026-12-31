@@ -23,7 +23,10 @@ export interface DocumentoPdf {
   medidas: MedidaDaPagina[];
   /** A primeira página, desenhada ao abrir. Só na primeira vez; depois, null. */
   tomarPrimeira: () => HTMLCanvasElement | null;
-  /** Desenha a página `n` (a partir de 1). Cancelado, rejeita. */
+  /**
+   * Desenha a página `n` (a partir de 1). Cancelado, rejeita. Da segunda em diante, rejeita também se passar 20 s sem
+   * avançar, ou se faltou uma parte do leitor e a página ficou incompleta.
+   */
   desenhar: (n: number, larguraCss: number, sinal: AbortSignal) => Promise<HTMLCanvasElement>;
   /** Encerra o leitor e libera a memória. */
   fechar: () => void;
@@ -50,8 +53,12 @@ async function comLimite<T>(
  * Deixa o arquivo no cache do navegador, de onde o `import` e o worker o leem. Neles não dá para ver os bytes chegando
  * nem cancelar, e um limite no total derrubaria uma rede só lenta. A política de segurança não deixa rodar um `blob:`.
  */
-const trazer = (endereco: string, deFora?: AbortSignal) =>
-  comLimite(async (signal, renovar) => {
+const trazer = (endereco: string, deFora?: AbortSignal, aoChegar = () => {}) =>
+  comLimite(async (signal, renovarLimite) => {
+    const renovar = () => {
+      renovarLimite();
+      aoChegar();
+    };
     const resposta = await fetch(endereco, { signal });
     if (!resposta.ok) throw new ErroLeitor(`${resposta.status}`);
     renovar();
@@ -140,6 +147,19 @@ function criarWorker(sinal: AbortSignal): Promise<Worker> {
   }).finally(() => ouvindo.abort());
 }
 
+/** Uma imagem ou fonte da página não pôde ser lida? O pdf.js só a pula, e o desenho termina sem erro. */
+async function ficouIncompleta(pagina: Pdfjs.PDFPageProxy): Promise<boolean> {
+  for (const [, imagem] of pagina.objs) if (imagem === null) return true;
+  // O que é de mais de uma página fica à parte. A página diz de quais precisa.
+  const { argsArray } = await pagina.getOperatorList();
+  return (argsArray as unknown[]).flat().some((id) => {
+    if (typeof id !== 'string' || !id.startsWith('g_') || !pagina.commonObjs.has(id)) return false;
+    // Imagem: null. Fonte: o texto do erro.
+    const peca: unknown = pagina.commonObjs.get(id);
+    return peca === null || typeof peca === 'string';
+  });
+}
+
 export function soltarCanvas(canvas: HTMLCanvasElement) {
   // O Safari só devolve a memória do canvas quando ele encolhe.
   canvas.width = 0;
@@ -182,6 +202,14 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   // As fontes e os mapas de letras que o PDF não traz, e os decodificadores de imagem: buscados aqui, e não no worker,
   // onde não teriam limite de tempo.
   const decodificadoresAqui = new Set<string>();
+  let faltouPeca = false;
+  /** Os limites das páginas sendo desenhadas: com uma peça chegando, nenhuma está presa. */
+  const esperando = new Set<() => void>();
+  const trazerPeca = (endereco: string) =>
+    trazer(endereco, sinal, () => esperando.forEach((renovar) => renovar())).catch((e: unknown) => {
+      faltouPeca = true;
+      throw e;
+    });
   class Pecas {
     constructor(private readonly pastas: Record<string, string | null>) {}
     async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
@@ -189,13 +217,13 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       try {
         if (kind === 'wasmUrl') {
           if (decodificador !== undefined && !decodificadoresAqui.has(decodificador)) {
-            await trazer(`${this.pastas[kind] ?? ''}${decodificador}`, sinal);
+            await trazerPeca(`${this.pastas[kind] ?? ''}${decodificador}`);
             decodificadoresAqui.add(decodificador);
           }
           // Recusado de propósito: o worker passa para o arquivo em JavaScript, que agora está no cache.
           throw new Error('sem WebAssembly');
         }
-        const peca = await trazer(`${this.pastas[kind] ?? ''}${filename}`, sinal);
+        const peca = await trazerPeca(`${this.pastas[kind] ?? ''}${filename}`);
         return new Uint8Array(await peca.arrayBuffer());
       } catch (e) {
         // Sem a peça, o pdf.js desenha como der. Com a rede travada ao abrir, é melhor avisar e deixar tentar de novo.
@@ -226,7 +254,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
     });
     const pdf = await Promise.race([tarefa.promise, interrompido]);
 
-    const desenhar = async (n: number, largura: number, s: AbortSignal) => {
+    const desenhar = async (n: number, largura: number, s: AbortSignal, avancou = () => {}) => {
       const pagina = await pdf.getPage(n);
       s.throwIfAborted();
       const ponto = pagina.getViewport({ scale: 1 });
@@ -235,10 +263,15 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       canvas.width = px.largura;
       canvas.height = px.altura;
       const desenho = pagina.render({ canvas, viewport: pagina.getViewport({ scale: px.largura / ponto.width }) });
+      desenho.onContinue = (seguir: () => void) => {
+        avancou();
+        seguir();
+      };
       const parar = () => desenho.cancel();
       s.addEventListener('abort', parar, { once: true });
       try {
         await desenho.promise;
+        if (n > 1 && faltouPeca && (await ficouIncompleta(pagina))) throw new ErroLeitor('página incompleta');
         s.throwIfAborted();
         return canvas;
       } catch (e) {
@@ -249,6 +282,16 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         pagina.cleanup();
       }
     };
+
+    const desenharComLimite = (n: number, largura: number, s: AbortSignal) =>
+      comLimite(async (signal, renovar) => {
+        esperando.add(renovar);
+        try {
+          return await desenhar(n, largura, signal, renovar);
+        } finally {
+          esperando.delete(renovar);
+        }
+      }, s);
 
     primeira = await Promise.race([desenhar(1, larguraCss, sinal), interrompido]);
     // Todas antes de mostrar: cada página já nasce com o seu lugar, e a rolagem não pula.
@@ -274,7 +317,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         primeira = null;
         return canvas;
       },
-      desenhar,
+      desenhar: (n, largura, s) => (n === 1 ? desenhar : desenharComLimite)(n, largura, s),
       fechar,
     };
   } catch (e) {

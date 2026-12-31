@@ -86,7 +86,7 @@ function Pagina({ documento, n, medida, largura }: PaginaProps) {
       // Pelo React, o estilo vai por script, o que a política de segurança aceita.
       style={{ aspectRatio: `${medida.largura} / ${medida.altura}` }}
     >
-      {falhou && <p>{ta.paginaNaoAbriu}</p>}
+      {falhou && (n === 1 ? <p>{ta.paginaNaoAbriu}</p> : <p data-testid="pagina-sem-imagem">{ta.paginaSemImagem}</p>)}
     </div>
   );
 }

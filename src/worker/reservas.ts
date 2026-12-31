@@ -617,6 +617,11 @@ export async function registrarAnexo(
   return recusaDeAnexo(primeira<DiagnosticoAnexo>(leitura), anexo.tamanho, tetoTotal) ?? 'nao_encontrado';
 }
 
+/** A linha deste anexo existe? Depois de uma falha do banco, em que o registro pode ter valido. */
+export async function anexoRegistrado(db: D1Database, { id, chave }: NovoAnexo): Promise<boolean> {
+  return (await comando(db, `SELECT 1 FROM anexo WHERE id = ?1 AND chave = ?2`, [id, chave]).first()) !== null;
+}
+
 /** Chave, nome e tipo do anexo para o download; null se não existe para quem pede (404). */
 export async function abrirAnexo(
   db: D1Database,

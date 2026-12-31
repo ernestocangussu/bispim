@@ -22,9 +22,11 @@ import { navegar } from './rota';
 export interface Mensagens {
   erro: (mensagem: string | null) => void;
   aviso: (mensagem: string | null) => void;
+  /** Só para a lista de viagens. null: ela carregou, e o erro dela sai; o de outra ação fica. */
+  erroDaLista: (mensagem: string | null) => void;
 }
 
-export const MensagensContext = createContext<Mensagens>({ erro: () => {}, aviso: () => {} });
+export const MensagensContext = createContext<Mensagens>({ erro: () => {}, aviso: () => {}, erroDaLista: () => {} });
 
 export function useMensagens(): Mensagens {
   return useContext(MensagensContext);

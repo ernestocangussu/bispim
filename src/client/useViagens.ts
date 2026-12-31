@@ -43,7 +43,7 @@ const sem = (e: EstadoLista, id: string): EstadoLista =>
  * enquanto lê a nova.
  */
 export function useViagens(conta: string, { comAnterior = false } = {}) {
-  const { erro } = useMensagens();
+  const { erroDaLista } = useMensagens();
   const [estado, setEstado] = useState<EstadoLista>(() =>
     comAnterior && ultimaLida?.conta === conta
       ? { tipo: 'pronto', viagens: ultimaLida.viagens, desatualizada: false }
@@ -65,6 +65,7 @@ export function useViagens(conta: string, { comAnterior = false } = {}) {
       if (vivo.current && numero === ultima.current) {
         setEstado({ tipo: 'pronto', viagens, desatualizada: false });
         setLidaEm(Date.now());
+        erroDaLista(null);
       }
       return viagens;
     } catch (e) {
@@ -81,13 +82,13 @@ export function useViagens(conta: string, { comAnterior = false } = {}) {
         } else if (ultimaLida) {
           setEstado({ tipo: 'pronto', viagens: ultimaLida.viagens, desatualizada: true });
         } else {
-          erro(mensagemDe(e));
+          erroDaLista(mensagemDe(e));
           setEstado({ tipo: 'falhou' });
         }
       }
       return null;
     }
-  }, [conta, erro, vivo]);
+  }, [conta, erroDaLista, vivo]);
 
   useEffect(() => {
     const tirar = (dona: string, id: string) => {

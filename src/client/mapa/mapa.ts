@@ -61,6 +61,9 @@ function criar(caixa: HTMLElement, enquadramento: Enquadramento, tema: TemaDaCap
 
 // ---- Prévia ----
 
+/** Quanto o mapa passa da moldura em cada lado, em px da tela: sem isso, a borda dele deixa ver o fundo escuro. */
+const SOBRA_PX = 1;
+
 export interface Previa {
   enquadrar: (e: Enquadramento) => void;
   /** Anda isto na prévia, em px da tela; devolve o novo centro. */
@@ -83,9 +86,10 @@ export function abrirPrevia(
   } catch (e) {
     throw new ErroDoMapa('mapa', { cause: e });
   }
-  const reducao = () => moldura.clientWidth / MAPA_LARGURA;
+  // A largura com a fração, que `clientWidth` arredonda, e SOBRA_PX a mais: a borda do mapa fica fora da moldura.
+  const reducao = () => (parseFloat(getComputedStyle(moldura).width) + 2 * SOBRA_PX) / MAPA_LARGURA;
   const reduzir = () => {
-    caixa.style.transform = `scale(${reducao()})`;
+    caixa.style.transform = `translate(${-SOBRA_PX}px, ${(-SOBRA_PX * CAPA_ALTURA) / CAPA_LARGURA}px) scale(${reducao()})`;
   };
   reduzir();
   const vigia = new ResizeObserver(reduzir);
