@@ -381,7 +381,9 @@ test.describe('C17: sair com texto não salvo', () => {
     await page.goBack();
     await semPergunta(page);
     soltar();
-    await expect(erro(page).or(page.getByTestId('erro-item')).filter({ visible: true }).first()).toContainText(/\S/);
+    await expect(erro(page).or(page.getByTestId('erro-item')).filter({ visible: true }).first()).toContainText(
+      'Passaporte',
+    );
     expect(m.itemPorId('pass')!.texto).toBe('Passaporte');
   });
 
