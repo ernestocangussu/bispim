@@ -1,7 +1,8 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import {
   abrir,
   abrirItem,
+  cena,
   circulo,
   CRIAR,
   digitarNovo,
@@ -13,10 +14,12 @@ import {
   linha,
   noCaminho,
   novoTexto,
+  simularF19,
   TELA,
+  type MundoF19,
 } from './f19-apoio';
-import { vigiarTela, vistos } from './f14-correcoes-apoio';
-import { ERRO_404, SEM_REDE } from './f14-tela-apoio';
+import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
+import { ERRO_404, SEM_REDE, type Pessoa, type Resp } from './f14-tela-apoio';
 import { descoberto } from './f16-apoio';
 import { abrirConta, esperarLeitura, fecharCamada } from './f16-navegar';
 import { pergunta, perguntou, semPergunta } from './f16-texto-apoio';
@@ -71,7 +74,8 @@ test.describe('C15: adicionar com a resposta perdida', () => {
     m.regra(CRIAR, SEM_REDE);
     await digitarNovo(page, 'cada', 'Lanterna');
     await salvarNovo(page);
-    await expect(erro(page).or(page.getByTestId('erro-novo-cada')).filter({ visible: true }).first()).toBeVisible();
+    await expect(mensagem(page)).toContainText('“Lanterna”');
+    await expect(mensagem(page)).toContainText('O servidor não respondeu.');
     await expect(novoTexto(page, 'cada')).toHaveValue('Lanterna');
     await expect(novoTexto(page, 'cada')).toBeEditable();
     await salvarNovo(page);
@@ -125,12 +129,10 @@ test.describe('C15: adicionar com a resposta perdida', () => {
     await novoTexto(page, 'cada').fill('Boia');
     await salvarNovo(page);
     await expect(comTexto(page, 'Lanterna')).toHaveCount(1);
-    // O texto novo foi salvo ou continua no campo, com a explicação, à espera de outro toque em Salvar.
-    if ((await comTexto(page, 'Boia').count()) === 0) {
-      await expect(erro(page).or(page.getByTestId('erro-novo-cada')).filter({ visible: true }).first()).toBeVisible();
-      await expect(novoTexto(page, 'cada')).toHaveValue('Boia');
-      await salvarNovo(page);
-    }
+    // O texto novo continua no campo, com a explicação, à espera de outro toque em Salvar.
+    await expect(page.getByTestId('erro-novo-cada')).toContainText('já tinha sido salvo com outro texto');
+    await expect(novoTexto(page, 'cada')).toHaveValue('Boia');
+    await salvarNovo(page);
     await expect(comTexto(page, 'Boia')).toHaveCount(1);
     expect(m.itens.filter((i) => /Lanterna|Boia/.test(i.texto)).map((i) => i.texto)).toEqual(['Lanterna', 'Boia']);
   });
@@ -153,7 +155,8 @@ test.describe('C9 e C16: editar com a rede ruim', () => {
     m.regra(EDITAR, SEM_REDE);
     await abrirItem(page, 'pass', 'Passaporte válido');
     await page.getByTestId('salvar-item').click();
-    await expect(page.getByTestId('erro-item').or(erro(page)).filter({ visible: true }).first()).toBeVisible();
+    await expect(mensagem(page)).toContainText(/“Passaporte( válido)?”/);
+    await expect(mensagem(page)).toContainText('O servidor não respondeu.');
     await expect(page.getByTestId('texto-item')).toHaveValue('Passaporte válido');
     await page.getByTestId('salvar-item').click();
     await expect(page.getByTestId('dialogo-item')).toHaveCount(0);
@@ -419,30 +422,6 @@ test.describe('C17: sair com texto não salvo', () => {
     await expect(novoTexto(page, 'cada')).toHaveValue('Lanterna');
   });
 
-  test('C17 (P613): edição sendo salva, e a pessoa usa o gesto de voltar: não pergunta, e a folha segura o texto enquanto salva; a falha avisa com o nome do item, com a folha aberta e o digitado nela', async ({
-    page,
-  }) => {
-    const m = await peloCartao(page);
-    const soltar = m.segurar(EDITAR);
-    m.regra(EDITAR, { status: 500, json: { erro: 'interno' } });
-    await abrirItem(page, 'pass', 'Passaporte válido');
-    await page.getByTestId('salvar-item').click();
-    await expect.poll(() => m.contar(EDITAR)).toBe(1);
-    await page.goBack();
-    await semPergunta(page);
-    const folhaComTexto = async () => {
-      await expect(page.getByTestId('dialogo-item')).toBeVisible();
-      await expect(page.getByTestId('texto-item')).toHaveValue('Passaporte válido');
-      await noCaminho(page, TELA);
-    };
-    await folhaComTexto();
-    soltar();
-    await expect(mensagem(page)).toContainText('Passaporte');
-    await folhaComTexto();
-    await expect(page.getByTestId('texto-item')).toBeEditable();
-    expect(m.itemPorId('pass')!.texto).toBe('Passaporte');
-  });
-
   test('C17 e C16: a viagem some com texto no campo: vai para a lista, com a mensagem, sem perguntar', async ({
     page,
   }) => {
@@ -453,6 +432,286 @@ test.describe('C17: sair com texto não salvo', () => {
     await page.getByTestId('atualizar').click();
     await noCaminho(page, '/');
     await expect(pergunta(page)).toHaveCount(0);
+    await expect(erro(page)).toHaveText('Esta viagem não está mais disponível para você.');
     await descoberto(erro(page), 'mensagem');
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+const E500 = { status: 500, json: { erro: 'interno' } };
+const folha = (page: Page) => page.getByTestId('dialogo-item');
+const opcoes = (page: Page) => page.getByTestId('opcoes-item-pass');
+const NOVO = 'Passaporte válido';
+const erros = async (page: Page) => (await vistos(page)).mensagens.filter((x) => x.startsWith('erro:'));
+
+/** Salva a edição do Passaporte e só volta com o pedido preso no servidor. `fim`: 'grava', 'perde' ou a resposta. */
+async function editarPreso(page: Page, m: MundoF19, fim: 'grava' | 'perde' | Resp): Promise<() => void> {
+  const soltar = m.segurar(EDITAR);
+  if (fim === 'perde') m.perder(EDITAR);
+  else if (fim !== 'grava') m.regra(EDITAR, fim);
+  await abrirItem(page, 'pass', NOVO);
+  await page.getByTestId('salvar-item').click();
+  await expect.poll(() => m.contar(EDITAR), 'o pedido chegou ao servidor').toBe(1);
+  return soltar;
+}
+/** O "···" do item não abre a folha. */
+async function travado(page: Page): Promise<void> {
+  await expect(opcoes(page)).toHaveAttribute('aria-disabled', 'true');
+  await opcoes(page).click({ force: true });
+  await page.waitForTimeout(200);
+  await expect(folha(page)).toHaveCount(0);
+}
+/** Livre: reabre com o texto dado, e a edição seguinte grava, sem "outra pessoa mudou". */
+async function livreEEditavel(page: Page, m: MundoF19, texto: string): Promise<void> {
+  await expect(opcoes(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await opcoes(page).click();
+  await expect(page.getByTestId('texto-item')).toHaveValue(texto);
+  await page.getByTestId('texto-item').fill('Passaporte e visto');
+  await page.getByTestId('salvar-item').click();
+  await expect(folha(page)).toHaveCount(0);
+  await expect(page.getByTestId('item-mudou')).toHaveCount(0);
+  await expect(linha(page, 'pass')).toContainText('Passaporte e visto');
+  expect(m.itemPorId('pass')!.texto).toBe('Passaporte e visto');
+}
+
+test.describe('C17: sair da folha com a edição ou a exclusão a caminho', () => {
+  for (const [nome, sair] of [
+    ['o gesto de voltar', (page: Page) => page.goBack()],
+    ['o X', (page: Page) => page.getByTestId('fechar-folha').click()],
+    ['Cancelar', (page: Page) => page.getByTestId('cancelar-item').click()],
+    ['Esc', (page: Page) => page.keyboard.press('Escape')],
+  ] as const)
+    for (const fim of ['grava', 'falha'] as const)
+      test(`C17: ${nome}, e a edição ${fim}: fecha na hora, sem pergunta; ${fim === 'grava' ? 'a lista mostra o texto novo sozinha, sem aviso' : 'um aviso, com o nome do item e o motivo'}`, async ({
+        page,
+      }) => {
+        const m = await peloCartao(page);
+        await vigiarTela(page);
+        const soltar = await editarPreso(page, m, fim === 'grava' ? 'grava' : E500);
+        await sair(page);
+        await expect(folha(page)).toHaveCount(0);
+        await semPergunta(page);
+        await noCaminho(page, TELA);
+        await expect(page.locator('dialog[open]')).toHaveCount(0);
+        expect(await erros(page), 'nada antes do fim').toEqual([]);
+        soltar();
+        if (fim === 'grava') {
+          await expect(linha(page, 'pass')).toContainText(NOVO);
+          await esperarLeitura(page);
+          expect(await erros(page)).toEqual([]);
+        } else {
+          await expect(erro(page)).toContainText(/“Passaporte( válido)?”/);
+          await expect(erro(page)).toContainText('Não foi possível concluir.');
+          await descoberto(erro(page), 'aviso');
+          await expect(linha(page, 'pass')).not.toContainText(NOVO);
+          expect(await erros(page), 'só esse aviso').toHaveLength(1);
+        }
+        await expect(folha(page), 'a folha não reabre sozinha').toHaveCount(0);
+        expect(m.contarEnviados(EDITAR)).toBe(1);
+      });
+
+  test('C17: tocar fora da folha durante o salvamento não a fecha', async ({ page }) => {
+    const m = await peloCartao(page);
+    const soltar = await editarPreso(page, m, 'grava');
+    await page.mouse.click(196, 20);
+    await page.waitForTimeout(400);
+    await expect(folha(page)).toBeVisible();
+    await expect(page.getByTestId('texto-item')).toHaveValue(NOVO);
+    soltar();
+    await expect(folha(page)).toHaveCount(0);
+    await expect(linha(page, 'pass')).toContainText(NOVO);
+  });
+
+  for (const onde of ['aba', 'viagem'] as const)
+    test(`C17 e C13: a edição falha com a pessoa em outra ${onde}: o aviso aparece lá, com o nome do item e a viagem`, async ({
+      page,
+    }) => {
+      const m = await peloCartao(page);
+      const soltar = await editarPreso(page, m, E500);
+      await page.getByTestId('cancelar-item').click();
+      await expect(folha(page)).toHaveCount(0);
+      if (onde === 'aba') {
+        await page.getByTestId('aba-lugares').click();
+        await noCaminho(page, '/viagens/praia/lugares');
+      } else {
+        await irParaSerra(page);
+        await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
+      }
+      await semPergunta(page);
+      await esperarLeitura(page);
+      soltar();
+      await expect(erro(page)).toContainText(/“Passaporte( válido)?”/);
+      await expect(erro(page)).toContainText('na viagem Praia');
+      await expect(erro(page)).toContainText('Não foi possível concluir.');
+      await descoberto(erro(page), 'aviso');
+    });
+
+  test('C17: a resposta se perde depois da saída, e a releitura também falha: o aviso pede para conferir, sem afirmar que falhou', async ({
+    page,
+  }) => {
+    const m = await peloCartao(page);
+    const soltar = await editarPreso(page, m, 'perde');
+    await page.getByTestId('cancelar-item').click();
+    await expect(folha(page)).toHaveCount(0);
+    m.regra(LER, SEM_REDE, 'resposta', 99);
+    soltar();
+    await expect(erro(page)).toContainText(/confira/i);
+    await expect(erro(page)).toContainText(/“Passaporte( válido)?”/);
+    await expect(erro(page)).not.toContainText(/não foi salvo/i);
+  });
+
+  test('C17: a resposta se perde depois da saída, e o servidor gravou: a tela relê e mostra o texto novo, sem aviso', async ({
+    page,
+  }) => {
+    const m = await peloCartao(page);
+    await vigiarTela(page);
+    const soltar = await editarPreso(page, m, 'perde');
+    await page.getByTestId('cancelar-item').click();
+    await expect(folha(page)).toHaveCount(0);
+    soltar();
+    await expect(linha(page, 'pass')).toContainText(NOVO);
+    await esperarLeitura(page);
+    expect(await erros(page)).toEqual([]);
+    await livreEEditavel(page, m, NOVO);
+  });
+
+  for (const quando of ['na entrada', 'depois do login'] as const)
+    test(`C17 e C13: Sair da conta com a edição a caminho, que falha ${quando}: nenhum aviso, nem para quem entra`, async ({
+      page,
+    }) => {
+      let cris!: Pessoa;
+      const m = await simularF19(page, (m) => void (cris = cena(m).cris));
+      await passkeySimulado(page, m, () => cris);
+      // Fora da simulação, para a falha valer também com outra conta conectada.
+      let preso: Route | null = null;
+      await page.route('**/checklist/pass', (r) => void (preso = r));
+      await page.goto(TELA);
+      await expect(circulo(page, 'pass')).toBeVisible();
+      await vigiarTela(page);
+      await abrirItem(page, 'pass', NOVO);
+      await page.getByTestId('salvar-item').click();
+      await expect.poll(() => preso !== null, 'o pedido saiu').toBe(true);
+      await page.getByTestId('cancelar-item').click();
+      await expect(folha(page)).toHaveCount(0);
+      await esperarLeitura(page);
+      await abrirConta(page);
+      await page.getByTestId('sair').click();
+      await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+      const falhar = async () => {
+        // Se o app cancelou o pedido ao sair, não há a quem responder.
+        await preso!.fulfill({ status: 500, json: { erro: 'interno' } }).catch(() => undefined);
+        await page.waitForTimeout(500);
+      };
+      if (quando === 'na entrada') await falhar();
+      await page.getByTestId('entrar').click();
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Cris');
+      if (quando === 'depois do login') await falhar();
+      await page.waitForTimeout(300);
+      expect(await erros(page)).toEqual([]);
+      await expect(page.locator('body')).not.toContainText(NOVO);
+    });
+});
+
+test.describe('C17: o "···" com o pedido a caminho', () => {
+  for (const fim of ['grava', 'falha'] as const)
+    test(`C17: travado durante a edição e livre depois que ela ${fim}: reabrir mostra o texto gravado, e editar de novo vale`, async ({
+      page,
+    }) => {
+      const m = await peloCartao(page);
+      const soltar = await editarPreso(page, m, fim === 'grava' ? 'grava' : E500);
+      await page.getByTestId('cancelar-item').click();
+      await expect(folha(page)).toHaveCount(0);
+      await travado(page);
+      // Só o do item que está sendo salvo.
+      await expect(page.getByTestId('opcoes-item-carro')).not.toHaveAttribute('aria-disabled', 'true');
+      soltar();
+      await livreEEditavel(page, m, fim === 'grava' ? NOVO : 'Passaporte');
+    });
+
+  test('C17: ir a outra viagem e voltar antes do fim: continua travado; no fim, livre, com o texto gravado', async ({
+    page,
+  }) => {
+    const m = await peloCartao(page);
+    const soltar = await editarPreso(page, m, 'grava');
+    await page.getByTestId('cancelar-item').click();
+    await expect(folha(page)).toHaveCount(0);
+    await irParaSerra(page);
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Serra');
+    await esperarLeitura(page);
+    await page.getByTestId('trocar-viagem').click();
+    await page.getByTestId('viagem-praia').click();
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await page.getByTestId('cartao-checklist').click();
+    await expect(circulo(page, 'pass')).toBeVisible();
+    await esperarLeitura(page);
+    await travado(page);
+    soltar();
+    await livreEEditavel(page, m, NOVO);
+  });
+
+  test('C17: o pedido e a releitura ficam sem resposta nenhuma: o "···" volta quando os prazos do app acabam, com o aviso para conferir', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date('2027-01-05T12:00:00-03:00') });
+    const m = await peloCartao(page);
+    await editarPreso(page, m, 'grava');
+    await page.getByTestId('cancelar-item').click();
+    await expect(folha(page)).toHaveCount(0);
+    const lidas = m.contar(LER);
+    m.segurar(LER);
+    await page.clock.fastForward(8_000);
+    await travado(page);
+    await page.clock.fastForward(2_500);
+    await expect.poll(() => m.contar(LER), 'relê depois do prazo da escrita').toBeGreaterThan(lidas);
+    await travado(page);
+    // Medido: 10 s da escrita, 15 s da releitura e mais 15 s de uma segunda releitura, uns 40 s ao todo. A spec não dá
+    // número; o que se confere é que ele não fica travado para sempre.
+    for (let s = 0; s < 45 && (await opcoes(page).getAttribute('aria-disabled')) === 'true'; s++) {
+      await page.clock.fastForward(1_000);
+      await page.waitForTimeout(50);
+    }
+    await expect(opcoes(page)).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(erro(page)).toContainText(/confira/i);
+    await expect(erro(page)).toContainText(/“Passaporte( válido)?”/);
+    await opcoes(page).click();
+    await expect(folha(page)).toBeVisible();
+  });
+
+  for (const fim of ['exclui', 'falha'] as const)
+    test(`C10 e C17: exclusão a caminho com a confirmação fechada, e ela ${fim}: não envia duas vezes; ${fim === 'exclui' ? 'o item some, sem aviso' : 'o aviso diz o nome, e o item fica, livre'}`, async ({
+      page,
+    }) => {
+      const m = await peloCartao(page);
+      await vigiarTela(page);
+      const soltar = m.segurar(EXCLUIR);
+      if (fim === 'falha') m.regra(EXCLUIR, E500);
+      await abrirItem(page, 'pass');
+      await page.getByTestId('excluir-item').click();
+      await page.getByTestId('confirmar').click();
+      await expect.poll(() => m.contar(EXCLUIR)).toBe(1);
+      await page.getByTestId('cancelar').click();
+      await expect(page.getByTestId('confirmacao')).toHaveCount(0);
+      // De novo, pela folha que ficou aberta: se a pergunta voltar, confirmar também não pode enviar outro.
+      await page.getByTestId('excluir-item').click({ force: true });
+      await page.waitForTimeout(300);
+      if (await page.getByTestId('confirmacao').count()) {
+        await page.getByTestId('confirmar').click({ force: true });
+        await page.getByTestId('cancelar').click();
+      }
+      await page.getByTestId('cancelar-item').click();
+      await expect(folha(page)).toHaveCount(0);
+      await travado(page);
+      expect(await m.contarEnviadosDepois(EXCLUIR), 'um pedido só').toBe(1);
+      soltar();
+      if (fim === 'exclui') {
+        await expect(linha(page, 'pass')).toHaveCount(0);
+        await esperarLeitura(page);
+        expect(await erros(page)).toEqual([]);
+      } else {
+        await expect(erro(page)).toContainText('“Passaporte”');
+        await expect(erro(page)).toContainText('Não foi possível concluir.');
+        await livreEEditavel(page, m, 'Passaporte');
+      }
+      expect(m.contarEnviados(EXCLUIR)).toBe(1);
+    });
 });

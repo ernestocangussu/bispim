@@ -295,6 +295,7 @@ test.describe('C14: falhas', () => {
       m.regra(MARCA, E500);
       await circulo(page, id).click();
       await expect(erro(page)).toContainText(m.itemPorId(id)!.texto);
+      await expect(erro(page)).toContainText('Não foi possível concluir.');
       await descoberto(erro(page), 'motivo');
       await expect(circulo(page, id)).not.toBeChecked();
       // Tentar de novo funciona e tira o erro.
@@ -403,7 +404,8 @@ test.describe('C16: sumiu', () => {
         await esperarLeitura(page);
         await expect(msg).toHaveCount(0);
       } else {
-        await expect(msg.first()).toContainText(/\S/);
+        await expect(msg.first()).toContainText('exclusão de “Reserva do carro”');
+        await expect(msg.first()).toContainText('O servidor não respondeu.');
         await expect(linha(page, 'carro')).toHaveCount(1);
       }
     });
@@ -430,6 +432,7 @@ test.describe('C16: sumiu', () => {
       }
       await noCaminho(page, '/');
       await expect(page.locator('dialog[open]')).toHaveCount(0);
+      await expect(erro(page)).toHaveText('Esta viagem não está mais disponível para você.');
       await descoberto(erro(page), 'mensagem');
       await expect(page.locator('body')).not.toContainText(/Passaporte|Seguro/);
     });

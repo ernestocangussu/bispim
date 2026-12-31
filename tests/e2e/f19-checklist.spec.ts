@@ -142,7 +142,7 @@ test('C2: vazio não salva; 121 caracteres diz o limite e não apaga o texto; 12
   const m = await abrir(page);
   await digitarNovo(page, 'cada', '   ');
   await page.getByTestId('salvar-novo-cada').click();
-  await expect(page.getByTestId('erro-novo-cada')).toBeVisible();
+  await expect(page.getByTestId('erro-novo-cada')).toHaveText('Escreva o item.');
   await novoTexto(page, 'cada').fill('a'.repeat(121));
   await page.getByTestId('salvar-novo-cada').click();
   await expect(page.getByTestId('erro-novo-cada')).toContainText('120');
@@ -271,7 +271,9 @@ test('C8: perder a permissão com a folha aberta: salvar dá 403, com mensagem, 
   await abrirItem(page, 'carro', 'Carro novo');
   m.regra(EDITAR, { status: 403, json: { erro: 'sem_permissao' } });
   await page.getByTestId('salvar-item').click();
-  await expect(page.getByTestId('erro-item').or(erro(page)).filter({ visible: true }).first()).toContainText(/\S/);
+  const msg = page.getByTestId('erro-item').or(erro(page)).filter({ visible: true }).first();
+  await expect(msg).toContainText(/“(Carro novo|Reserva do carro)”/);
+  await expect(msg).toContainText('Você não tem permissão');
   await expect(page.getByTestId('texto-item')).toHaveValue('Carro novo');
 });
 
@@ -311,7 +313,7 @@ test('C9: na edição, vazio e 121 caracteres não saem do aparelho, com o motiv
   const m = await abrir(page);
   await abrirItem(page, 'pass', ' ');
   await page.getByTestId('salvar-item').click();
-  await expect(page.getByTestId('erro-item')).toBeVisible();
+  await expect(page.getByTestId('erro-item')).toHaveText('Escreva o item.');
   await page.getByTestId('texto-item').fill('a'.repeat(121));
   await page.getByTestId('salvar-item').click();
   await expect(page.getByTestId('erro-item')).toContainText('120');
