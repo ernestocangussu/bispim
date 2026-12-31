@@ -105,6 +105,15 @@ const ENDERECO_DO_WORKER = `${__PASTA_PDFJS__}pdf.worker.min.mjs`;
 let workerVeio = false;
 
 /**
+ * Os decodificadores de JPEG 2000 e de JBIG2: o arquivo que o pdf.js pede à página → o que o app publica. A política de
+ * segurança não deixa rodar o primeiro, em WebAssembly; sem ele, o worker importa o segundo, em JavaScript.
+ */
+const DECODIFICADORES = new Map([
+  ['openjpeg.wasm', 'openjpeg_nowasm_fallback.js'],
+  ['jbig2.wasm', 'jbig2_nowasm_fallback.js'],
+]);
+
+/**
  * Um worker por documento. Criado aqui, e não pelo pdf.js: se o arquivo do worker não carregasse, ele passaria a ler os
  * PDFs na própria página, travando a tela, até ela ser recarregada.
  */
@@ -170,11 +179,22 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   });
   interrompido.catch(() => {});
 
-  // As fontes e os mapas de letras que o PDF não traz: buscados aqui, e não no worker, onde não teriam limite de tempo.
+  // As fontes e os mapas de letras que o PDF não traz, e os decodificadores de imagem: buscados aqui, e não no worker,
+  // onde não teriam limite de tempo.
+  const decodificadoresAqui = new Set<string>();
   class Pecas {
     constructor(private readonly pastas: Record<string, string | null>) {}
     async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+      const decodificador = kind === 'wasmUrl' ? DECODIFICADORES.get(filename) : undefined;
       try {
+        if (kind === 'wasmUrl') {
+          if (decodificador !== undefined && !decodificadoresAqui.has(decodificador)) {
+            await trazer(`${this.pastas[kind] ?? ''}${decodificador}`, sinal);
+            decodificadoresAqui.add(decodificador);
+          }
+          // Recusado de propósito: o worker passa para o arquivo em JavaScript, que agora está no cache.
+          throw new Error('sem WebAssembly');
+        }
         const peca = await trazer(`${this.pastas[kind] ?? ''}${filename}`, sinal);
         return new Uint8Array(await peca.arrayBuffer());
       } catch (e) {
@@ -192,7 +212,8 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       data,
       worker,
       verbosity: pdfjs.VerbosityLevel.ERRORS,
-      useWasm: false,
+      // Só para o worker pedir o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda.
+      useWasm: true,
       enableXfa: false,
       useSystemFonts: false,
       disableWorkerRendering: true,

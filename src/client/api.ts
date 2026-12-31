@@ -650,6 +650,16 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
 export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string, sinal?: AbortSignal) =>
   baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
 
+let contaAberta = new AbortController();
+
+/** Cancelado quando a pessoa sai da conta: para o que continua depois de a tela fechar (o download no computador). */
+export const sinalDaConta = () => contaAberta.signal;
+
+export function cancelarAoSair() {
+  contaAberta.abort();
+  contaAberta = new AbortController();
+}
+
 /** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
 export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
   const leitor = resposta.body?.getReader();

@@ -3,7 +3,7 @@ import { App as KonstaApp } from 'konsta/react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { conviteEhDeViagem, ouvirSessao } from './api';
+import { cancelarAoSair, conviteEhDeViagem, ouvirSessao } from './api';
 import { ComCamadas } from './camadas';
 import { esquecerCapas } from './imagens-da-capa';
 import { Casca } from './Casca';
@@ -434,7 +434,12 @@ export function App() {
       guardarUltimaConta(null);
       navegar(inicioComConvite(), { substituir: true, outroUso: true });
     };
-    void executar(sair, aoConcluir, 'sair').then((saiu) => {
+    const encerrar = async () => {
+      await sair();
+      // Já aqui, e não depois da releitura da sessão, que pode demorar: nenhum arquivo é salvo depois de sair.
+      cancelarAoSair();
+    };
+    void executar(encerrar, aoConcluir, 'sair').then((saiu) => {
       if (!saiu) saindo.current = false;
     });
   }
