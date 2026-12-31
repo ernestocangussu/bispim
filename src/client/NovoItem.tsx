@@ -19,6 +19,13 @@ export const PARTE_DO_NOVO = 'item-novo';
 export const mensagemDoTexto = (problema: ProblemaDoTexto) =>
   problema === 'longoDemais' ? t.longoDemais(TEXTO_ITEM_MAX) : t[problema];
 
+/** A falha de uma escrita, com o nome do item, como no aviso a quem saiu. `relida`: a leitura mostrou que não valeu. */
+export function falhaDoItem(e: unknown, oQue: string, viagem: string, relida: boolean): string {
+  const perdida = semCerteza(e);
+  if (perdida && !relida) return textos.viagem.confiraSeSalvou(oQue, viagem);
+  return textos.viagem.naoSalvou(oQue, viagem, perdida ? t.semResposta : mensagemDe(e));
+}
+
 /** O texto de um item continua na tela só no próprio checklist. */
 export const noChecklist = (viagemId: string) => (destino: Rota) =>
   destino.tipo === 'viagem' && destino.id === viagemId && destino.secao === 'checklist';
@@ -107,10 +114,11 @@ export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props)
     if (telaSemConta(e)) return;
     const codigo = e instanceof ErroApi ? e.codigo : null;
     const perdida = semCerteza(e);
+    const falha = (relida: boolean) => falhaDoItem(e, t.oItem(item.texto), viagem.nome, relida);
     if (perdida || codigo === 'item_ja_salvo') {
       const { semResposta } = novo.current;
       if (perdida) semResposta.add(item.texto);
-      const lido = await procurar(item.id, perdida ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
+      const lido = await procurar(item.id, falha(false));
       if (lido === undefined) return;
       // Com um texto só, o item na lista é este, mesmo que alguém já o tenha mudado. Se a pessoa trocou o texto entre um envio
       // e outro, o que entrou pode ser o de antes: o de agora é outro item.
@@ -119,14 +127,14 @@ export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props)
       else if (lido || !perdida) {
         novo.current = itemEmBranco();
         if (vivo.current) recusar(t.jaSalvoComOutro);
-      } else if (vivo.current) avisarErro(mensagemDe(e));
+      } else if (vivo.current) avisarErro(falha(true));
       return;
     }
     if (!vivo.current) return;
     if (codigo === 'limite_de_itens') recusar(t.limite[alcance]);
     else if (codigo === 'texto_invalido') recusar(mensagemDe(e));
     else {
-      avisarErro(mensagemDe(e));
+      avisarErro(falha(true));
       // 404: a pessoa pode ter saído da viagem, e a leitura leva à lista.
       if (e instanceof ErroApi && e.status === 404) await checklist.lerDeNovo().catch(() => {});
     }

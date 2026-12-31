@@ -1,11 +1,11 @@
 import { useId, useRef, useState } from 'react';
 import { conferirTexto } from '../shared/checklist';
 import { textos } from '../shared/textos';
-import { editarItem, ErroApi, excluirItem, mensagemDe, type ItemDoChecklist, type Viagem } from './api';
+import { editarItem, ErroApi, excluirItem, type ItemDoChecklist, type Viagem } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
 import { lerChecklist } from './marcas-do-checklist';
-import { mensagemDoTexto, noChecklist } from './NovoItem';
+import { falhaDoItem, mensagemDoTexto, noChecklist } from './NovoItem';
 import { Botao, comEnter, ErroDoCampo, useMensagens } from './ui';
 import type { Checklist } from './useChecklist';
 import { telaSemConta } from './useReservas';
@@ -124,17 +124,18 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
       await reler(textos.viagem.desatualizada);
       return;
     }
+    const falha = (relida: boolean) => falhaDoItem(e, t.oItem(novo), viagem.nome, relida);
     const perdida = semCerteza(e);
     const status = e instanceof ErroApi ? e.status : 0;
     if (!perdida && status !== 404 && status !== 403) {
-      if (vivo.current) avisarErro(mensagemDe(e));
+      if (vivo.current) avisarErro(falha(true));
       return;
     }
-    const lido = await reler(perdida ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
+    const lido = await reler(falha(false));
     // Sem o item, a folha diz que ele não existe mais, com o texto à vista.
     if (!lido) return;
     if (perdida && lido.texto === novo) concluir(null, aoFechar);
-    else if (vivo.current) avisarErro(mensagemDe(e));
+    else if (vivo.current) avisarErro(falha(true));
   }
 
   function excluir() {
@@ -153,10 +154,11 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
 
   async function aoRecusarExclusao(e: unknown) {
     if (telaSemConta(e)) return;
+    const falha = (relida: boolean) => falhaDoItem(e, t.aExclusao(item.texto), viagem.nome, relida);
     const perdida = semCerteza(e);
     const status = e instanceof ErroApi ? e.status : 0;
     if (perdida || status === 404 || status === 403) {
-      const lido = await reler(perdida ? textos.viagem.semRespostaSemAtualizar : mensagemDe(e));
+      const lido = await reler(falha(false));
       if (lido === undefined) {
         if (vivo.current) setExcluindo(false);
         return;
@@ -169,7 +171,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
     }
     if (!vivo.current) return;
     setExcluindo(false);
-    avisarErro(mensagemDe(e));
+    avisarErro(falha(true));
   }
 
   const marcado = agora !== null && (agora.marcas.length > 0 || agora.feitoPor !== null);
