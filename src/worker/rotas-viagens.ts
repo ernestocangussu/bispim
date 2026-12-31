@@ -6,6 +6,7 @@ import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
 import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
 import { registrarRotasCapa } from './rotas-capa';
+import { registrarRotasChecklist } from './rotas-checklist';
 import { registrarRotasGastos } from './rotas-gastos';
 import { registrarRotasLugares } from './rotas-lugares';
 import { registrarRotasOrdem } from './rotas-ordem';
@@ -148,6 +149,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   registrarRotasOrdem(rotas);
   registrarRotasTrechos(rotas);
   registrarRotasGastos(rotas);
+  registrarRotasChecklist(rotas);
 
   return rotas;
 }

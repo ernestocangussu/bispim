@@ -503,5 +503,44 @@ export const capa = sqliteTable('capa', {
   criadoEm: integer('criado_em').notNull(),
 });
 
+// Item do checklist da viagem (F19). `alcance`: `cada` (cada um faz o seu), `grupo` (basta um fazer) ou `eu` (só quem criou
+// vê, nem o criador da viagem). Não muda depois.
+export const checklistItem = sqliteTable(
+  'checklist_item',
+  {
+    id: text('id').primaryKey(), // UUID criado no aparelho: repetir o pedido não duplica
+    viagemId: text('viagem_id')
+      .notNull()
+      .references(() => viagem.id, { onDelete: 'cascade' }),
+    criadoPor: text('criado_por')
+      .notNull()
+      .references(() => user.id),
+    alcance: text('alcance', { enum: ['cada', 'grupo', 'eu'] }).notNull(),
+    texto: text('texto').notNull(),
+    criadoEm: integer('criado_em').notNull(),
+    atualizadoEm: integer('atualizado_em').notNull(),
+  },
+  (t) => [
+    index('checklist_item_viagem_idx').on(t.viagemId, t.criadoEm),
+    index('checklist_item_criado_por_idx').on(t.criadoPor),
+  ],
+);
+
+// Quem marcou o item como feito. Em `grupo`, uma linha só: a do primeiro. A de quem saiu da viagem fica: volta a contar com
+// a pessoa e, em `grupo`, nunca deixou de contar.
+export const checklistMarca = sqliteTable(
+  'checklist_marca',
+  {
+    itemId: text('item_id')
+      .notNull()
+      .references(() => checklistItem.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id),
+    em: integer('em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.userId] }), index('checklist_marca_user_id_idx').on(t.userId)],
+);
+
 // Tabelas que o Better Auth conhece. As do app ficam de fora: ele as lê com SQL próprio.
 export const schema = { user, session, account, verification, passkey };

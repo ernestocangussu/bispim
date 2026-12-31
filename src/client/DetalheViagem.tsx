@@ -34,6 +34,7 @@ import { FormViagem, type DadosDoForm } from './FormViagem';
 import { Icone } from './icones';
 import { ReservasNoIphone } from './ReservasNoIphone';
 import { SecaoGastos } from './SecaoGastos';
+import { VoltarAoRoteiro } from './SecaoChecklist';
 import { SecoesNoComputador } from './SecoesNoComputador';
 import { deixarViagem, navegar, useLocal, type Secao } from './rota';
 import { useReleitura } from './useReleitura';
@@ -174,10 +175,12 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   const [lugaresLidosEm, setLugaresLidosEm] = useState<number | null>(null);
   const [ordemLidaEm, setOrdemLidaEm] = useState<number | null>(null);
   const [gastosLidosEm, setGastosLidosEm] = useState<number | null>(null);
+  const [checklistLidoEm, setChecklistLidoEm] = useState<number | null>(null);
   const reservas = useRef<AcoesReservas>(null);
   const lugares = useRef<AcoesReservas>(null);
   const ordem = useRef<AcoesReservas>(null);
   const gastos = useRef<AcoesReservas>(null);
+  const checklist = useRef<AcoesReservas>(null);
   // Leituras a caminho: da viagem (com ou sem os convites) e de tudo, em sequência.
   const [lendo, setLendo] = useState(0);
   const [relendoTudo, setRelendoTudo] = useState(false);
@@ -429,7 +432,11 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       const daViagem = await reler();
       if (daViagem === 'sumiu') return 'sumiu';
       if (daViagem !== 'ok' || !vivo.current) return false;
-      const partes = await Promise.all([reservas, lugares, ordem, gastos].map((parte) => parte.current?.reler()));
+      const [partes] = await Promise.all([
+        Promise.all([reservas, lugares, ordem, gastos].map((parte) => parte.current?.reler())),
+        // Fora da conta: se só ele falhar, quem diz é a tela dele, e o Roteiro segue em dia (F19).
+        checklist.current?.reler(),
+      ]);
       return partes.every((r) => r === undefined || r === 'ok');
     } finally {
       setRelendoTudo(false);
@@ -450,13 +457,19 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     });
   }
 
-  // O que está na tela é tão velho quanto a parte lida há mais tempo.
+  // O que está na tela é tão velho quanto a parte lida há mais tempo. A do checklist só conta na tela dele.
   const leitura =
     lidaEm === null
       ? null
       : Math.min(
           lidaEm,
-          ...[reservasLidasEm, lugaresLidosEm, ordemLidaEm, gastosLidosEm].filter((quando) => quando !== null),
+          ...[
+            reservasLidasEm,
+            lugaresLidosEm,
+            ordemLidaEm,
+            gastosLidosEm,
+            secao === 'checklist' ? checklistLidoEm : null,
+          ].filter((quando) => quando !== null),
         );
   useReleitura(leitura, relerTudo);
 
@@ -806,11 +819,12 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   ) : (
     // O nome da viagem já está no topo, em `trocar-viagem`: aqui, só para o leitor de tela.
     <header className="cabeca-aba">
+      {secao === 'checklist' && <VoltarAoRoteiro viagemId={id} />}
       <h1 ref={titulo} data-testid="titulo-viagem" tabIndex={-1} className="so-leitor">
         {v.nome}
       </h1>
       <h2 className="titulo-grande">{textos.viagem.secoes[secao]}</h2>
-      <p className="leve">{periodoPorExtenso(v.dataInicio, v.dataFim)}</p>
+      {secao !== 'checklist' && <p className="leve">{periodoPorExtenso(v.dataInicio, v.dataFim)}</p>}
     </header>
   );
 
@@ -979,7 +993,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
       {admin ? (
         <SecoesNoComputador
-          secao={secao}
+          secao={secao === 'checklist' ? 'geral' : secao}
           viagem={v}
           titulo={titulo}
           opcoes={botaoDeOpcoes}
@@ -1000,6 +1014,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
             aba={secao === 'geral' ? 'roteiro' : secao}
             leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
             leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
+            leituraDoChecklist={{ ref: checklist, aoLer: setChecklistLidoEm }}
             viagem={v}
             lendoViagem={lendo > 0 || relendoTudo}
             viagemId={id}
