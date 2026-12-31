@@ -255,6 +255,38 @@ test.describe('L12 e L14: anexos', () => {
       await expect(visor(page).locator('img')).toBeVisible();
     });
 
+  // Sem abrir outro anexo nem deixar passar mais tempo entre o erro e a nova tentativa. O pedido já preso nunca volta.
+  for (const [nome, padrao] of [
+    ['o leitor', '**/pdf.min.mjs*'],
+    ['o worker do leitor', '**/pdf.worker.min.mjs*'],
+  ] as const)
+    for (const volta of [true, false])
+      test(`L12: iPhone: ${nome} de PDF preso, e a nova tentativa logo depois do "Sem conexão": ${volta ? 'com a rede boa, o PDF abre' : 'ainda preso, "Sem conexão" de novo; depois, com a rede boa, o PDF abre'}`, async ({
+        page,
+      }) => {
+        const { botao } = await abrir(page);
+        const parado = await botao('um.pdf').innerText();
+        const parte = await prenderArquivo(page, padrao);
+        const semConexao = async () => {
+          await page.clock.fastForward(SEM_PROGRESSO_MS + 200);
+          await expect(detalhe(page).getByTestId('erro')).toHaveText('Sem conexão');
+          await expect(botao('um.pdf')).toHaveText(parado);
+        };
+        await botao('um.pdf').click();
+        await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBe(1);
+        await semConexao();
+        if (!volta) {
+          await botao('um.pdf').click();
+          await expect(botao('um.pdf'), 'tentando de novo').not.toHaveText(parado);
+          await expect.poll(() => parte.pedidos, 'a nova tentativa pediu o arquivo').toBeGreaterThan(1);
+          await semConexao();
+        }
+        parte.presa = false;
+        await botao('um.pdf').click();
+        await paginaDesenhada(page, 1);
+        await expect(page.getByTestId('erro')).toHaveCount(0);
+      });
+
   // P567: a imagem do pé da página só aparece com o decodificador, um arquivo que o leitor pede à parte.
   for (const [formato, arquivo, decodificador, cor] of [
     ['JPEG 2000', () => pdf({ jp2: true }), '**/wasm/openjpeg*', [220, 30, 30]],

@@ -33,6 +33,8 @@ export type Peca =
   | 'molde'
   /** O mesmo molde, desenhado por um formulário (Form XObject), como quando um programa embrulha a página digitalizada. */
   | 'moldeNoFormulario'
+  /** O mesmo molde, como o desenho de uma letra Type3. */
+  | 'moldeNaLetra'
   /** Imagem cinza comum, cuja transparência (SMask) é uma JPEG 2000. */
   | 'transparencia'
   /** Linha em Times, letra não embutida que a primeira página não usa. */
@@ -43,6 +45,7 @@ const PECAS: Record<Peca, string> = {
   jbig2: NO_PE('/Jbig2'),
   molde: `0 0 1 rg ${NO_PE('/Molde')}`,
   moldeNoFormulario: '/Formulario Do',
+  moldeNaLetra: 'BT 0 0 1 rg /Desenhada 200 Tf 60 60 Td (a) Tj ET',
   transparencia: NO_PE('/Transparencia'),
   fonte: 'BT 0 g /Times 30 Tf 60 610 Td (Linha em outra letra) Tj ET',
 };
@@ -86,9 +89,12 @@ function montar(conteudos: string[]): Buffer {
       `/Type/XObject/Subtype/Form/BBox[0 0 ${LARGURA} ${ALTURA}]/Resources<</XObject<</Molde 7 0 R>>>>`,
       `0 0 1 rg ${NO_PE('/Molde')}`,
     ),
+    // 17 e 18: a letra Type3 cujo "a" é o molde.
+    fluxo('', '1000 0 0 0 1000 1000 d1 1000 0 0 1000 0 0 cm /Molde Do'),
+    '<</Type/Font/Subtype/Type3/FontBBox[0 0 1000 1000]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 97/LastChar 97/Widths[1000]/Encoding<</Differences[97/a]>>/CharProcs<</a 17 0 R>>/Resources<</XObject<</Molde 7 0 R>>>>>>',
   ];
   const recursos =
-    '<</Font<</F 3 0 R/Times 4 0 R/Asiatica 10 0 R>>/XObject<</Jp2 5 0 R/Jbig2 6 0 R/Molde 7 0 R/Transparencia 8 0 R/Formulario 16 0 R>>' +
+    '<</Font<</F 3 0 R/Times 4 0 R/Asiatica 10 0 R/Desenhada 18 0 R>>/XObject<</Jp2 5 0 R/Jbig2 6 0 R/Molde 7 0 R/Transparencia 8 0 R/Formulario 16 0 R>>' +
     '/ColorSpace<</Tinta[/Separation/TintaInventada/DeviceRGB 13 0 R]>>/Shading<</Degrade 15 0 R>>>>';
   const kids = conteudos.map((c) => {
     objs.push(fluxo('', c));
