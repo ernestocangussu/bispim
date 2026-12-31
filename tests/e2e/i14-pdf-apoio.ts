@@ -31,6 +31,8 @@ export type Peca =
   | 'jbig2'
   /** JBIG2 usada como molde (ImageMask): pinta de azul o que é preto. */
   | 'molde'
+  /** O mesmo molde, desenhado por um formulário (Form XObject), como quando um programa embrulha a página digitalizada. */
+  | 'moldeNoFormulario'
   /** Imagem cinza comum, cuja transparência (SMask) é uma JPEG 2000. */
   | 'transparencia'
   /** Linha em Times, letra não embutida que a primeira página não usa. */
@@ -40,6 +42,7 @@ const PECAS: Record<Peca, string> = {
   jp2: NO_PE('/Jp2'),
   jbig2: NO_PE('/Jbig2'),
   molde: `0 0 1 rg ${NO_PE('/Molde')}`,
+  moldeNoFormulario: '/Formulario Do',
   transparencia: NO_PE('/Transparencia'),
   fonte: 'BT 0 g /Times 30 Tf 60 610 Td (Linha em outra letra) Tj ET',
 };
@@ -78,9 +81,14 @@ function montar(conteudos: string[]): Buffer {
     funcao(`{dup ${r} mul exch dup ${g} mul exch ${b} mul}`),
     funcao('{0.5 gt {0.1 0.5 0.9}{0.9 0.5 0.1}ifelse}'),
     '<</ShadingType 2/ColorSpace/DeviceRGB/Coords[20 0 260 0]/Extend[true true]/Function 14 0 R>>',
+    // 16: o formulário que desenha o molde.
+    fluxo(
+      `/Type/XObject/Subtype/Form/BBox[0 0 ${LARGURA} ${ALTURA}]/Resources<</XObject<</Molde 7 0 R>>>>`,
+      `0 0 1 rg ${NO_PE('/Molde')}`,
+    ),
   ];
   const recursos =
-    '<</Font<</F 3 0 R/Times 4 0 R/Asiatica 10 0 R>>/XObject<</Jp2 5 0 R/Jbig2 6 0 R/Molde 7 0 R/Transparencia 8 0 R>>' +
+    '<</Font<</F 3 0 R/Times 4 0 R/Asiatica 10 0 R>>/XObject<</Jp2 5 0 R/Jbig2 6 0 R/Molde 7 0 R/Transparencia 8 0 R/Formulario 16 0 R>>' +
     '/ColorSpace<</Tinta[/Separation/TintaInventada/DeviceRGB 13 0 R]>>/Shading<</Degrade 15 0 R>>>>';
   const kids = conteudos.map((c) => {
     objs.push(fluxo('', c));

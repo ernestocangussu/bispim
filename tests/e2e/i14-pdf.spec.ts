@@ -28,6 +28,7 @@ const DECODIFICADORES = '**/wasm/*';
 const OUTRAS_LETRAS = /\/standard_fonts\/(?!.*(Sans|Helv))/;
 const BRANCO = [255, 255, 255];
 const VERMELHO = [220, 30, 30];
+const AZUL = [0, 0, 255];
 
 async function abrirPdf(page: Page, arquivo: Buffer) {
   await page.clock.install({ time: AGORA });
@@ -121,6 +122,69 @@ test.describe('K5: faltou uma parte da página', () => {
     pareceCom((await paginaDesenhada(page, 2)).pe, VERMELHO, 'a imagem');
     await expect(incompletas(page)).toHaveCount(0);
   });
+
+  test('K5: o molde de dentro de um formulário não chega (erro): o desenho fica, com o aviso; com a rede boa, ele aparece', async ({
+    page,
+  }) => {
+    const { abrir } = await abrirPdf(page, pdfDe([], ['moldeNoFormulario'], []));
+    let falhar = true;
+    await page.route(DECODIFICADORES, (r) => (falhar ? r.abort() : r.continue()));
+    await abrir();
+    await ver(page, 2);
+    pareceCom((await paginaDesenhada(page, 2)).pe, BRANCO, 'montagem: o molde faltou');
+    await expect(incompletas(page)).toHaveText([INCOMPLETA]);
+    expect(await paginasIncompletas(page)).toEqual([2]);
+    await expect(semImagem(page)).toHaveCount(0);
+    // Controle: o PDF está certo, e o que faltava era mesmo o molde.
+    falhar = false;
+    await page.getByTestId('fechar-visor').click();
+    await expect(visor(page)).toHaveCount(0);
+    await abrir();
+    await ver(page, 2);
+    pareceCom((await paginaDesenhada(page, 2)).pe, AZUL, 'o molde');
+    await expect(incompletas(page)).toHaveCount(0);
+  });
+
+  test('K5: sem aviso falso: depois de o decodificador faltar na página 2, uma página só de texto, aberta depois, não tem aviso', async ({
+    page,
+  }) => {
+    const { abrir } = await abrirPdf(page, pdfDe([], ['molde'], [], [], [], [], [], []));
+    await page.route(DECODIFICADORES, (r) => r.abort());
+    await abrir();
+    await ver(page, 2);
+    await expect.poll(() => paginasIncompletas(page)).toEqual([2]);
+    await expect(pagina(page, 8).locator('canvas'), 'montagem: a página 8 ainda não foi desenhada').toHaveCount(0);
+    await ver(page, 8);
+    await paginaDesenhada(page, 8);
+    await page.waitForTimeout(1_000); // tempo de um aviso aparecer
+    expect(await paginasIncompletas(page), 'só a página 2').toEqual([2]);
+    await expect(semImagem(page)).toHaveCount(0);
+  });
+
+  for (const volta of [false, true])
+    test(`K5: o decodificador falha por erro já na primeira página: ela abre sem aviso; na página 2, ${volta ? 'com ele de volta, a imagem aparece, sem aviso' : 'se ele continua faltando, o desenho fica, com o aviso'}`, async ({
+      page,
+    }) => {
+      const { abrir } = await abrirPdf(page, pdfDe(['molde'], ['molde'], []));
+      let falhas = 0;
+      await page.route(DECODIFICADORES, async (r) => {
+        // O visor só aparece com a primeira página pronta: o que vem antes dele é dela, e as outras vêm depois.
+        if (volta && (await visor(page).count())) return r.continue();
+        falhas++;
+        return r.abort();
+      });
+      await abrir();
+      expect(falhas, 'montagem: o decodificador falhou na primeira página').toBeGreaterThan(0);
+      pareceCom((await paginaDesenhada(page, 1)).pe, BRANCO, 'montagem: a imagem da página 1 faltou');
+      await ver(page, 2);
+      pareceCom((await paginaDesenhada(page, 2)).pe, volta ? AZUL : BRANCO, 'página 2');
+      if (!volta) await expect(incompletas(page)).toHaveText([INCOMPLETA]);
+      await ver(page, 3);
+      await paginaDesenhada(page, 3);
+      await page.waitForTimeout(500); // tempo de um aviso aparecer
+      expect(await paginasIncompletas(page)).toEqual(volta ? [] : [2]);
+      await expect(semImagem(page)).toHaveCount(0);
+    });
 
   test('K5: na primeira página, o erro de uma imagem é como antes: o PDF abre, sem nenhum dos dois avisos', async ({
     page,
