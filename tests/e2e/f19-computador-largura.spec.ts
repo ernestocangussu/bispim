@@ -136,3 +136,45 @@ for (const width of [900, 1280])
       await alcancavel(page.getByTestId('carregar-geral'), 'tentar de novo');
       await alcancavel(page.getByTestId('checklist-a-resolver'), 'linha do checklist');
     });
+
+test('Medida: o texto só para o leitor de tela não conta, mesmo por cima do círculo verde; o que se vê, com contraste ruim, conta', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await abrir(page, cheia, '/admin/viagens/praia/checklist');
+  await esperarLeitura(page);
+  // No Linux, a fonte deixa a caixa do "feito por" sobre o círculo, com o centro fora dele. Aqui, a posição é forçada.
+  const forcados = await page.evaluate(() => {
+    let n = 0;
+    for (const e of document.querySelectorAll<HTMLElement>('.so-leitor')) {
+      const circulo = e.closest('.marcar')?.querySelector('.circulo')?.getBoundingClientRect();
+      if (!circulo || !e.textContent.startsWith('feito por')) continue;
+      const r = e.getBoundingClientRect();
+      e.style.translate = `${circulo.left + 2 - r.left}px ${circulo.top + 3 - r.top}px`;
+      n++;
+    }
+    // Controles, todos com contraste ruim: três que se veem (solto, com um recorte que só tira a borda e numa caixa de 1 px
+    // que o deixa vazar) e um que não se vê.
+    const claro = 'position:fixed;left:700px;z-index:9;background:#fff;color:#ddd;font-size:16px;';
+    for (const [texto, estilo] of [
+      ['ruim solto', 'top:20px'],
+      ['ruim com recorte parcial', 'top:50px;clip-path:inset(5%)'],
+      ['ruim em caixa de 1 px', 'top:80px;width:1px;height:1px;white-space:nowrap;overflow:visible'],
+      ['oculto em caixa de 1 px', 'top:110px;width:1px;height:1px;white-space:nowrap;overflow:hidden'],
+    ] as const) {
+      const p = document.createElement('p');
+      p.textContent = texto;
+      p.style.cssText = claro + estilo;
+      document.body.append(p);
+    }
+    return n;
+  });
+  expect(forcados, 'há "feito por" na tela').toBeGreaterThan(0);
+  const ms = await contrastes(page);
+  expect(ruins(ms).map((x) => x.split(':')[0])).toEqual([
+    'ruim solto',
+    'ruim com recorte parcial',
+    'ruim em caixa de 1 px',
+  ]);
+  expect(ms.filter((x) => x.o.startsWith('feito por') || x.o.startsWith('oculto'))).toEqual([]);
+});

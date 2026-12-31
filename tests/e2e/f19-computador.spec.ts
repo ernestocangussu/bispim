@@ -69,8 +69,11 @@ async function editarPreso(page: Page, m: MundoF19, fim?: Resp): Promise<() => v
   const soltar = m.segurar(EDITAR);
   if (fim !== undefined) m.regra(EDITAR, fim);
   await abrirItem(page, 'pass', NOVO);
+  await expect(page.getByTestId('cancelar-item')).toHaveText('Cancelar');
   await page.getByTestId('salvar-item').click();
   await expect.poll(() => m.contar(EDITAR), 'o pedido chegou ao servidor').toBe(1);
+  // P618: enquanto salva, o botão não promete cancelar o que já foi enviado.
+  await expect(page.getByTestId('cancelar-item')).toHaveText('Fechar');
   return soltar;
 }
 
@@ -315,9 +318,7 @@ test.describe('C23: marcar, editar e excluir', () => {
     m.itemPorId('seg')!.marcas = ['cris'];
     await circulo(page, 'seg').click();
     await page.getByTestId('confirmar').click();
-    const aviso = erro(page).or(page.getByTestId('aviso')).first();
-    await expect(aviso).toContainText('Seguro');
-    await expect(aviso).toContainText(/mudou|outra pessoa|Cris/i);
+    await expect(erro(page)).toHaveText('Outra pessoa mudou a marca de “Seguro” antes, e nada foi desmarcado.');
     await expect(circulo(page, 'seg')).toHaveAccessibleName(/Cris/);
     await expect(circulo(page, 'seg')).toBeChecked();
     expect(m.itemPorId('seg')!.marcas).toEqual(['cris']);
@@ -681,7 +682,7 @@ test.describe('C23 (C17): texto não salvo', () => {
   for (const [nome, sair, fim] of [
     ['Esc', (page: Page) => page.keyboard.press('Escape'), 'grava'],
     ['o X', (page: Page) => page.getByTestId('fechar-folha').click(), 'falha'],
-    ['Cancelar', (page: Page) => page.getByTestId('cancelar-item').click(), 'falha'],
+    ['Fechar', (page: Page) => page.getByTestId('cancelar-item').click(), 'falha'],
   ] as const)
     test(`C23 (C17, P613): ${nome} com a edição a caminho, que ${fim}: a folha fecha na hora, sem pergunta; ${fim === 'grava' ? 'o texto novo aparece, sem aviso' : 'um aviso, com o nome do item e o motivo'}`, async ({
       page,

@@ -130,8 +130,7 @@ test('C24 e C18 (interpretação 2): com o checklist carregando e com erro, a li
   await expect(falta(page)).not.toContainText(afirma);
   soltar();
   await expect(falta(page)).not.toContainText(/Carregando/i);
-  await expect(falta(page)).toContainText(/checklist/i);
-  await expect(falta(page)).toContainText(/não/i);
+  await expect(falta(page)).toContainText('Não foi possível carregar o checklist.');
   await expect(falta(page)).not.toContainText(afirma);
   await esperarLeitura(page);
   await page.getByTestId('atualizar').click();
