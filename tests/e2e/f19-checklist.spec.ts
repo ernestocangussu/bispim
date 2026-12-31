@@ -27,7 +27,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
-  test.skip(info.project.name === 'desktop', 'o checklist no computador é o PR 2');
+  test.skip(info.project.name === 'desktop', 'a tela do iPhone; a do computador está em f19-computador.spec.ts');
 });
 
 const secao = (page: Page, a: Alcance) => page.getByTestId(`checklist-${a}`);
