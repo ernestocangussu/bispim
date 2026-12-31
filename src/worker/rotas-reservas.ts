@@ -25,6 +25,7 @@ import { depois, lerCampos, type ComSessao } from './pedido';
 import { buscarPontos } from './pontos';
 import {
   abrirAnexo,
+  anexoRegistrado,
   conferirAnexo,
   criarReserva,
   editarReserva,
@@ -295,8 +296,13 @@ export function registrarRotasReservas(rotas: Hono<ComSessao>) {
     try {
       recusa = await registrarAnexo(c.env.DB, viagemId, userId, reservaId, anexo, teto);
     } catch (erro) {
-      await apagar(c.env.ANEXOS, [anexo.chave]);
-      throw erro;
+      // O registro pode ter valido, e só a resposta do banco se perdeu. Sem saber, o arquivo fica: uma sobra não aparece
+      // para ninguém, e um anexo sem arquivo não abre nunca mais.
+      const registrado = await anexoRegistrado(c.env.DB, anexo).catch(() => null);
+      if (registrado === false) await apagar(c.env.ANEXOS, [anexo.chave]);
+      if (!registrado) throw erro;
+      console.error('anexos: registrado, com a resposta do banco perdida', erro);
+      recusa = null;
     }
     if (recusa) {
       // Reserva apagada, permissão perdida ou limite atingido durante o envio: o arquivo sai na hora.

@@ -375,8 +375,8 @@ test.describe('L10: sair com a releitura que falha', () => {
         const eu = await rede(page, EU, modo);
         await page.getByTestId('sair').click();
         await expect.poll(() => m.eu, 'saiu no servidor').toBeNull();
-        await page.waitForTimeout(300);
-        if (modo === 'presa' && eu.pedidos > 0) await vencer(page, eu);
+        await expect.poll(() => eu.pedidos, 'a sessão é relida').toBe(1);
+        if (modo === 'presa') await vencer(page, eu);
         await naEntrada(page);
         await expect(page.locator('body')).not.toContainText(/Praia|Museu|Farol|Ana|Bia/);
         await expect(page.locator('dialog[open]')).toHaveCount(0);

@@ -4,13 +4,22 @@ import { LER, LER_ORDEM } from './f10-apoio';
 import { naOrdem } from './f12-apoio';
 import { abrirTrechos, diaDe, linhas, PEDIR_TEMPO, simularTempos, trecho } from './f12-trechos-apoio';
 import { BAIXAR, LISTA } from './f03-tela-apoio';
-import { type Mundo, VIAGENS, viagemGet } from './f14-tela-apoio';
+import { type Mundo, SEM_REDE, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { abrirDetalhe, comAnexos, detalhe, paginaDesenhada, pareceCom, pdf, PNG, visor } from './f16-anexos-apoio';
 import { AGORA, irEVoltar } from './f16-apoio';
 import { abrirBarra, abrirConta, abrirReserva, fecharCamada, voltarALista } from './f16-navegar';
 import { expect, test } from './helpers';
-import { cenaI14, pdfComJbig2, PRAZO_DO_TRECHO_MS, prenderArquivo, rede, SEM_PROGRESSO_MS, vencer } from './i14-apoio';
+import {
+  baixandoNoComputador,
+  cenaI14,
+  pdfComJbig2,
+  PRAZO_DO_TRECHO_MS,
+  prenderArquivo,
+  rede,
+  SEM_PROGRESSO_MS,
+  vencer,
+} from './i14-apoio';
 
 // I14, PR 1, com a rede travada depois de entrar: as telas da viagem (L3, L4), os anexos (L12, L14) e o Roteiro (L15, L16).
 // API simulada e relógio adiantado, sem espera real. Os prazos, o corpo que trava no meio e o anexo lento (L13):
@@ -64,9 +73,37 @@ test.describe('L3: leitura presa ao abrir', () => {
       await repetir.click();
       await expect(conteudo).toBeVisible();
       await expect(repetir).toHaveCount(0);
-      // A lista do /admin guarda o "Sem conexão" ao lado da lista boa, como antes da I14.
-      if (caminho !== '/admin') await expect(page.getByTestId('erro')).toHaveCount(0);
+      await expect(page.getByTestId('erro')).toHaveCount(0);
     });
+
+  test('K7: /admin: "Sem conexão" some quando a lista de viagens carrega; o erro da viagem que não abriu fica', async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'desktop', 'a tela do computador');
+    await cenaI14(page);
+    const lista = await rede(page, VIAGENS, 'sem rede');
+    const viagem = await rede(page, viagemGet('v1'), 'sem rede');
+    const repetir = page.getByRole('button', { name: 'Tentar de novo' }).filter({ visible: true });
+    await page.goto('/admin');
+    await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
+    lista.modo = 'boa';
+    await repetir.click();
+    await expect(page.getByTestId('viagem-v1')).toBeVisible();
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+
+    lista.modo = 'sem rede';
+    await page.goto('/admin/viagens/v1/reservas');
+    await expect(repetir, 'a lista e a viagem falharam').toHaveCount(2);
+    lista.modo = 'boa';
+    await repetir.first().click();
+    await expect(page.getByTestId('viagem-v1')).toBeVisible();
+    await page.waitForTimeout(300); // tempo de o erro sumir, se fosse sumir
+    await expect(page.getByTestId('erro'), 'este é o da viagem').toHaveText('Sem conexão');
+    viagem.modo = 'boa';
+    await repetir.click();
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Praia');
+    await expect(page.getByTestId('erro')).toHaveCount(0);
+  });
 
   test('Bordas: o prazo vence com o app em segundo plano: ao voltar, há botão de repetir, e ele funciona', async ({
     page,
@@ -179,39 +216,20 @@ test.describe('L12 e L14: anexos', () => {
     await paginaDesenhada(page, 1);
   });
 
-  for (const [parte, padrao] of [
-    ['o leitor', '**/pdf.min.mjs*'],
-    ['o worker do leitor', '**/pdf.worker.min.mjs*'],
+  for (const [nome, padrao, umPedido] of [
+    ['o leitor', '**/pdf.min.mjs*', true],
+    ['o worker do leitor', '**/pdf.worker.min.mjs*', true],
+    ['a fonte', '**/standard_fonts/**', false],
   ] as const)
-    test(`L12: iPhone: o PDF chegou, e ${parte} de PDF fica preso: também não trava os outros anexos`, async ({
-      page,
-    }) => {
-      const { botao } = await abrir(page);
-      const parado = await botao('um.pdf').innerText();
-      let pedidos = 0;
-      await page.route(padrao, () => void pedidos++);
-      await botao('um.pdf').click();
-      await expect.poll(() => pedidos).toBe(1);
-      // Folga para o prazo do arquivo e o do leitor, um depois do outro.
-      await page.clock.fastForward(2 * SEM_PROGRESSO_MS + 500);
-      await expect(botao('um.pdf'), 'o botão volta').toHaveText(parado);
-      await botao('mapa.png').click();
-      await expect(visor(page).locator('img')).toBeVisible();
-    });
-
-  for (const [parte, padrao] of [
-    ['o leitor', '**/pdf.min.mjs*'],
-    ['o worker do leitor', '**/pdf.worker.min.mjs*'],
-    ['a fonte', '**/standard_fonts/**'],
-  ] as const)
-    test(`L12: iPhone: ${parte} de PDF sem nenhum byte por 20 s: "Sem conexão", o botão volta a "Abrir"; com a rede boa, a nova tentativa abre o PDF, e os outros anexos abrem`, async ({
+    test(`L12: iPhone: ${nome} de PDF sem nenhum byte por 20 s: "Sem conexão", o botão volta a "Abrir", e os outros anexos abrem, ainda sem ${nome}; com a rede boa, a nova tentativa abre o PDF, e os outros também`, async ({
       page,
     }) => {
       const { botao } = await abrir(page);
       const parado = await botao('um.pdf').innerText();
       const parte = await prenderArquivo(page, padrao);
       await botao('um.pdf').click();
-      await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBeGreaterThan(0);
+      if (umPedido) await expect.poll(() => parte.pedidos, 'o arquivo foi pedido, uma vez').toBe(1);
+      else await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBeGreaterThan(0);
       await page.clock.fastForward(19_000);
       await page.waitForTimeout(200);
       await expect(botao('um.pdf'), 'aos 19 s, ainda espera').not.toHaveText(parado);
@@ -219,6 +237,13 @@ test.describe('L12 e L14: anexos', () => {
       await page.clock.fastForward(1_200);
       await expect(detalhe(page).getByTestId('erro')).toHaveText('Sem conexão');
       await expect(botao('um.pdf')).toHaveText(parado);
+      await expect(visor(page)).toHaveCount(0);
+      // Depois de mais um prazo inteiro, com o arquivo ainda preso: o botão continua livre, e o outro anexo abre.
+      await page.clock.fastForward(SEM_PROGRESSO_MS + 500);
+      await expect(botao('um.pdf')).toHaveText(parado);
+      await botao('mapa.png').click();
+      await expect(visor(page).locator('img')).toBeVisible();
+      await page.getByTestId('fechar-visor').click();
       await expect(visor(page)).toHaveCount(0);
       parte.presa = false;
       await botao('um.pdf').click();
@@ -229,6 +254,38 @@ test.describe('L12 e L14: anexos', () => {
       await botao('mapa.png').click();
       await expect(visor(page).locator('img')).toBeVisible();
     });
+
+  // Sem abrir outro anexo nem deixar passar mais tempo entre o erro e a nova tentativa. O pedido já preso nunca volta.
+  for (const [nome, padrao] of [
+    ['o leitor', '**/pdf.min.mjs*'],
+    ['o worker do leitor', '**/pdf.worker.min.mjs*'],
+  ] as const)
+    for (const volta of [true, false])
+      test(`L12: iPhone: ${nome} de PDF preso, e a nova tentativa logo depois do "Sem conexão": ${volta ? 'com a rede boa, o PDF abre' : 'ainda preso, "Sem conexão" de novo; depois, com a rede boa, o PDF abre'}`, async ({
+        page,
+      }) => {
+        const { botao } = await abrir(page);
+        const parado = await botao('um.pdf').innerText();
+        const parte = await prenderArquivo(page, padrao);
+        const semConexao = async () => {
+          await page.clock.fastForward(SEM_PROGRESSO_MS + 200);
+          await expect(detalhe(page).getByTestId('erro')).toHaveText('Sem conexão');
+          await expect(botao('um.pdf')).toHaveText(parado);
+        };
+        await botao('um.pdf').click();
+        await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBe(1);
+        await semConexao();
+        if (!volta) {
+          await botao('um.pdf').click();
+          await expect(botao('um.pdf'), 'tentando de novo').not.toHaveText(parado);
+          await expect.poll(() => parte.pedidos, 'a nova tentativa pediu o arquivo').toBeGreaterThan(1);
+          await semConexao();
+        }
+        parte.presa = false;
+        await botao('um.pdf').click();
+        await paginaDesenhada(page, 1);
+        await expect(page.getByTestId('erro')).toHaveCount(0);
+      });
 
   // P567: a imagem do pé da página só aparece com o decodificador, um arquivo que o leitor pede à parte.
   for (const [formato, arquivo, decodificador, cor] of [
@@ -316,32 +373,6 @@ test.describe('L12 e L14: anexos', () => {
     await expect(visor(page).locator('img')).toBeVisible();
   });
 
-  /** /admin, com o voo aberto e o download de um.pdf preso no servidor. `entregar`: o arquivo que já estava a caminho. */
-  const baixando = async (page: Page) => {
-    const { m, ids } = await abrir(page);
-    m.reserva(m.viagens[0]!, m.eu!, {
-      id: 'hotel',
-      tipo: 'evento',
-      titulo: 'Passeio Exemplo',
-      inicio: { local: '2031-01-15T10:00', fuso: 'America/Sao_Paulo' },
-    });
-    await page.goto('/admin/viagens/praia/reservas');
-    await abrirReserva(page, 'voo');
-    const r = await rede(page, BAIXAR);
-    const cancelados: string[] = [];
-    const salvos: string[] = [];
-    page.on('requestfailed', (p) => {
-      if (BAIXAR.test(`${p.method()} ${new URL(p.url()).pathname}`)) cancelados.push(p.url());
-    });
-    page.on('download', (d) => salvos.push(d.suggestedFilename()));
-    await page.getByTestId(`baixar-${ids['um.pdf']}`).click();
-    await expect.poll(() => r.presos.length).toBe(1);
-    await vigiarTela(page);
-    const entregar = () =>
-      r.presos[0]!.fulfill({ status: 200, contentType: 'application/pdf', body: pdf() }).catch(() => undefined);
-    return { m, cancelados, salvos, entregar };
-  };
-
   for (const [acao, agir] of [
     [
       'fechar o detalhe',
@@ -365,7 +396,7 @@ test.describe('L12 e L14: anexos', () => {
       page,
     }, info) => {
       test.skip(info.project.name !== 'desktop', 'a tela do computador');
-      const { cancelados, salvos, entregar } = await baixando(page);
+      const { cancelados, salvos, entregar } = await baixandoNoComputador(page);
       await agir(page);
       await page.waitForTimeout(300);
       expect(cancelados, 'o pedido continua').toEqual([]);
@@ -385,7 +416,7 @@ test.describe('L12 e L14: anexos', () => {
       page,
     }, info) => {
       test.skip(info.project.name !== 'desktop', 'a tela do computador');
-      const { cancelados, salvos, entregar } = await baixando(page);
+      const { cancelados, salvos, entregar } = await baixandoNoComputador(page);
       await abrirConta(page);
       await page.getByTestId('sair').click();
       await expect(page.getByTestId('status')).toHaveText('Sem sessão');
@@ -413,9 +444,11 @@ test.describe('L12 e L14: anexos', () => {
       daSessao: [ACABOU],
     },
     {
-      caso: 'Sair com a resposta perdida, e a sessão encerrada no servidor',
+      // Sem a releitura, que já leva à entrada: i14-sessao.spec.ts (K6).
+      caso: 'Sair com a resposta perdida e a releitura da sessão também, e a sessão encerrada no servidor',
       terminar: async (page: Page, m: Mundo) => {
         m.perder(/^POST \/api\/auth\/sign-out$/);
+        m.regra(/^GET \/api\/me$/, SEM_REDE);
         await abrirConta(page);
         await page.getByTestId('sair').click();
         // O app só diz que falhou: ele descobre na leitura seguinte.
@@ -436,7 +469,7 @@ test.describe('L12 e L14: anexos', () => {
       page,
     }, info) => {
       test.skip(info.project.name !== 'desktop', 'a tela do computador');
-      const { m, cancelados, salvos, entregar } = await baixando(page);
+      const { m, cancelados, salvos, entregar } = await baixandoNoComputador(page);
       await terminar(page, m);
       expect(m.eu?.nome ?? null, 'a sessão no servidor').toBe(status === 'Sem sessão' ? null : 'Bia');
       await page.getByTestId('atualizar').click();
@@ -458,7 +491,10 @@ test.describe('L12 e L14: anexos', () => {
     });
 
   /** O download preso continua: solto, entrega o arquivo inteiro, uma vez só, sem erro na tela. */
-  const continua = async (page: Page, { cancelados, salvos, entregar }: Awaited<ReturnType<typeof baixando>>) => {
+  const continua = async (
+    page: Page,
+    { cancelados, salvos, entregar }: Awaited<ReturnType<typeof baixandoNoComputador>>,
+  ) => {
     await page.waitForTimeout(300);
     expect(cancelados, 'o pedido continua').toEqual([]);
     await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
@@ -479,7 +515,7 @@ test.describe('L12 e L14: anexos', () => {
       page,
     }, info) => {
       test.skip(info.project.name !== 'desktop', 'a tela do computador');
-      const b = await baixando(page);
+      const b = await baixandoNoComputador(page);
       // Todas as leituras, menos o anexo.
       const leituras = await rede(page, /^GET \/api\/(?!.*\/anexos\/)/, modo);
       await page.getByTestId('atualizar').click();
@@ -492,7 +528,7 @@ test.describe('L12 e L14: anexos', () => {
     page,
   }, info) => {
     test.skip(info.project.name !== 'desktop', 'a tela do computador');
-    const b = await baixando(page);
+    const b = await baixandoNoComputador(page);
     const sessao = await rede(page, /^GET \/api\/me$/, { status: 500, json: { erro: 'interno' } });
     await abrirConta(page);
     await page.getByTestId('gerar-codigo').click();

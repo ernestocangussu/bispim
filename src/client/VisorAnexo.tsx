@@ -28,11 +28,36 @@ interface PaginaProps {
   largura: number;
 }
 
+/**
+ * Embaixo de uma página a que faltou uma parte. Entra e sai com a pessoa lendo: se a página já passou da metade da tela,
+ * a rolagem acompanha a altura do aviso, e o que vem depois não sai do lugar. O Safari não faz isso sozinho.
+ */
+function AvisoIncompleta() {
+  const aviso = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const el = aviso.current!;
+    const corpo = el.closest('.camada-corpo')!;
+    const acompanhar = (sentido: 1 | -1) => {
+      const { top, height } = el.getBoundingClientRect();
+      const tela = corpo.getBoundingClientRect();
+      if (top < tela.top + tela.height / 2) corpo.scrollTop += sentido * Math.round(height);
+    };
+    acompanhar(1);
+    // O React roda isto antes de tirar o aviso da tela.
+    return () => acompanhar(-1);
+  }, []);
+  return (
+    <p ref={aviso} className="visor-aviso" data-testid="pagina-incompleta">
+      {ta.paginaIncompleta}
+    </p>
+  );
+}
+
 /** Guarda o lugar da página; o desenho só existe com ela perto da tela. */
 function Pagina({ documento, n, medida, largura }: PaginaProps) {
   const lugar = useRef<HTMLDivElement>(null);
   const [perto, setPerto] = useState(n === 1);
-  const [falhou, setFalhou] = useState(false);
+  const [estado, setEstado] = useState<'inteira' | 'incompleta' | 'falhou'>('inteira');
 
   useEffect(() => {
     const el = lugar.current!;
@@ -59,15 +84,20 @@ function Pagina({ documento, n, medida, largura }: PaginaProps) {
     if (pronta) mostrar(pronta);
     else
       documento.desenhar(n, largura, controle.signal).then(
-        (canvas) => {
-          if (controle.signal.aborted) soltarCanvas(canvas);
-          else {
-            setFalhou(false);
-            mostrar(canvas);
+        ({ canvas, incompleta }) => {
+          if (controle.signal.aborted) {
+            soltarCanvas(canvas);
+            return;
           }
+          mostrar(canvas);
+          // O aviso de antes fica até a resposta, para não sair e voltar. Fora de vista ou redesenhada, ela não vale mais.
+          setEstado((antes) => (antes === 'falhou' ? 'inteira' : antes));
+          void incompleta.then((falta) => {
+            if (!controle.signal.aborted) setEstado(falta ? 'incompleta' : 'inteira');
+          });
         },
         () => {
-          if (!controle.signal.aborted) setFalhou(true);
+          if (!controle.signal.aborted) setEstado('falhou');
         },
       );
     return () => {
@@ -77,16 +107,20 @@ function Pagina({ documento, n, medida, largura }: PaginaProps) {
   }, [perto, documento, n, largura]);
 
   return (
-    <div
-      ref={lugar}
-      role="img"
-      aria-label={ta.pagina(n, documento.medidas.length)}
-      data-testid={`pagina-pdf-${n}`}
-      className="visor-pagina"
-      // Pelo React, o estilo vai por script, o que a política de segurança aceita.
-      style={{ aspectRatio: `${medida.largura} / ${medida.altura}` }}
-    >
-      {falhou && <p>{ta.paginaNaoAbriu}</p>}
+    <div className="visor-folha">
+      <div
+        ref={lugar}
+        role="img"
+        aria-label={ta.pagina(n, documento.medidas.length)}
+        data-testid={`pagina-pdf-${n}`}
+        className="visor-pagina"
+        // Pelo React, o estilo vai por script, o que a política de segurança aceita.
+        style={{ aspectRatio: `${medida.largura} / ${medida.altura}` }}
+      >
+        {estado === 'falhou' &&
+          (n === 1 ? <p>{ta.paginaNaoAbriu}</p> : <p data-testid="pagina-sem-imagem">{ta.paginaSemImagem}</p>)}
+      </div>
+      {estado === 'incompleta' && <AvisoIncompleta />}
     </div>
   );
 }

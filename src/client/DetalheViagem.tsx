@@ -25,6 +25,7 @@ import {
 import { Camada, Confirmacao } from './camadas';
 import { ErroDoMapa, lembrarCapa, type ImagensDaCapa } from './imagens-da-capa';
 import { Capa } from './Capa';
+import { ehCapaEnviada } from './capas-enviadas';
 import { ContasAoSair } from './ContasAoSair';
 import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
@@ -369,7 +370,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       setEditando(false);
       setTrocandoCapa(null);
       pedirFoco([titulo, 'main']);
-      await reler();
+      const relida = await reler();
+      // Só com a viagem relida a capa na tela é a de agora.
+      if (e.codigo === 'capa_mudou' && relida === 'ok' && vivo.current) erro(textos.capa.mudouEsta);
     }
   }
 
@@ -547,25 +550,35 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   }
 
   /**
-   * Envia a capa. Se o servidor diz que a de agora não é `anterior`, ela pode ser uma que esta tela enviou sem receber a
-   * resposta: aí não foi outra tela que a trocou, e a nova entra no lugar dela.
+   * Troca ou tira a capa `vista`. Se o servidor diz que a de agora é outra, ela pode ser uma das `outras` que esta tela
+   * enviou sem receber a resposta: aí não foi outra tela que a trocou, e `agir` vale para ela.
    */
+  async function agirNaCapa<Vista extends string | null>(
+    vista: Vista,
+    outras: string[],
+    agir: (deAgora: Vista | string) => Promise<unknown>,
+  ) {
+    try {
+      await agir(vista);
+    } catch (e) {
+      if (!(e instanceof ErroApi) || e.codigo !== 'capa_mudou') throw e;
+      // Se esta leitura falhar, vale o erro dela: nada foi gravado agora, e o diálogo continua aberto.
+      const deAgora = outras.length > 0 ? (await abrirViagem(conta, id)).capa?.id : null;
+      if (!ehCapaEnviada(deAgora, outras)) {
+        enviadas.current = [];
+        throw e;
+      }
+      await agir(deAgora);
+    }
+  }
+
   async function enviarCapa(capa: CapaDaViagem, anterior: string | null, imagens: ImagensDaCapa) {
     const { id: capaId, ...dados } = capa;
     const outras = enviadas.current.map((e) => e.capa.id).filter((x) => x !== capaId);
     if (!enviadas.current.some((e) => e.capa.id === capaId)) enviadas.current.push({ capa, anterior });
-    try {
-      await gravarCapa(conta, id, capaId, { ...dados, anterior }, imagens);
-    } catch (e) {
-      if (!(e instanceof ErroApi) || e.codigo !== 'capa_mudou') throw e;
-      // Se esta leitura falhar, vale o erro dela: nada foi gravado agora, e o diálogo continua aberto.
-      const deAgora = outras.length > 0 ? (await abrirViagem(conta, id)).capa?.id : undefined;
-      if (deAgora === undefined || !outras.includes(deAgora)) {
-        enviadas.current = [];
-        throw e;
-      }
-      await gravarCapa(conta, id, capaId, { ...dados, anterior: deAgora }, imagens);
-    }
+    await agirNaCapa(anterior, outras, (deAgora) =>
+      gravarCapa(conta, id, capaId, { ...dados, anterior: deAgora }, imagens),
+    );
   }
 
   function salvarCapa(antes: CapaDaViagem | null, nova: CapaEscolhida, desenhar: () => Promise<ImagensDaCapa>) {
@@ -603,8 +616,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   }
 
   function removerCapa(capa: CapaDaViagem) {
+    const outras = enviadas.current.map((e) => e.capa.id);
     tentar(
-      () => tirarCapa(conta, id, capa.id),
+      () => agirNaCapa(capa.id, outras, (deAgora) => tirarCapa(conta, id, deAgora)),
       () => depoisDaCapa(null, textos.capa.removida),
       (a) => a.viagem.capa === null,
     );

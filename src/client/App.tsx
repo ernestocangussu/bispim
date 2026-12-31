@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App as KonstaApp } from 'konsta/react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
@@ -14,6 +14,7 @@ import {
   ErroConta,
   ErroConviteInvalido,
   ErroJaConectado,
+  ErroSemResposta,
   ErroSessaoMudou,
   sair,
   type Usuario,
@@ -46,14 +47,26 @@ type Estado =
    */
   | { tipo: 'sem-resposta'; depois: ((usuario: Usuario | null) => void) | null };
 
+/** `daLista`: quem falhou foi a lista de viagens, e ele some quando ela carrega. */
+interface ErroNaTela {
+  texto: string | null;
+  daLista: boolean;
+}
+const SEM_ERRO: ErroNaTela = { texto: null, daLista: false };
+
 /** Quanto se espera pela sessão depois de uma ação que falhou, com a mensagem dela já na tela (I01). */
 const ESPERA_DEPOIS_DA_FALHA_MS = 10_000;
+
+interface SessaoLida {
+  usuario: Usuario | null;
+  emDia: boolean;
+}
 
 /** Leituras da sessão que podem se cruzar. `emDia` false: uma pedida depois já respondeu, e é ela que vale. */
 function leitorDaSessao() {
   let pedidas = 0;
   let ultimaBoa = 0;
-  return async (limiteMs?: number) => {
+  return async (limiteMs?: number): Promise<SessaoLida> => {
     const numero = ++pedidas;
     const usuario = await buscarUsuario(limiteMs);
     const emDia = numero > ultimaBoa;
@@ -106,7 +119,11 @@ function mensagemDe(erro: unknown): string {
 export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [nome, setNome] = useState('');
-  const [erro, setErro] = useState<string | null>(null);
+  const [{ texto: erro }, setErroNaTela] = useState<ErroNaTela>(SEM_ERRO);
+  const setErro = useCallback(
+    (texto: string | null) => setErroNaTela(texto === null ? SEM_ERRO : { texto, daLista: false }),
+    [],
+  );
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [lerSessao] = useState(leitorDaSessao);
@@ -151,8 +168,17 @@ export function App() {
         setAviso(m);
         if (m) setErro(null);
       },
+      erroDaLista: (m: string | null) => {
+        if (saindo.current) return;
+        setErroNaTela((atual) => {
+          if (m === null) return atual.daLista ? SEM_ERRO : atual;
+          // O mesmo texto, de outra ação que falhou: continua sendo dela.
+          return atual.texto === m ? atual : { texto: m, daLista: true };
+        });
+        if (m) setAviso(null);
+      },
     }),
-    [],
+    [setErro],
   );
   const principal = useRef<HTMLElement>(null);
 
@@ -280,9 +306,11 @@ export function App() {
    * - `perguntar`: pode haver uma sessão nova: a tela oferece conferir de novo. Com uma conta já na tela, vale `ficar`;
    * - `ficar`: a ação não troca a sessão: a tela segue, sem erro;
    * - `sair`: a sessão acabou.
+   *
+   * Se `acao` já releu a sessão, devolve o que leu, e ela não é lida de novo.
    */
   async function executar(
-    acao: () => Promise<void>,
+    acao: () => Promise<SessaoLida | void>,
     aoConcluir?: (usuario: Usuario | null) => void,
     semReleitura: 'perguntar' | 'ficar' | 'sair' = 'perguntar',
   ): Promise<boolean> {
@@ -290,12 +318,12 @@ export function App() {
     setConviteRecusado(false);
     setOcupado(true);
     try {
-      await acao();
+      const jaLida = await acao();
       // Com o resultado na folha da conta (o código), ela já pode ser fechada.
       if (contaNaTela.current !== null && semReleitura !== 'sair') setRelendo(true);
-      let lida: Awaited<ReturnType<typeof lerSessao>>;
+      let lida: SessaoLida;
       try {
-        lida = await lerSessao();
+        lida = jaLida ?? (await lerSessao());
       } catch (e) {
         if (semReleitura === 'sair') lida = { usuario: null, emDia: true };
         else if (semReleitura === 'ficar' || contaNaTela.current !== null) return true;
@@ -387,7 +415,9 @@ export function App() {
     setSemEntrada(chave);
     if (cadastro?.chave !== chave) {
       // Uma mensagem que já está na tela explica o que a pessoa fez; esta não a apaga.
-      setErro((atual) => atual ?? textos.erros.conviteInvalido);
+      setErroNaTela((atual) =>
+        atual.texto === null ? { texto: textos.erros.conviteInvalido, daLista: false } : atual,
+      );
       return;
     }
     // Conta recém-criada: se não se sabe que era de viagem, era do terminal, e está tudo certo.
@@ -435,9 +465,18 @@ export function App() {
       navegar(inicioComConvite(), { substituir: true, outroUso: true });
     };
     const encerrar = async () => {
-      await sair();
+      let lida: SessaoLida | undefined;
+      try {
+        await sair();
+      } catch (e) {
+        if (!(e instanceof ErroSemResposta)) throw e;
+        // A saída pode ter valido: quem diz é a sessão. Se ela continua, ou não se sabe, a conta fica, com o erro.
+        lida = await lerSessao().catch(() => undefined);
+        if (!lida?.emDia || lida.usuario?.id === usuarioId) throw e;
+      }
       // Já aqui, e não depois da releitura da sessão, que pode demorar: nenhum arquivo é salvo depois de sair.
       cancelarOQueEraDaSessao();
+      return lida;
     };
     void executar(encerrar, aoConcluir, 'sair').then((saiu) => {
       if (!saiu) saindo.current = false;

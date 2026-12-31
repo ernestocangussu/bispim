@@ -650,12 +650,32 @@ for (const [falha, resp] of Object.entries(FALHAS_DE_SAIR))
       await semPergunta(page);
     });
 
-test('D11: Sair com a resposta perdida depois de "Descartar" (o servidor encerrou a sessão): o texto fica, porque o app não sabe; a leitura seguinte leva à entrada, sem pergunta', async ({
+test('D11: Sair com a resposta perdida depois de "Descartar" (o servidor encerrou a sessão): a releitura descobre e leva à entrada, sem o texto e sem pergunta (I14, K6)', async ({
+  page,
+}) => {
+  const avisos = recusarAvisos(page);
+  const m = await abrir(page);
+  await digitarEm(page, 'voo');
+  m.perder(SAIR);
+  await SAIDAS.sair!.sair(page);
+  await perguntou(page, 'em Voo');
+  await page.getByTestId('confirmar').click();
+  await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+  await semPergunta(page);
+  await expect(page.getByTestId('erro')).toHaveCount(0);
+  await expect(formulario(page)).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(TEXTO);
+  expect(m.contar(SAIR)).toBe(1);
+  expect(avisos.vistos, 'nem o aviso do navegador').toBe(0);
+});
+
+test('D11: Sair com a resposta perdida depois de "Descartar", e a releitura da sessão também (o servidor encerrou a sessão): o texto fica, porque o app não sabe; a leitura seguinte leva à entrada, sem pergunta', async ({
   page,
 }) => {
   const m = await abrir(page);
   await digitarEm(page, 'voo');
   m.perder(SAIR);
+  m.regra(/^GET \/api\/me$/, SEM_REDE);
   await SAIDAS.sair!.sair(page);
   await page.getByTestId('confirmar').click();
   await expect(page.getByTestId('erro')).toBeVisible();

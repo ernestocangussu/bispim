@@ -18,6 +18,9 @@ export interface Usuario {
 /** Erro com mensagem pronta para a tela. */
 export class ErroConta extends Error {}
 
+/** O pedido saiu, e a resposta não chegou inteira: pode ter valido. */
+export class ErroSemResposta extends ErroConta {}
+
 /** A pessoa cancelou o prompt do passkey, ou ele expirou. */
 export class ErroCancelado extends ErroConta {}
 
@@ -49,7 +52,7 @@ export async function chamar(caminho: string, init?: RequestInit): Promise<Respo
     resposta = await fetch(caminho, { credentials: 'same-origin', ...init });
   } catch {
     // fetch só rejeita por falha de rede.
-    throw new ErroConta(textos.erros.semConexao);
+    throw new ErroSemResposta(textos.erros.semConexao);
   }
   // Limite de tentativas em /api/auth/* e /api/recuperacao/*.
   if (resposta.status === 429) throw new ErroConta(textos.erros.muitasTentativas);
@@ -182,6 +185,12 @@ export async function entrar(): Promise<void> {
   throw new ErroConta(textos.erros.passkeyNaoReconhecido);
 }
 
+/** Encerra a sessão. Rejeita com `ErroSemResposta` se não dá para saber se ela acabou. */
 export async function sair(): Promise<void> {
-  await json(await postJson(`${AUTH}/sign-out`, {}));
+  const resposta = await postJson(`${AUTH}/sign-out`, {});
+  try {
+    await json(resposta);
+  } catch (e) {
+    throw resposta.ok ? new ErroSemResposta(textos.erros.generico) : e;
+  }
 }
