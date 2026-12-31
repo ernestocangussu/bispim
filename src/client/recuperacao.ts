@@ -1,9 +1,10 @@
 // Recuperação de conta (F15): chamadas à API e o código que chega pelo link do dono.
 import { CONTEXTO_RECUPERACAO, FRAGMENTO_RECUPERAR } from '../shared/recuperacao';
 import { textos } from '../shared/textos';
+import { guardarSessaoNaTela } from './api';
 import {
   cadastrarPasskey,
-  chamar,
+  corpoJson,
   entrar,
   ErroCodigoInvalido,
   ErroConta,
@@ -11,6 +12,7 @@ import {
   ErroPasskeyJaCadastrado,
   ErroSessaoMudou,
   json,
+  lerComPrazo,
   postJson,
 } from './conta';
 
@@ -41,8 +43,11 @@ async function erroDe(resposta: Response): Promise<unknown> {
 }
 
 /** Confere o código e devolve o nome da conta. O servidor guarda a consulta num cookie por 10 minutos. */
-export async function consultarCodigo(codigo: string): Promise<string> {
-  const resposta = await postJson(`${API}/consultar`, { codigo });
+export function consultarCodigo(codigo: string): Promise<string> {
+  return lerComPrazo(`${API}/consultar`, nomeDaConsulta, corpoJson({ codigo }));
+}
+
+async function nomeDaConsulta(resposta: Response): Promise<string> {
   if (resposta.ok) return (await json<{ nome: string }>(resposta)).nome;
   const erro = await erroDe(resposta);
   if (erro === 'codigo_invalido') throw new ErroCodigoInvalido(textos.erros.codigoInvalido);
@@ -68,7 +73,12 @@ export interface Situacao {
 }
 
 export async function buscarSituacao(): Promise<Situacao> {
-  return json<Situacao>(await chamar(API, { cache: 'no-store' }));
+  const sessao = guardarSessaoNaTela();
+  const ler = (resposta: Response) => {
+    if (resposta.status === 401) sessao.terminou();
+    return json<Situacao>(resposta);
+  };
+  return lerComPrazo(API, ler, { cache: 'no-store' });
 }
 
 /**
@@ -76,7 +86,13 @@ export async function buscarSituacao(): Promise<Situacao> {
  * com a mesma conta: se o passkey for de outra, o servidor recusa.
  */
 export async function gerarCodigo(usuarioId: string): Promise<string> {
-  const pedir = () => postJson(`${API}/codigo`, { usuarioId });
+  const sessao = guardarSessaoNaTela();
+  const pedir = async () => {
+    const resposta = await postJson(`${API}/codigo`, { usuarioId });
+    // Sem sessão, ou a de outra conta: provado aqui, mesmo que a releitura da conta falhe.
+    if (resposta.status === 401 || resposta.status === 409) sessao.terminou();
+    return resposta;
+  };
   let resposta = await pedir();
   if (resposta.status === 403 && (await erroDe(resposta)) === 'confirme_passkey') {
     try {

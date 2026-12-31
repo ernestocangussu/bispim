@@ -1601,6 +1601,9 @@
     align-self: flex-start;
     margin-top: 0.75rem;
   }
+  .lugares-a-caminho {
+    margin: 0.75rem 0.25rem 0;
+  }
   /* Os dias anteriores tomam o lugar do botão, sem o navegador segurar na tela o que estava abaixo. */
   .dias {
     overflow-anchor: none;

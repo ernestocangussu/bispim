@@ -8,6 +8,7 @@ import {
 } from '@simplewebauthn/browser';
 import { montarContexto } from '../shared/convite';
 import { textos } from '../shared/textos';
+import { comPrazo, ESPERA_DA_LEITURA_MS } from './prazo';
 
 export interface Usuario {
   id: string;
@@ -75,12 +76,30 @@ export async function json<T>(resposta: Response): Promise<T> {
   throw new ErroConta(mensagem);
 }
 
+export const corpoJson = (corpo: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(corpo),
+});
+
 export function postJson(caminho: string, corpo: unknown): Promise<Response> {
-  return chamar(caminho, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(corpo),
-  });
+  return chamar(caminho, corpoJson(corpo));
+}
+
+/** Leitura com limite de tempo, da saída do pedido ao fim do corpo, que `ler` lê. */
+export async function lerComPrazo<T>(
+  caminho: string,
+  ler: (resposta: Response) => Promise<T>,
+  init?: RequestInit,
+  limiteMs = ESPERA_DA_LEITURA_MS,
+): Promise<T> {
+  try {
+    return await comPrazo(limiteMs, async (signal) => ler(await chamar(caminho, { ...init, signal })));
+  } catch (e) {
+    // SyntaxError: o corpo chegou inteiro e não é JSON. O resto é a rede, que caiu ou travou.
+    if (e instanceof ErroConta || e instanceof SyntaxError) throw e;
+    throw new ErroConta(textos.erros.semConexao);
+  }
 }
 
 /** Cancelar o prompt (ou deixá-lo expirar) chega como NotAllowedError ou AbortError. */
@@ -103,11 +122,14 @@ function erroDaCerimonia(erro: unknown): ErroConta {
   return new ErroConta(textos.erros.passkeyNaoFuncionou);
 }
 
-/** Sessão atual, ou null sem sessão. `sinal` interrompe a leitura, inclusive a do corpo da resposta. */
-export async function buscarUsuario(sinal?: AbortSignal): Promise<Usuario | null> {
-  const resposta = await chamar('/api/me', { cache: 'no-store', signal: sinal });
-  if (resposta.status === 401) return null;
-  return json<Usuario>(resposta);
+/** Sessão atual, ou null sem sessão. */
+export function buscarUsuario(limiteMs?: number): Promise<Usuario | null> {
+  return lerComPrazo(
+    '/api/me',
+    async (resposta) => (resposta.status === 401 ? null : json<Usuario>(resposta)),
+    { cache: 'no-store' },
+    limiteMs,
+  );
 }
 
 /** Cria a conta só com passkey e convite. O nome já deve estar validado. */
@@ -118,8 +140,9 @@ export function criarConta(nome: string, convite: string): Promise<void> {
 /** Cria um passkey e abre a sessão. O `context` diz ao servidor se é conta nova ou recuperação. */
 export async function cadastrarPasskey(contexto: string): Promise<void> {
   const parametros = new URLSearchParams({ context: contexto });
-  const opcoes = await json<PublicKeyCredentialCreationOptionsJSON>(
-    await chamar(`${AUTH}/passkey/generate-register-options?${parametros.toString()}`),
+  const opcoes = await lerComPrazo(
+    `${AUTH}/passkey/generate-register-options?${parametros.toString()}`,
+    json<PublicKeyCredentialCreationOptionsJSON>,
   );
   let credencial;
   try {
@@ -138,8 +161,9 @@ export async function cadastrarPasskey(contexto: string): Promise<void> {
 
 /** Entra com um passkey já salvo no aparelho (credencial descobrível, sem nome de usuário). */
 export async function entrar(): Promise<void> {
-  const opcoes = await json<PublicKeyCredentialRequestOptionsJSON>(
-    await chamar(`${AUTH}/passkey/generate-authenticate-options`),
+  const opcoes = await lerComPrazo(
+    `${AUTH}/passkey/generate-authenticate-options`,
+    json<PublicKeyCredentialRequestOptionsJSON>,
   );
   let credencial;
   try {

@@ -82,6 +82,11 @@ async function intermediario(destino: string) {
   return { s, desligar, origem: `http://localhost:${(servidor.address() as AddressInfo).port}` };
 }
 const entrada = (page: Page) => expect(page.getByTestId('entrar')).toBeVisible();
+/** Sem rede, o app abre e diz que não deu para conferir a conta, sem oferecer entrar (I14, L6). */
+const abriuSemRede = async (page: Page) => {
+  await expect(page.getByTestId('sessao-sem-resposta')).toBeVisible();
+  await expect(page.getByTestId('entrar')).toHaveCount(0);
+};
 /** Tipo com que o navegador entrega o arquivo, por fora do service worker (usa o cache normal do navegador). */
 const tipoNoCache = (page: Page, arquivo: string) =>
   page.evaluate(async (a) => (await fetch(a)).headers.get('content-type') ?? '', arquivo);
@@ -141,9 +146,9 @@ test('P121: com uma resposta ruim de /assets/ já guardada no navegador, o servi
     await i.desligar();
     await expect(page.request.get(`${i.origem}/`)).rejects.toThrow();
     await page.goto(`${i.origem}/`);
-    await entrada(page);
+    await abriuSemRede(page);
     await page.reload();
-    await entrada(page);
+    await abriuSemRede(page);
   } finally {
     await i.desligar().catch(() => undefined);
   }
@@ -201,7 +206,7 @@ test('P121: aberto uma vez com a rede boa, o app se instala sozinho e abre sem r
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
     await i.desligar();
     await page.goto(`${i.origem}/`);
-    await entrada(page);
+    await abriuSemRede(page);
   } finally {
     await i.desligar().catch(() => undefined);
   }

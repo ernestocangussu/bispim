@@ -3,6 +3,7 @@ import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
 import type { Cidade, DadosDaCapa, Enquadramento, TemaDaCapa } from '../shared/capa';
 import { ErroConta } from './conta';
+import { comPrazo, ESPERA_DA_LEITURA_MS, ESPERA_DO_TRECHO_MS, ESPERA_SEM_PROGRESSO_MS, PrazoVencido } from './prazo';
 import type { Acerto, Gasto, GastoTirado, Moeda, Taxas, VersaoDoGasto } from '../shared/gasto';
 import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
@@ -24,6 +25,8 @@ export interface Membro {
   nome: string;
   papel: Papel;
 }
+
+export { ESPERA_DA_LEITURA_MS, ESPERA_DO_TRECHO_MS, ESPERA_SEM_PROGRESSO_MS };
 
 /** Capa com o mapa de uma cidade (F16, PR 4b). As imagens vêm de `baixarCapa`. */
 export interface CapaDaViagem extends Enquadramento {
@@ -122,11 +125,23 @@ let sessaoNaTela: SessaoNaTela | null = null;
 /** Quantas vezes um pedido descobriu que a sessão na tela acabou ou é de outra conta. */
 let perdas = 0;
 
+let sessaoAberta = new AbortController();
+
+/** Cancelado quando a sessão na tela termina: para o que continua com a tela fechada (o download no computador). */
+export const sinalDaSessao = () => sessaoAberta.signal;
+
+export function cancelarOQueEraDaSessao() {
+  sessaoAberta.abort();
+  sessaoAberta = new AbortController();
+}
+
 /**
  * Cada sessão mostrada na tela registra a sua; um pedido só avisa quem estava registrado quando ele saiu. Assim o
  * 401 ou 409 atrasado de um pedido de antes de sair (ou de antes de a conta mudar) não derruba a sessão de agora.
  */
 export function ouvirSessao(s: SessaoNaTela | null) {
+  // A tela deixou de mostrar aquela conta, seja qual for o caminho.
+  if (sessaoNaTela) cancelarOQueEraDaSessao();
   sessaoNaTela = s;
 }
 
@@ -134,12 +149,15 @@ export function ouvirSessao(s: SessaoNaTela | null) {
 function avisarSessaoPerdida(ouvinte: SessaoNaTela | null) {
   if (!ouvinte || ouvinte !== sessaoNaTela) return;
   perdas += 1;
+  cancelarOQueEraDaSessao();
   ouvinte.aoPerder();
 }
 
 function avisarContaMudou(ouvinte: SessaoNaTela | null) {
   if (!ouvinte || ouvinte !== sessaoNaTela) return;
   perdas += 1;
+  // Já aqui: a troca está provada, mesmo que a releitura da conta falhe.
+  cancelarOQueEraDaSessao();
   ouvinte.aoMudarConta();
 }
 
@@ -153,6 +171,10 @@ export function guardarSessaoNaTela() {
   return {
     perdeu: () => avisarSessaoPerdida(ouvinte),
     mudouConta: () => avisarContaMudou(ouvinte),
+    /** A sessão terminou, e quem chama já cuida da tela: só cancela o que era dela. */
+    terminou: () => {
+      if (ouvinte && ouvinte === sessaoNaTela) cancelarOQueEraDaSessao();
+    },
     /** A sessão na tela ainda é a mesma, e nenhum pedido descobriu que ela acabou? */
     vale: () => ouvinte !== null && ouvinte === sessaoNaTela && perdas === antes,
   };
@@ -192,28 +214,25 @@ function erroDoStatus(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTel
   );
 }
 
-async function erroDaResposta(resposta: Response, ouvinte: SessaoNaTela | null): Promise<ErroApi> {
-  if (resposta.status === 429) return erroDoStatus(429, {}, ouvinte);
-  let texto = '';
-  try {
-    texto = await resposta.text();
-  } catch {
-    // sem corpo
-  }
-  return erroDoStatus(resposta.status, lerCorpoErro(texto), ouvinte);
+/** O corpo não chegou inteiro numa leitura: basta tentar de novo. Só o 401 já diz tudo sem ele. */
+function erroSemCorpo(resposta: Response | undefined, ouvinte: SessaoNaTela | null): ErroApi {
+  return resposta?.status === 401 ? erroDoStatus(401, { erro: 'sem_sessao' }, ouvinte) : new ErroSemConexao();
 }
 
 /**
  * `conta`: a conta que a tela mostra (P64). Vai no `X-Conta`; com a sessão de outra conta a API responde 409
  * `conta_mudou` sem gravar nada. É a da tela, não a lida agora: senão a conferência não protege nada.
- * `limiteMs`: sem resposta até lá, é como se a rede tivesse caído.
+ * `limiteMs`: sem a resposta inteira até lá, é como se a rede tivesse caído. Uma escrita só tem limite se quem chama der:
+ * desistir dela deixa a dúvida se valeu (I14).
+ * `leitura`: não grava nada, mesmo por POST: sem resposta, basta tentar de novo.
  */
 async function pedir<T>(
   conta: string | null,
   metodo: string,
   caminho: string,
   corpo?: unknown,
-  limiteMs?: number,
+  limiteMs: number | undefined = metodo === 'GET' ? ESPERA_DA_LEITURA_MS : undefined,
+  leitura = metodo === 'GET',
 ): Promise<T> {
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
@@ -222,25 +241,34 @@ async function pedir<T>(
   const formulario = corpo instanceof FormData;
   if (corpo !== undefined && !formulario) cabecalhos['content-type'] = 'application/json';
   if (conta !== null) cabecalhos['x-conta'] = conta;
-  const leitura = metodo === 'GET';
-  let resposta: Response;
-  try {
-    resposta = await fetch(caminho, {
+  const veio: { resposta?: Response } = {};
+  const enviar = async (signal?: AbortSignal) => {
+    const resposta = await fetch(caminho, {
       method: metodo,
       credentials: 'same-origin',
       cache: 'no-store',
       headers: cabecalhos,
       body: corpo === undefined || formulario ? corpo : JSON.stringify(corpo),
-      signal: limiteMs === undefined ? undefined : AbortSignal.timeout(limiteMs),
+      signal,
     });
-  } catch {
-    // fetch só rejeita por falha de rede. Numa escrita, ela pode ter sido gravada.
-    throw leitura ? new ErroSemConexao() : new ErroRespostaPerdida();
+    veio.resposta = resposta;
+    return { resposta, texto: resposta.status === 429 ? '' : await resposta.text() };
+  };
+  let lido: Awaited<ReturnType<typeof enviar>>;
+  try {
+    lido = await (limiteMs === undefined ? enviar() : comPrazo(limiteMs, enviar));
+  } catch (e) {
+    // Falha de rede ou limite vencido, antes da resposta ou no meio do corpo.
+    if (leitura) throw erroSemCorpo(veio.resposta, ouvinte);
+    // Uma escrita pode ter sido gravada, a não ser que o status já diga que não.
+    if (!veio.resposta || veio.resposta.ok || e instanceof PrazoVencido) throw new ErroRespostaPerdida();
+    throw erroDoStatus(veio.resposta.status, {}, ouvinte);
   }
-  if (!resposta.ok) throw await erroDaResposta(resposta, ouvinte);
+  const { resposta, texto } = lido;
+  if (!resposta.ok) throw erroDoStatus(resposta.status, lerCorpoErro(texto), ouvinte);
   if (resposta.status === 204) return undefined as T;
   try {
-    return (await resposta.json()) as T;
+    return JSON.parse(texto) as T;
   } catch {
     throw leitura ? new ErroApi(textos.erros.generico, resposta.status) : new ErroRespostaPerdida();
   }
@@ -311,22 +339,22 @@ export const removerMembro = (conta: string, id: string, userId: string) =>
 export const transferirViagem = (conta: string, id: string, userId: string) =>
   pedir<{ ok: true }>(conta, 'POST', `${rota(id)}/transferir`, { userId });
 
-/** POST que se pode repetir sem efeito novo: sem resposta, basta tentar de novo. O token só vai no corpo. */
-async function enviarConvite<T>(conta: string | null, acao: 'consultar' | 'aceitar', bruto: string): Promise<T> {
+/** O token só vai no corpo do pedido. */
+function corpoDoConvite(bruto: string): { token: string } {
   const token = normalizarToken(bruto);
   if (!token) throw new ErroApi(textos.errosApi.convite_invalido, 404, 'convite_invalido');
-  try {
-    return await pedir<T>(conta, 'POST', `/api/convites/${acao}`, { token });
-  } catch (e) {
-    throw e instanceof ErroRespostaPerdida ? new ErroSemConexao() : e;
-  }
+  return { token };
 }
 
 type Consulta = { deViagem: boolean } & Partial<ConviteDeViagem>;
 
+/** Não grava nada. */
+const lerConvite = async (conta: string | null, token: string) =>
+  pedir<Consulta>(conta, 'POST', '/api/convites/consultar', corpoDoConvite(token), ESPERA_DA_LEITURA_MS, true);
+
 /** Sem sessão: o convite é de viagem? null se não deu para saber. */
 export const conviteEhDeViagem = (token: string): Promise<boolean | null> =>
-  enviarConvite<Consulta>(null, 'consultar', token).then(
+  lerConvite(null, token).then(
     (c) => c.deViagem,
     () => null,
   );
@@ -335,7 +363,7 @@ export const conviteEhDeViagem = (token: string): Promise<boolean | null> =>
 export async function consultarConvite(conta: string, token: string): Promise<ConviteDeViagem | null> {
   const ouvinte = sessaoNaTela;
   // Com sessão, `consultar` confere a conta esperada (P69): 409 conta_mudou segue o fluxo de `pedir`.
-  const { deViagem, viagem, convidadoPor, jaParticipa } = await enviarConvite<Consulta>(conta, 'consultar', token);
+  const { deViagem, viagem, convidadoPor, jaParticipa } = await lerConvite(conta, token);
   if (!deViagem) return null;
   if (viagem === undefined || convidadoPor === undefined) {
     // O servidor só omite os nomes para quem não tem sessão.
@@ -345,8 +373,14 @@ export async function consultarConvite(conta: string, token: string): Promise<Co
   return { viagem, convidadoPor, jaParticipa: jaParticipa === true };
 }
 
-export const aceitarConvite = (conta: string, token: string) =>
-  enviarConvite<{ viagemId: string }>(conta, 'aceitar', token);
+/** Repetir não tem efeito novo: sem resposta, basta tentar de novo. */
+export async function aceitarConvite(conta: string, token: string): Promise<{ viagemId: string }> {
+  try {
+    return await pedir<{ viagemId: string }>(conta, 'POST', '/api/convites/aceitar', corpoDoConvite(token));
+  } catch (e) {
+    throw e instanceof ErroRespostaPerdida ? new ErroSemConexao() : e;
+  }
+}
 
 export const trocarMeuNome = (conta: string, nome: string) => pedir<Pessoa>(conta, 'PATCH', '/api/me', { nome });
 export const listarPessoas = (conta: string) => pedir<Pessoa[]>(conta, 'GET', '/api/pessoas');
@@ -524,7 +558,7 @@ export type RespostaDoTrecho =
 export const lerTrechos = (conta: string, id: string) => pedir<TemposDeTransporte>(conta, 'GET', `${rota(id)}/trechos`);
 /** `de` e `para`: ids de itens. Os pontos são os que o servidor tem: a `chave` da resposta diz quais. */
 export const pedirTrecho = (conta: string, id: string, de: string, para: string) =>
-  pedir<RespostaDoTrecho>(conta, 'POST', `${rota(id)}/trechos`, { de, para });
+  pedir<RespostaDoTrecho>(conta, 'POST', `${rota(id)}/trechos`, { de, para }, ESPERA_DO_TRECHO_MS, true);
 
 // ---- Gastos (F05) ----
 
@@ -617,7 +651,7 @@ export const lerCotacao = (conta: string, id: string, dia: string) =>
 
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>
-  pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link });
+  pedir<{ link: string }>(conta, 'POST', '/api/maps/link-longo', { link }, ESPERA_DA_LEITURA_MS, true);
 
 /** Busca do voo pelo código e pela data (F17). Os erros chegam como ErroApi com o código da API. */
 export const buscarVoo = (conta: string, numero: string, data: string) =>
@@ -630,31 +664,57 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
 /**
  * Baixa o arquivo por `fetch`, com o `X-Conta` (abrir a URL direto não leva o cabeçalho). O 503
  * `anexo_indisponivel` chega como ErroApi com esse código: a tela escolhe o texto pelo número de tentativas.
+ * Cancelado por `sinal`, o pedido para e rejeita com o motivo do cancelamento, e não com um ErroApi.
  */
-export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string) =>
-  baixar(conta, rotaAnexo(id, reservaId, anexoId));
+export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string, sinal?: AbortSignal) =>
+  baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
 
-async function baixar(conta: string, caminho: string, limiteMs?: number): Promise<Blob> {
+/** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
+export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
+  const leitor = resposta.body?.getReader();
+  const partes: Uint8Array<ArrayBuffer>[] = [];
+  while (leitor) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    if (value.byteLength > 0) aoReceber();
+    partes.push(value);
+  }
+  return new Blob(partes, { type: resposta.headers.get('content-type') ?? '' });
+}
+
+/** `porProgresso`: `limiteMs` é o tempo sem chegar nada, e não o total. `sinal`: quem chama desistiu; rejeita com o motivo. */
+async function baixar(
+  conta: string,
+  caminho: string,
+  limiteMs: number,
+  { porProgresso = false, sinal }: { porProgresso?: boolean; sinal?: AbortSignal } = {},
+): Promise<Blob> {
+  sinal?.throwIfAborted();
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
-  let resposta: Response;
-  try {
-    resposta = await fetch(caminho, {
+  const veio: { resposta?: Response } = {};
+  const receber = async (signal: AbortSignal, renovar: () => void) => {
+    const resposta = await fetch(caminho, {
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { 'x-conta': conta },
-      signal: limiteMs === undefined ? undefined : AbortSignal.timeout(limiteMs),
+      signal,
     });
-  } catch {
-    throw new ErroSemConexao();
-  }
-  if (!resposta.ok) throw await erroDaResposta(resposta, ouvinte);
+    veio.resposta = resposta;
+    if (porProgresso) renovar();
+    if (!resposta.ok) return { resposta, texto: resposta.status === 429 ? '' : await resposta.text() };
+    return porProgresso ? lerComProgresso(resposta, renovar) : resposta.blob();
+  };
+  let lido: Awaited<ReturnType<typeof receber>>;
   try {
-    return await resposta.blob();
+    lido = await comPrazo(limiteMs, receber, sinal);
   } catch {
-    // A conexão caiu no meio do arquivo.
-    throw new ErroSemConexao();
+    sinal?.throwIfAborted();
+    // A rede caiu ou travou, antes da resposta ou no meio do arquivo.
+    throw erroSemCorpo(veio.resposta, ouvinte);
   }
+  if (lido instanceof Blob) return lido;
+  throw erroDoStatus(lido.resposta.status, lerCorpoErro(lido.texto), ouvinte);
 }
 
 /** O servidor do app está ao alcance? Separa "sem internet" de "o arquivo que o app pediu já não existe". */

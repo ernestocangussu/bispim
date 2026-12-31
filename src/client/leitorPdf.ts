@@ -2,6 +2,8 @@
 // política de segurança do app: nada de WebAssembly, e tudo da mesma origem. O pdf.js só desenha as páginas: sem a
 // camada de links, sem formulários para preencher e sem rodar scripts do arquivo.
 import type * as Pdfjs from 'pdfjs-dist';
+import { ErroSemConexao, lerComProgresso } from './api';
+import { comPrazo, ESPERA_SEM_PROGRESSO_MS, PrazoVencido } from './prazo';
 import { tamanhoDoDesenho } from './visor';
 
 type Biblioteca = typeof Pdfjs;
@@ -27,27 +29,103 @@ export interface DocumentoPdf {
   fechar: () => void;
 }
 
+/**
+ * Uma parte do leitor, com o mesmo limite do anexo: 20 s sem chegar nada. Vencido, a rede travou; outra falha é a do
+ * leitor, e quem chama confere se o app mudou.
+ */
+async function comLimite<T>(
+  acao: (sinal: AbortSignal, renovar: () => void) => Promise<T>,
+  deFora?: AbortSignal,
+): Promise<T> {
+  try {
+    return await comPrazo(ESPERA_SEM_PROGRESSO_MS, acao, deFora);
+  } catch (e) {
+    deFora?.throwIfAborted();
+    if (e instanceof PrazoVencido) throw new ErroSemConexao();
+    throw e instanceof ErroLeitor ? e : new ErroLeitor('pdf.js', { cause: e });
+  }
+}
+
+/**
+ * Deixa o arquivo no cache do navegador, de onde o `import` e o worker o leem. Neles não dá para ver os bytes chegando
+ * nem cancelar, e um limite no total derrubaria uma rede só lenta. A política de segurança não deixa rodar um `blob:`.
+ */
+const trazer = (endereco: string, deFora?: AbortSignal) =>
+  comLimite(async (signal, renovar) => {
+    const resposta = await fetch(endereco, { signal });
+    if (!resposta.ok) throw new ErroLeitor(`${resposta.status}`);
+    renovar();
+    return lerComProgresso(resposta, renovar);
+  }, deFora);
+
 let biblioteca: Promise<Biblioteca> | null = null;
+/** Interrompe a vinda da biblioteca; null depois de carregada. */
+let trazendo: AbortController | null = null;
 let falhas = 0;
 
 /** Carrega o leitor. Pode ser chamada antes de o arquivo chegar, para ganhar tempo. */
 export function carregarLeitor(): Promise<Biblioteca> {
-  // O navegador pode guardar a falha de um módulo até a página recarregar: a nova tentativa usa outro endereço.
+  if (biblioteca) return biblioteca;
+  // O navegador pode guardar a falha de um módulo, ou o pedido preso, até a página recarregar: a nova tentativa usa
+  // outro endereço.
   const endereco = `${__PASTA_PDFJS__}pdf.min.mjs${falhas > 0 ? `?${falhas}` : ''}`;
-  biblioteca ??= (import(/* @vite-ignore */ endereco) as Promise<Biblioteca>).catch((e: unknown) => {
-    biblioteca = null;
-    falhas++;
-    throw new ErroLeitor('pdf.js', { cause: e });
-  });
+  const controle = new AbortController();
+  const carregar = async () => {
+    try {
+      await trazer(endereco, controle.signal);
+      const lida = await comLimite(() => import(/* @vite-ignore */ endereco) as Promise<Biblioteca>, controle.signal);
+      if (trazendo === controle) trazendo = null;
+      return lida;
+    } catch (e) {
+      // Largado antes de falhar: já contou, e outro pode estar a caminho.
+      if (trazendo === controle) esquecerLeitor();
+      throw e;
+    }
+  };
+  trazendo = controle;
+  biblioteca = carregar();
   return biblioteca;
 }
+
+function esquecerLeitor() {
+  biblioteca = null;
+  trazendo = null;
+  falhas++;
+}
+
+/** A rede travou com o leitor ainda a caminho: o próximo PDF o pede de novo, sem esperar pelo pedido preso. */
+export function largarLeitorPreso() {
+  if (!trazendo) return;
+  const preso = trazendo;
+  esquecerLeitor();
+  preso.abort(new ErroSemConexao());
+}
+
+const ENDERECO_DO_WORKER = `${__PASTA_PDFJS__}pdf.worker.min.mjs`;
+let workerVeio = false;
+
+/**
+ * Os decodificadores de JPEG 2000 e de JBIG2: o arquivo que o pdf.js pede à página → o que o app publica. A política de
+ * segurança não deixa rodar o primeiro, em WebAssembly; sem ele, o worker importa o segundo, em JavaScript.
+ */
+const DECODIFICADORES = new Map([
+  ['openjpeg.wasm', 'openjpeg_nowasm_fallback.js'],
+  ['jbig2.wasm', 'jbig2_nowasm_fallback.js'],
+]);
 
 /**
  * Um worker por documento. Criado aqui, e não pelo pdf.js: se o arquivo do worker não carregasse, ele passaria a ler os
  * PDFs na própria página, travando a tela, até ela ser recarregada.
  */
-function iniciarWorker(sinal: AbortSignal): Promise<Worker> {
-  const worker = new Worker(`${__PASTA_PDFJS__}pdf.worker.min.mjs`, { type: 'module' });
+async function iniciarWorker(deFora: AbortSignal): Promise<Worker> {
+  if (!workerVeio) await trazer(ENDERECO_DO_WORKER, deFora);
+  const pronto = await comLimite(criarWorker, deFora);
+  workerVeio = true;
+  return pronto;
+}
+
+function criarWorker(sinal: AbortSignal): Promise<Worker> {
+  const worker = new Worker(ENDERECO_DO_WORKER, { type: 'module' });
   const ouvindo = new AbortController();
   return new Promise<Worker>((pronto, falhou) => {
     const ouvir = { signal: ouvindo.signal };
@@ -92,12 +170,40 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
 
   // Cancelado com o worker ocupado, ou o worker parou por um erro: encerra já, sem esperar a resposta dele.
   const abrindo = new AbortController();
+  let travou: (e: ErroSemConexao) => void = () => {};
   const interrompido = new Promise<never>((_, falhou) => {
+    travou = falhou;
     const ouvir = { signal: abrindo.signal };
     sinal.addEventListener('abort', () => falhou(sinal.reason as Error), ouvir);
     porta.addEventListener('error', () => falhou(new Error('worker')), ouvir);
   });
   interrompido.catch(() => {});
+
+  // As fontes e os mapas de letras que o PDF não traz, e os decodificadores de imagem: buscados aqui, e não no worker,
+  // onde não teriam limite de tempo.
+  const decodificadoresAqui = new Set<string>();
+  class Pecas {
+    constructor(private readonly pastas: Record<string, string | null>) {}
+    async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+      const decodificador = kind === 'wasmUrl' ? DECODIFICADORES.get(filename) : undefined;
+      try {
+        if (kind === 'wasmUrl') {
+          if (decodificador !== undefined && !decodificadoresAqui.has(decodificador)) {
+            await trazer(`${this.pastas[kind] ?? ''}${decodificador}`, sinal);
+            decodificadoresAqui.add(decodificador);
+          }
+          // Recusado de propósito: o worker passa para o arquivo em JavaScript, que agora está no cache.
+          throw new Error('sem WebAssembly');
+        }
+        const peca = await trazer(`${this.pastas[kind] ?? ''}${filename}`, sinal);
+        return new Uint8Array(await peca.arrayBuffer());
+      } catch (e) {
+        // Sem a peça, o pdf.js desenha como der. Com a rede travada ao abrir, é melhor avisar e deixar tentar de novo.
+        if (e instanceof ErroSemConexao) travou(e);
+        throw e;
+      }
+    }
+  }
 
   try {
     const data = new Uint8Array(await conteudo.arrayBuffer());
@@ -106,10 +212,13 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       data,
       worker,
       verbosity: pdfjs.VerbosityLevel.ERRORS,
-      useWasm: false,
+      // Só para o worker pedir o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda.
+      useWasm: true,
       enableXfa: false,
       useSystemFonts: false,
       disableWorkerRendering: true,
+      useWorkerFetch: false,
+      BinaryDataFactory: Pecas,
       cMapUrl: `${__PASTA_PDFJS__}cmaps/`,
       cMapPacked: true,
       standardFontDataUrl: `${__PASTA_PDFJS__}standard_fonts/`,

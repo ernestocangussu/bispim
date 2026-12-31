@@ -89,6 +89,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   const ordemVelha = ordem.falhou || ordem.desatualizada;
   // Na abertura, os lugares esperam a ordem: apareceriam no fim do dia e mudariam de posição debaixo do dedo.
   const lugaresNoRoteiro = ordem.lista || ordemVelha ? lugares.lista : null;
+  const lugaresACaminho = !lugaresNoRoteiro && !lugares.falhou && lugares.lista?.length !== 0;
   const tempos = useTempos(leitura.conta, leitura.viagemId);
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
   const [anterioresAbertos, setAnterioresAbertos] = useState(false);
@@ -161,7 +162,12 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
     const noRoteiro = aba === 'roteiro';
     if (!lista) return semLista(falhou, tr, carregarDeNovo(true, noRoteiro && lugaresVelhos));
     // Sem reservas, só os lugares dizem se a viagem está vazia.
-    if (noRoteiro && lista.length === 0 && !lugaresNoRoteiro && !lugares.falhou) return semLista(false, tl, null);
+    if (noRoteiro && lista.length === 0 && !lugaresNoRoteiro && !lugares.falhou)
+      return (
+        <p data-testid="lugares-a-caminho" className="leve">
+          {tl.carregando}
+        </p>
+      );
     const grupos = aba === 'reservas' ? reservasPorTipo(lista, filtro) : [];
     return (
       <>
@@ -178,6 +184,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
             usuarioId={leitura.conta}
             reservas={lista}
             lugares={lugaresNoRoteiro}
+            lugaresACaminho={lugaresACaminho}
             ordem={ordem.lista}
             tempos={tempos}
             memoria={{ anterioresAbertos, abrirAnteriores: () => setAnterioresAbertos(true), tocado }}

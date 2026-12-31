@@ -25,6 +25,7 @@ import {
   guardarSessaoNaTela,
   listarReservas,
   mensagemDe,
+  sinalDaSessao,
   type AnexoReserva,
   type DadosReserva,
   type Membro,
@@ -792,12 +793,15 @@ export function Reservas(props: Props) {
     void rodar(async () => {
       erro(null);
       aviso(null);
+      // Fechar o detalhe ou mudar de tela não cancela; o fim da sessão, sim.
+      const sinal = sinalDaSessao();
       try {
-        const conteudo = await baixarAnexo(conta, viagemId, r.id, a.id);
+        const conteudo = await baixarAnexo(conta, viagemId, r.id, a.id, sinal);
+        sinal.throwIfAborted();
         tentativas.current.delete(a.id);
         salvarArquivo(conteudo, a.nome);
       } catch (e) {
-        if (!vivo.current || telaSemConta(e)) return;
+        if (sinal.aborted || !vivo.current || telaSemConta(e)) return;
         if (e instanceof ErroApi && e.codigo === 'anexo_indisponivel') {
           // A linha existe, o arquivo ainda não chegou a este local do KV. Da terceira vez em diante, avisa a perda.
           const n = (tentativas.current.get(a.id) ?? 0) + 1;

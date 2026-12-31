@@ -171,7 +171,7 @@ test.describe('Sem sessão', () => {
     await expect(page.getByTestId('entrar')).toBeVisible();
   });
 
-  test('B6: a recuperação dá certo e a internet cai antes de a tela reler a sessão → entrar, que leva à conta', async ({
+  test('B6/I14 L8: a recuperação dá certo e a internet cai antes de a tela reler a sessão → "Não deu para conferir a sua conta", e Tentar de novo leva à conta, sem outro passkey', async ({
     page,
   }) => {
     const s = await simular(page, {}, 'aceito');
@@ -188,11 +188,14 @@ test.describe('Sem sessão', () => {
     await verificou;
     await releituraCaiu;
     await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
-    await expect(page.getByTestId('entrar')).toBeVisible();
+    await expect(page.getByTestId('sessao-sem-resposta')).toBeVisible();
+    await expect(page.getByTestId('entrar')).toHaveCount(0);
     delete s.respostas['/api/me'];
-    await page.getByTestId('entrar').click();
+    await page.getByTestId('conferir-sessao').click();
     await expect(page.getByTestId('status')).toHaveText(`Conectado como ${NOME_LARGO}`);
     await expect(page.getByTestId('erro')).toHaveCount(0);
+    expect(s.recebidos['/api/auth/passkey/generate-authenticate-options'], 'nenhum passkey a mais').toBeUndefined();
+    expect(s.recebidos[VERIFICAR_CADASTRO]).toHaveLength(1);
   });
 
   for (const [rotulo, resposta] of [

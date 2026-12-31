@@ -286,6 +286,8 @@ interface Props {
   reservas: Reserva[];
   /** null: ainda não lidos, ou a leitura falhou. */
   lugares: Lugar[] | null;
+  /** Os lugares ainda vão aparecer: estão sendo lidos, ou esperam a ordem. */
+  lugaresACaminho: boolean;
   /** A ordem gravada de cada dia; null: não foi lida, e valem as reservas e depois os lugares. */
   ordem: OrdemDaViagem | null;
   tempos: Tempos;
@@ -293,7 +295,16 @@ interface Props {
 }
 
 /** A viagem dia a dia, só para ler. Com ela em andamento, começa em hoje, e os dias anteriores abrem num toque. */
-export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem, tempos, memoria }: Props) {
+export function RoteiroNoIphone({
+  viagem: v,
+  usuarioId,
+  reservas,
+  lugares,
+  lugaresACaminho,
+  ordem,
+  tempos,
+  memoria,
+}: Props) {
   const agora = useAgora();
   const hoje = hojeLocal(agora);
   const lista = useRef<HTMLDivElement>(null);
@@ -357,6 +368,11 @@ export function RoteiroNoIphone({ viagem: v, usuarioId, reservas, lugares, ordem
         >
           {tr.anteriores(anteriores)}
         </Botao>
+      )}
+      {lugaresACaminho && (
+        <p data-testid="lugares-a-caminho" className="leve lugares-a-caminho">
+          {textos.lugares.carregando}
+        </p>
       )}
       <div ref={lista} className="dias">
         {naTela.map((d) => (
