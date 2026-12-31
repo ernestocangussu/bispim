@@ -123,6 +123,19 @@ const DECODIFICADORES = new Map([
   ['jbig2.wasm', 'jbig2_nowasm_fallback.js'],
 ]);
 
+/** Para ver se uma página já desenhada precisa de um decodificador. Curto: o desenho pronto espera por isso. */
+const ESPERA_DA_CONFERENCIA_MS = 5_000;
+
+interface OpcoesDosDecodificadores {
+  /** Com `true`, o worker pede o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda. */
+  useWasm: boolean;
+  wasmUrl: string;
+  BinaryDataFactory?: new (pastas: Record<string, string | null>) => object;
+}
+const COM_DECODIFICADORES: OpcoesDosDecodificadores = { useWasm: true, wasmUrl: `${__PASTA_PDFJS__}wasm/` };
+/** Não é um endereço: o `import` do worker falha na hora, sem ir à rede. */
+const SEM_DECODIFICADORES: OpcoesDosDecodificadores = { useWasm: false, wasmUrl: 'sem-decodificadores/' };
+
 /**
  * Um worker por documento. Criado aqui, e não pelo pdf.js: se o arquivo do worker não carregasse, ele passaria a ler os
  * PDFs na própria página, travando a tela, até ela ser recarregada.
@@ -181,30 +194,30 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   const porta = await iniciarWorker(sinal);
   let primeira: HTMLCanvasElement | null = null;
   const fim = new AbortController();
-  const encerrar: (() => void)[] = [];
+  const abertos = new Set<() => void>();
 
-  /** Um worker e a leitura do documento nele. Sem `decodificadores`, as imagens que precisam deles ficam de fora. */
+  /** A leitura do documento num worker, e como encerrar os dois. */
   function prepararLeitor(porta: Worker) {
     // O tipo publicado de `port` está errado: só aceitaria null.
     const worker = new pdfjs.PDFWorker({ port: porta as unknown as null, verbosity: pdfjs.VerbosityLevel.ERRORS });
     let tarefa: Pdfjs.PDFDocumentLoadingTask | null = null;
-    encerrar.push(() => {
+    const encerrar = () => {
+      abertos.delete(encerrar);
       // O pdf.js encerra o documento conversando com o worker. Um arquivo que o prende não segura a memória.
       const encerrado = Promise.resolve(tarefa?.destroy()).catch(() => {});
       void Promise.race([encerrado, new Promise((ok) => setTimeout(ok, 1000))]).then(() => {
         worker.destroy();
         porta.terminate();
       });
-    });
-    return async (decodificadores: boolean) => {
+    };
+    abertos.add(encerrar);
+    const ler = async (opcoes: OpcoesDosDecodificadores) => {
       const data = new Uint8Array(await conteudo.arrayBuffer());
       fim.signal.throwIfAborted();
       tarefa = pdfjs.getDocument({
         data,
         worker,
         verbosity: pdfjs.VerbosityLevel.ERRORS,
-        // Só para o worker pedir o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda.
-        useWasm: decodificadores,
         enableXfa: false,
         useSystemFonts: false,
         disableWorkerRendering: true,
@@ -213,18 +226,18 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         cMapUrl: `${__PASTA_PDFJS__}cmaps/`,
         cMapPacked: true,
         standardFontDataUrl: `${__PASTA_PDFJS__}standard_fonts/`,
-        // O segundo não é um endereço: o `import` do worker falha na hora, sem ir à rede.
-        wasmUrl: decodificadores ? `${__PASTA_PDFJS__}wasm/` : 'sem-decodificadores/',
+        ...opcoes,
       });
       return tarefa.promise;
     };
+    return { ler, encerrar };
   }
 
   function fechar() {
     if (primeira) soltarCanvas(primeira);
     primeira = null;
     fim.abort();
-    encerrar.forEach((encerrarUm) => encerrarUm());
+    abertos.forEach((encerrar) => encerrar());
   }
 
   // Cancelado com o worker ocupado, ou o worker parou por um erro: encerra já, sem esperar a resposta dele.
@@ -290,29 +303,73 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
     }
   }
 
-  const lerDocumento = prepararLeitor(porta);
+  const { ler } = prepararLeitor(porta);
   /** De onde saem as páginas, da segunda em diante. */
   let atual: Promise<Pdfjs.PDFDocumentProxy> | null = null;
   let semDecodificadores = false;
+  let faltouAoAbrir = false;
+
+  const outroDocumento = async (opcoes: OpcoesDosDecodificadores) => {
+    const outra = await iniciarWorker(fim.signal);
+    if (fim.signal.aborted) outra.terminate();
+    fim.signal.throwIfAborted();
+    return prepararLeitor(outra).ler(opcoes);
+  };
 
   /**
    * Sem o decodificador, o worker ainda tenta importá-lo sozinho, sem limite de tempo, e as páginas com imagem ficariam
-   * presas. Elas recomeçam noutro documento, em que essa tentativa falha na hora. Ao abrir, a falha é da primeira página.
+   * presas. Elas recomeçam noutro documento, em que essa tentativa falha na hora.
    */
   function seguirSemDecodificadores() {
+    if (!abrindo.signal.aborted) faltouAoAbrir = true;
     if (!abrindo.signal.aborted || fim.signal.aborted || semDecodificadores) return;
     semDecodificadores = true;
-    atual = iniciarWorker(fim.signal).then((outra) => {
-      if (fim.signal.aborted) outra.terminate();
-      fim.signal.throwIfAborted();
-      return prepararLeitor(outra)(false);
-    });
+    atual = outroDocumento(SEM_DECODIFICADORES);
     atual.catch(() => {});
     desenhando.forEach((pagina) => pagina.recomecar());
   }
 
+  /**
+   * A página precisa de um decodificador? Uma imagem usada como molde (ImageMask) some sem deixar rastro no pdf.js. A
+   * página é lida de novo num worker à parte, só para ver se ele pede um. Um worker novo por página, porque cada um só
+   * pede uma vez; e uma página por vez, para não somar cópias do arquivo na memória.
+   */
+  const precisam = new Map<number, Promise<boolean>>();
+  let vezDeConferir: Promise<unknown> = Promise.resolve();
+  function precisaDeDecodificador(n: number): Promise<boolean> {
+    const sabida = precisam.get(n);
+    if (sabida) return sabida;
+    const conferir = async () => {
+      let pediu = false;
+      class SoVer {
+        fetch({ filename }: { filename: string }): Promise<never> {
+          pediu ||= DECODIFICADORES.has(filename);
+          return Promise.reject(new Error('só para ver'));
+        }
+      }
+      let encerrar = () => {};
+      try {
+        const leitor = prepararLeitor(await iniciarWorker(fim.signal));
+        encerrar = leitor.encerrar;
+        await comPrazo(ESPERA_DA_CONFERENCIA_MS, async () => {
+          const doc = await leitor.ler({ ...SEM_DECODIFICADORES, useWasm: true, BinaryDataFactory: SoVer });
+          await (await doc.getPage(n)).getOperatorList();
+        });
+      } catch {
+        // A página já está desenhada: vale o que deu para ver.
+      } finally {
+        encerrar();
+      }
+      return pediu;
+    };
+    const resposta = vezDeConferir.then(conferir);
+    vezDeConferir = resposta;
+    precisam.set(n, resposta);
+    return resposta;
+  }
+
   try {
-    const pdf = await Promise.race([lerDocumento(true), interrompido]);
+    const pdf = await Promise.race([ler(COM_DECODIFICADORES), interrompido]);
     atual = Promise.resolve(pdf);
 
     const desenhar = async (
@@ -338,7 +395,11 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       s.addEventListener('abort', parar, { once: true });
       try {
         await desenho.promise;
-        const incompleta = n > 1 && faltouPeca && (await ficouIncompleta(pagina, faltouFonte));
+        avancou();
+        const incompleta =
+          n > 1 &&
+          ((faltouPeca && (await ficouIncompleta(pagina, faltouFonte))) ||
+            (semDecodificadores && (await precisaDeDecodificador(n))));
         s.throwIfAborted();
         return { canvas, incompleta };
       } catch (e) {
@@ -393,6 +454,11 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       ),
       interrompido,
     ]);
+    // Neste worker, o decodificador que faltou à primeira página não é mais pedido. As outras o pedem noutro.
+    if (faltouAoAbrir) {
+      atual = outroDocumento(COM_DECODIFICADORES);
+      atual.catch(() => {});
+    }
     const padrao = lidas.find((m) => m !== null) ?? { largura: 1, altura: 1 };
     return {
       medidas: lidas.map((m) => m ?? padrao),
