@@ -4,11 +4,11 @@ import { LER, LER_ORDEM } from './f10-apoio';
 import { naOrdem } from './f12-apoio';
 import { abrirTrechos, diaDe, linhas, PEDIR_TEMPO, simularTempos, trecho } from './f12-trechos-apoio';
 import { BAIXAR, LISTA } from './f03-tela-apoio';
-import { VIAGENS, viagemGet } from './f14-tela-apoio';
+import { type Mundo, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { abrirDetalhe, comAnexos, detalhe, paginaDesenhada, pareceCom, pdf, PNG, visor } from './f16-anexos-apoio';
 import { AGORA, irEVoltar } from './f16-apoio';
-import { abrirBarra, abrirConta, abrirReserva, voltarALista } from './f16-navegar';
+import { abrirBarra, abrirConta, abrirReserva, fecharCamada, voltarALista } from './f16-navegar';
 import { expect, test } from './helpers';
 import { cenaI14, pdfComJbig2, PRAZO_DO_TRECHO_MS, prenderArquivo, rede, SEM_PROGRESSO_MS, vencer } from './i14-apoio';
 
@@ -339,7 +339,7 @@ test.describe('L12 e L14: anexos', () => {
     await vigiarTela(page);
     const entregar = () =>
       r.presos[0]!.fulfill({ status: 200, contentType: 'application/pdf', body: pdf() }).catch(() => undefined);
-    return { cancelados, salvos, entregar };
+    return { m, cancelados, salvos, entregar };
   };
 
   for (const [acao, agir] of [
@@ -399,6 +399,107 @@ test.describe('L12 e L14: anexos', () => {
       await expect(page.getByTestId('entrar')).toBeVisible();
       await expect(page.getByTestId('erro')).toHaveCount(0);
     });
+
+  // P574: o app descobre que a sessão acabou, ou que a conta é outra. Para ele, a sessão expirada e a encerrada em outra aba
+  // são o mesmo caso: a leitura seguinte volta 401. `daSessao`: as mensagens que não são do download.
+  const ACABOU = 'erro: Sua sessão acabou. Entre de novo.';
+  const MUDOU =
+    'erro: A conta conectada neste navegador mudou em outra aba. Nada foi feito: confira antes de continuar.';
+  for (const { caso, terminar, status, daSessao } of [
+    {
+      caso: 'a sessão expira ou é encerrada em outra aba (a leitura volta 401)',
+      terminar: (_: Page, m: Mundo) => m.entrarComo(null),
+      status: 'Sem sessão',
+      daSessao: [ACABOU],
+    },
+    {
+      caso: 'Sair com a resposta perdida, e a sessão encerrada no servidor',
+      terminar: async (page: Page, m: Mundo) => {
+        m.perder(/^POST \/api\/auth\/sign-out$/);
+        await abrirConta(page);
+        await page.getByTestId('sair').click();
+        // O app só diz que falhou: ele descobre na leitura seguinte.
+        await expect(page.getByTestId('erro')).toHaveText('Sem conexão');
+        await fecharCamada(page);
+      },
+      status: 'Sem sessão',
+      daSessao: ['erro: Sem conexão', ACABOU],
+    },
+    {
+      caso: 'a conta aberta passa a ser outra (entrou em outra aba)',
+      terminar: (_: Page, m: Mundo) => m.entrarComo(m.pessoas.get('bia')!),
+      status: 'Conectado como Bia',
+      daSessao: [MUDOU],
+    },
+  ])
+    test(`L14: computador: ${caso} durante o download: o pedido é cancelado, nenhum arquivo é salvo, nenhum erro do download aparece`, async ({
+      page,
+    }, info) => {
+      test.skip(info.project.name !== 'desktop', 'a tela do computador');
+      const { m, cancelados, salvos, entregar } = await baixando(page);
+      await terminar(page, m);
+      expect(m.eu?.nome ?? null, 'a sessão no servidor').toBe(status === 'Sem sessão' ? null : 'Bia');
+      await page.getByTestId('atualizar').click();
+      await expect(page.getByTestId('status'), 'o app descobriu').toHaveText(status);
+      if (status === 'Sem sessão') await expect(page.getByTestId('entrar')).toBeVisible();
+      await page.waitForTimeout(300);
+      // `soft`: cada parte da regra aparece no relatório, mesmo que a anterior falhe.
+      expect.soft(cancelados, 'o pedido foi cancelado').toHaveLength(1);
+      expect.soft((await vistos(page)).mensagens, 'mensagens até a descoberta').toEqual(daSessao);
+      // Recomeça a anotação: o "Sem conexão" da saída perdida esconderia um igual, do download.
+      await vigiarTela(page);
+      await entregar();
+      await page.waitForTimeout(600);
+      expect.soft(salvos, 'arquivos salvos depois').toEqual([]);
+      await page.clock.fastForward(SEM_PROGRESSO_MS + 1_000);
+      await page.waitForTimeout(300);
+      const doDownload = (await vistos(page)).mensagens.filter((t) => t !== daSessao.at(-1));
+      expect(doDownload, 'mensagens depois da descoberta').toEqual([]);
+    });
+
+  /** O download preso continua: solto, entrega o arquivo inteiro, uma vez só, sem erro na tela. */
+  const continua = async (page: Page, { cancelados, salvos, entregar }: Awaited<ReturnType<typeof baixando>>) => {
+    await page.waitForTimeout(300);
+    expect(cancelados, 'o pedido continua').toEqual([]);
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana');
+    const [d] = await Promise.all([page.waitForEvent('download'), entregar()]);
+    expect(d.suggestedFilename()).toBe('um.pdf');
+    expect((await readFile(await d.path())).equals(pdf()), 'o arquivo inteiro').toBe(true);
+    await page.waitForTimeout(300);
+    expect(salvos, 'uma vez só').toEqual(['um.pdf']);
+    expect((await vistos(page)).mensagens.filter((t) => t.startsWith('erro'))).toEqual([]);
+  };
+
+  for (const [falha, modo] of [
+    ['erro 500', { status: 500, json: { erro: 'interno' } }],
+    ['sem rede', 'sem rede'],
+    ['prazo vencido', 'presa'],
+  ] as const)
+    test(`L14: computador: uma leitura que só falha (${falha}) durante o download não o cancela, e o arquivo é entregue inteiro`, async ({
+      page,
+    }, info) => {
+      test.skip(info.project.name !== 'desktop', 'a tela do computador');
+      const b = await baixando(page);
+      // Todas as leituras, menos o anexo.
+      const leituras = await rede(page, /^GET \/api\/(?!.*\/anexos\/)/, modo);
+      await page.getByTestId('atualizar').click();
+      if (modo === 'presa') await vencer(page, leituras);
+      await expect(page.getByTestId('tela-desatualizada'), 'o app soube da falha').toBeVisible();
+      await continua(page, b);
+    });
+
+  test('L14: computador: a releitura da própria sessão falha (erro 500, ao gerar o código) durante o download: não o cancela, e o arquivo é entregue inteiro', async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'desktop', 'a tela do computador');
+    const b = await baixando(page);
+    const sessao = await rede(page, /^GET \/api\/me$/, { status: 500, json: { erro: 'interno' } });
+    await abrirConta(page);
+    await page.getByTestId('gerar-codigo').click();
+    await expect(page.getByTestId('codigo')).toBeVisible();
+    await expect.poll(() => sessao.pedidos, 'a sessão foi relida').toBeGreaterThan(0);
+    await continua(page, b);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
