@@ -1,8 +1,11 @@
 import type { Page, Route } from '@playwright/test';
 import { barra, J, simularF10, type MundoF10 } from './f10-apoio';
 import type { Resp, ViagemSim } from './f14-tela-apoio';
-import { pdf } from './f16-anexos-apoio';
+import { BAIXAR, type MundoF03 } from './f03-tela-apoio';
+import { vigiarTela } from './f14-correcoes-apoio';
+import { comAnexos, pdf, PNG } from './f16-anexos-apoio';
 import { AGORA, recuperacaoSimulada } from './f16-apoio';
+import { abrirReserva } from './f16-navegar';
 import { expect } from './helpers';
 
 // I14, PR 1: a rede que trava, com a API simulada e o relógio da página adiantado (sem espera real). Os prazos, um a um:
@@ -77,7 +80,7 @@ export async function cenaI14(page: Page, mais?: (m: MundoF10, v: ViagemSim) => 
 }
 
 /** Quadrado 64 × 64 preto em JBIG2 (uma região genérica em MMR), sem o cabeçalho de arquivo, como o PDF pede. */
-function jbig2(): Buffer {
+export function jbig2(): Buffer {
   const u32 = (...ns: number[]) => Buffer.concat(ns.map((n) => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])));
   // 1ª linha: modo horizontal, 0 branco e 64 preto. As outras 63: iguais à de cima. Depois, o fim do bloco.
   const bits = '001' + '00110101' + '0000001111' + '0000110111' + '11'.repeat(63) + '000000000001'.repeat(2);
@@ -120,4 +123,36 @@ export async function prenderArquivo(page: Page, padrao: string) {
     return r.presa ? undefined : rota.continue();
   });
   return r;
+}
+
+/**
+ * /admin, com o voo aberto e o download de um.pdf preso no servidor. `entregar`: o arquivo que já estava a caminho. `antes`: o
+ * que fazer com a tela aberta, antes do download.
+ */
+export async function baixandoNoComputador(page: Page, antes?: (m: MundoF03) => Promise<void>) {
+  await page.clock.install({ time: AGORA });
+  const { m, ids } = await comAnexos(page, { 'um.pdf': pdf(), 'mapa.png': PNG });
+  m.reserva(m.viagens[0]!, m.eu!, {
+    id: 'hotel',
+    tipo: 'evento',
+    titulo: 'Passeio Exemplo',
+    inicio: { local: '2031-01-15T10:00', fuso: 'America/Sao_Paulo' },
+  });
+  await page.goto('/admin/viagens/praia/reservas');
+  await abrirReserva(page, 'voo');
+  await antes?.(m);
+  const r = await rede(page, BAIXAR);
+  const cancelados: string[] = [];
+  const salvos: string[] = [];
+  page.on('requestfailed', (p) => {
+    if (BAIXAR.test(`${p.method()} ${new URL(p.url()).pathname}`)) cancelados.push(p.url());
+  });
+  page.on('download', (d) => salvos.push(d.suggestedFilename()));
+  const baixar = (nome: string) => page.getByTestId(`baixar-${ids[nome]}`);
+  await baixar('um.pdf').click();
+  await expect.poll(() => r.presos.length).toBe(1);
+  await vigiarTela(page);
+  const entregar = () =>
+    r.presos[0]!.fulfill({ status: 200, contentType: 'application/pdf', body: pdf() }).catch(() => undefined);
+  return { m, r, cancelados, salvos, entregar, baixar };
 }

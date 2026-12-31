@@ -96,3 +96,40 @@ test('K2: resposta do envio perdida e outra pessoa troca a capa de verdade; "Vol
   expect(await m.contarEnviadosDepois(REMOVER), 'tentou remover').toBeGreaterThan(0);
   expect(c.da('v1'), 'a capa da outra pessoa fica').toEqual(daOutra);
 });
+
+/** A capa muda em outra tela com o diálogo aberto; a pessoa salva ou remove a dela, e o servidor recusa com 409. */
+for (const acao of ['remover', 'salvar'] as const)
+  for (const releitura of ['falha', 'boa'] as const)
+    test(`K3: a capa mudou em outra tela ao ${acao}, e a releitura ${releitura === 'boa' ? 'dá certo: o aviso diz "Esta é a de agora."' : 'falha: o aviso não diz qual é a de agora'}`, async ({
+      page,
+    }) => {
+      const { m, c, v } = await abrirComCapa(page, { capas: (c, v) => void c.por(v) });
+      const antiga = c.da('v1')!.id;
+      await mostraCapa(page, antiga);
+      await abrirDialogo(page);
+      await mapaPronto(page);
+      if (acao === 'salvar') await escolherCidade(page);
+      c.por(v, { cidade: 'Porto Inventado' });
+      const daOutra = c.da('v1')!;
+      if (releitura === 'falha') m.regra(VIAGEM, SEM_REDE, 'resposta', 99);
+      const lidas = m.contar(VIAGEM);
+      const resposta = page.waitForResponse((r) => ['PUT', 'DELETE'].includes(r.request().method()));
+      if (acao === 'salvar') await botao(page, 'salvar-capa').click();
+      else {
+        await botao(page, 'remover-capa').click();
+        await expect(painel(page)).toBeVisible();
+        await page.getByTestId('confirmar').click();
+      }
+      expect((await resposta).status()).toBe(409);
+      const aviso = page.getByRole('alert').filter({ visible: true });
+      await expect(aviso).toHaveText(
+        `A capa mudou em outra tela, e nada foi feito.${releitura === 'boa' ? ' Esta é a de agora.' : ''}`,
+      );
+      expect(await m.contarEnviadosDepois(VIAGEM), 'tentou reler').toBeGreaterThan(lidas);
+      if (releitura === 'boa') await mostraCapa(page, daOutra.id);
+      else {
+        await expect(imagemTela(page), 'a tela ainda mostra a antiga').toHaveAttribute('data-capa', antiga);
+        await expect(page.getByText('Esta é a de agora')).toHaveCount(0);
+      }
+      expect(c.da('v1'), 'a capa da outra tela fica').toEqual(daOutra);
+    });
