@@ -181,6 +181,17 @@ const SAIDAS: { nome: string; sair: (page: Page) => Promise<unknown>; fim: (page
     fim: (page) => expect(page.getByTestId('titulo-viagem')).toHaveText('Serra'),
   },
   {
+    nome: 'ir à lista por "Ver todas"',
+    sair: async (page) => {
+      await page.getByTestId('trocar-viagem').click();
+      await page.getByTestId('ver-todas').click();
+    },
+    fim: async (page) => {
+      await noCaminho(page, '/');
+      await expect(page.getByTestId('lista-viagens')).toBeVisible();
+    },
+  },
+  {
     nome: 'Sair da conta',
     sair: async (page) => {
       await abrirConta(page);
@@ -221,16 +232,20 @@ test.describe('C17: sair com texto não salvo', () => {
       expect(m.contarEnviados(CRIAR)).toBe(0);
     });
 
-  for (const s of SAIDAS.filter((x) => /viagem|conta/.test(x.nome)))
+  for (const s of SAIDAS.filter((x) => /viagem|Ver todas|conta/.test(x.nome)))
     test(`C17: ${s.nome}: "Continuar editando" fecha a folha que estava por cima e devolve a pessoa ao campo, como nos outros formulários (F16, D4)`, async ({
       page,
     }) => {
       await peloCartao(page);
       await digitarNovo(page, 'cada', 'Lanterna');
+      const endereco = page.url();
       await s.sair(page);
+      await perguntou(page, 'no item novo do checklist');
       await page.getByTestId('cancelar').click();
       await expect(page.locator('dialog[open]')).toHaveCount(0);
       await expect(novoTexto(page, 'cada')).toHaveValue('Lanterna');
+      await expect(novoTexto(page, 'cada')).toBeFocused();
+      expect(page.url()).toBe(endereco);
     });
 
   for (const s of SAIDAS)
