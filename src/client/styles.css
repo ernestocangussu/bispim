@@ -1966,6 +1966,10 @@
   .checklist-alto > .titulo-secao {
     padding: 0;
   }
+  /* No computador, na mesma linha do título da seção. */
+  .mesa .checklist-alto {
+    padding-inline: 0;
+  }
   .checklist-nota {
     flex-basis: 100%;
   }

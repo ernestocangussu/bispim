@@ -58,6 +58,7 @@ const ICONE_DA_SECAO = {
   roteiro: 'route',
   reservas: 'tickets',
   lugares: 'map-pin',
+  checklist: 'check-circle',
   gastos: 'wallet',
   grupo: 'users',
 } as const;
@@ -81,7 +82,7 @@ function Linha({ viagem: v, aberta }: { viagem: ResumoViagem; aberta?: Secao }) 
       </Link>
       {aberta && (
         <ul className="lado-secoes">
-          {(['geral', 'roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] as const).map((s) => (
+          {(['geral', 'roteiro', 'reservas', 'lugares', 'checklist', 'gastos', 'grupo'] as const).map((s) => (
             <li key={s}>
               <Link
                 para={s === 'geral' ? caminhoDaViagem(v.id, true) : caminhoDaSecao(v.id, s, true)}

@@ -4,18 +4,17 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
  * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
- * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `checklist` (F19) não é aba: abre pelo cartão no Roteiro.
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `checklist` (F19), no iPhone, não é aba: abre pelo cartão no
+ * Roteiro.
  */
 export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo' | 'checklist';
-/** As que existem no `/admin`. */
-export type SecaoDoComputador = Exclude<Secao, 'checklist'>;
 
 export type Rota =
   | { tipo: 'inicio' }
   | { tipo: 'viagem'; id: string; secao: Exclude<Secao, 'roteiro'> }
   | { tipo: 'admin' }
   | { tipo: 'admin-nova' }
-  | { tipo: 'admin-viagem'; id: string; secao: SecaoDoComputador };
+  | { tipo: 'admin-viagem'; id: string; secao: Secao };
 
 /** Onde a pessoa está, mais a mensagem que a navegação deixou para a tela nova. */
 export interface Local {
@@ -37,7 +36,7 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] satisfies SecaoDoComputador[];
+const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'checklist', 'gastos', 'grupo'] satisfies Secao[];
 const NO_IPHONE: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo', 'checklist'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
@@ -65,7 +64,7 @@ export function interpretar(caminho: string): Rota {
         return {
           tipo: 'admin-viagem',
           id: decodeURIComponent(partes[2]!),
-          secao: (partes[3] ?? 'geral') as SecaoDoComputador,
+          secao: (partes[3] ?? 'geral') as Secao,
         };
       }
     }

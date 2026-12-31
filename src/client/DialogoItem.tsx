@@ -4,7 +4,7 @@ import { textos } from '../shared/textos';
 import { editarItem, ErroApi, excluirItem, type ItemDoChecklist, type Viagem } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
-import { lerChecklist, segurarItem } from './marcas-do-checklist';
+import { segurarItem, type LeituraDaEscrita } from './marcas-do-checklist';
 import { falhaDoItem, mensagemDoTexto, noChecklist } from './NovoItem';
 import { Botao, comEnter, ErroDoCampo, useMensagens } from './ui';
 import type { Checklist } from './useChecklist';
@@ -16,6 +16,7 @@ const t = textos.checklist;
 const PARTE = 'item';
 
 interface Props {
+  noComputador: boolean;
   /** O item como estava ao abrir: uma releitura não muda o texto nem o ponto de partida. */
   item: ItemDoChecklist;
   /** Como está agora; null: alguém o excluiu. */
@@ -31,7 +32,7 @@ interface Props {
  * Mudar o texto de um item, ou excluí-lo. O texto só sai da tela salvo, descartado ou, já a caminho
  * do servidor, com a pessoa: a falha então aparece onde ela estiver, com o nome do item.
  */
-export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, aoExcluir }: Props) {
+export function DialogoItem({ noComputador, item, agora, conta, viagem, checklist, aoFechar, aoExcluir }: Props) {
   const id = useId();
   const { erro: avisarErro } = useMensagens();
   const [texto, setTexto] = useState(item.texto);
@@ -42,19 +43,21 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
   const raiz = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
   const fase = useRef<FaseDoTexto>('aberto');
+  /** O texto que se perde se a pessoa pede para excluir e sai antes do fim. */
+  const textoPerdido = useRef('');
   const { ocupado, rodar, gravar, seSair, vivo } = useSalvamento({
     raiz,
     conta,
     viagemId: viagem.id,
     nomeDaViagem: viagem.nome,
-    listar: lerChecklist,
+    complemento: () => (textoPerdido.current ? [t.textoPerdido(textoPerdido.current)] : []),
   });
   useTextoAberto(
     {
       parte: PARTE,
       onde: t.ondeEdicao,
       fase,
-      continuaEm: noChecklist(viagem.id),
+      continuaEm: noChecklist(viagem.id, noComputador),
       descartar: aoFechar,
       alterado: texto !== item.texto,
     },
@@ -65,9 +68,9 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
 
   const sumiu = agora === null;
   const fechar = () => antesDeDescartar(aoFechar, PARTE);
-  const escrever = (acao: () => Promise<void>) =>
-    void segurarItem(conta, viagem.id, item.id, async () => {
-      await rodar(acao);
+  const escrever = (acao: (ler: LeituraDaEscrita) => Promise<void>) =>
+    void segurarItem(conta, viagem.id, item.id, checklist.lerDeNovo, async (ler) => {
+      await rodar(() => acao(ler));
       return vivo.current ? 'ficou' : 'saiu';
     });
 
@@ -77,9 +80,9 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
   }
 
   /** O item como está no servidor: null se não existe mais; undefined se a leitura falhou, com a mensagem já na tela. */
-  async function reler(aoFalhar: string): Promise<ItemDoChecklist | null | undefined> {
+  async function reler(ler: LeituraDaEscrita, aoFalhar: string): Promise<ItemDoChecklist | null | undefined> {
     try {
-      return (await checklist.lerDeNovo()).itens.find((i) => i.id === item.id) ?? null;
+      return (await ler()).itens.find((i) => i.id === item.id) ?? null;
     } catch (e) {
       // Com 404, a viagem também sumiu: a tela dela leva à lista.
       if (vivo.current && !telaSemConta(e) && !(e instanceof ErroApi && e.status === 404)) avisarErro(aoFalhar);
@@ -114,22 +117,23 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
     }
     setErro(null);
     fase.current = 'salvando';
-    escrever(async () => {
+    textoPerdido.current = '';
+    escrever(async (ler) => {
       try {
         await gravar(() => editarItem(conta, viagem.id, item.id, novo, antes), t.oItem(novo));
         concluir((itens) => itens.map((i) => (i.id === item.id ? { ...i, texto: novo } : i)), aoFechar);
       } catch (e) {
-        await aoRecusarTexto(e, novo);
+        await aoRecusarTexto(e, novo, ler);
       }
       if (fase.current === 'salvando') fase.current = 'aberto';
     });
   }
 
-  async function aoRecusarTexto(e: unknown, novo: string) {
+  async function aoRecusarTexto(e: unknown, novo: string, ler: LeituraDaEscrita) {
     if (telaSemConta(e)) return;
     if (e instanceof ErroApi && e.codigo === 'item_mudou' && typeof e.corpo.texto === 'string') {
       setAtual(e.corpo.texto);
-      await reler(textos.viagem.desatualizada);
+      await reler(ler, textos.viagem.desatualizada);
       return;
     }
     const falha = (relida: boolean) => falhaDoItem(e, t.oItem(novo), viagem.nome, relida);
@@ -139,7 +143,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
       if (vivo.current) avisarErro(falha(true));
       return;
     }
-    const lido = await reler(falha(false));
+    const lido = await reler(ler, falha(false));
     // Sem o item, a folha diz que ele não existe mais, com o texto à vista.
     if (!lido) return;
     if (perdida && lido.texto === novo) concluir(null, aoFechar);
@@ -149,24 +153,25 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
   function excluir() {
     avisarErro(null);
     fase.current = 'salvando';
-    escrever(async () => {
+    textoPerdido.current = texto === item.texto ? '' : texto.trim();
+    escrever(async (ler) => {
       try {
         await gravar(() => excluirItem(conta, viagem.id, item.id), t.aExclusao(item.texto));
         concluir((itens) => itens.filter((i) => i.id !== item.id), aoExcluir);
       } catch (e) {
-        await aoRecusarExclusao(e);
+        await aoRecusarExclusao(e, ler);
       }
       if (fase.current === 'salvando') fase.current = 'aberto';
     });
   }
 
-  async function aoRecusarExclusao(e: unknown) {
+  async function aoRecusarExclusao(e: unknown, ler: LeituraDaEscrita) {
     if (telaSemConta(e)) return;
     const falha = (relida: boolean) => falhaDoItem(e, t.aExclusao(item.texto), viagem.nome, relida);
     const perdida = semCerteza(e);
     const status = e instanceof ErroApi ? e.status : 0;
     if (perdida || status === 404 || status === 403) {
-      const lido = await reler(falha(false));
+      const lido = await reler(ler, falha(false));
       if (lido === undefined) {
         if (vivo.current) setExcluindo(false);
         return;
@@ -196,7 +201,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
         pe={
           <>
             <Botao tipo="suave" data-testid="cancelar-item" onClick={fechar}>
-              {sumiu ? textos.botoes.fechar : textos.botoes.cancelar}
+              {sumiu || ocupado ? textos.botoes.fechar : textos.botoes.cancelar}
             </Botao>
             {!sumiu && (
               <Botao data-testid="salvar-item" ocupado={ocupado} onClick={salvar}>
@@ -262,6 +267,8 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
           titulo={t.confirmarExcluir(item.texto)}
           texto={[marcas > 0 && t.jaMarcaram(marcas), t.efeitoExcluir[item.alcance]].filter(Boolean).join(' ')}
           rotulo={t.excluir}
+          // A exclusão a caminho não se cancela: o botão só fecha a pergunta.
+          rotuloCancelar={ocupado ? textos.botoes.fechar : undefined}
           ocupado={ocupado}
           liberada
           aoConfirmar={excluir}

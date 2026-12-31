@@ -282,7 +282,13 @@ export function ReservasNoIphone({
         </section>
       )}
       {aba === 'checklist' && (
-        <SecaoChecklist viagem={viagem} conta={leitura.conta} lendoViagem={lendoViagem} checklist={checklist} />
+        <SecaoChecklist
+          noComputador={false}
+          viagem={viagem}
+          conta={leitura.conta}
+          lendoViagem={lendoViagem}
+          checklist={checklist}
+        />
       )}
       {/* Fora da seção: vale também com a aba Grupo à vista (`/grupo?reserva=`). */}
       {reserva && (

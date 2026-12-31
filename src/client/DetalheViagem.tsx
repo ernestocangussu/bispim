@@ -434,7 +434,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       if (daViagem !== 'ok' || !vivo.current) return false;
       const [partes] = await Promise.all([
         Promise.all([reservas, lugares, ordem, gastos].map((parte) => parte.current?.reler())),
-        // Fora da conta: se só ele falhar, quem diz é a tela dele, e o Roteiro segue em dia (F19).
+        // Fora da conta: se só ele falhar, quem diz é a tela dele, e o Roteiro e a Visão geral seguem em dia (F19).
         checklist.current?.reler(),
       ]);
       return partes.every((r) => r === undefined || r === 'ok');
@@ -993,7 +993,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
 
       {admin ? (
         <SecoesNoComputador
-          secao={secao === 'checklist' ? 'geral' : secao}
+          secao={secao}
           viagem={v}
           titulo={titulo}
           opcoes={botaoDeOpcoes}
@@ -1001,6 +1001,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           leituraDasReservas={{ ref: reservas, aoLer: setReservasLidasEm }}
           leituraDosLugares={{ ref: lugares, aoLer: setLugaresLidosEm }}
           leituraDaOrdem={{ ref: ordem, aoLer: setOrdemLidaEm }}
+          leituraDoChecklist={{ ref: checklist, aoLer: setChecklistLidoEm }}
+          lendoViagem={lendo > 0 || relendoTudo}
           aoPerderViagem={() => {
             void reler();
           }}

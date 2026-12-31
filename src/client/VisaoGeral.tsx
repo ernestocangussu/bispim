@@ -15,9 +15,11 @@ import {
   reservasForaDaViagem,
   type DiaDoRoteiro,
 } from './roteiro';
+import { checklistAResolver, LinhaDoChecklist } from './SecaoChecklist';
 import { tituloDoDiaPorExtenso } from './textos-roteiro';
 import { Avatar, Botao, useFoco, useTrava } from './ui';
 import { useAgora } from './useAgora';
+import type { Checklist } from './useChecklist';
 import type { ParteDaViagem } from './useReservas';
 
 const t = textos.geral;
@@ -35,6 +37,7 @@ interface Props {
   opcoes: ReactNode;
   reservas: ParteDaViagem<Reserva[]>;
   lugares: ParteDaViagem<Lugar[]>;
+  checklist: Checklist;
   /** Abre o Roteiro neste dia. */
   aoAbrirDia: (dia: string) => void;
   /** Abre a reserva no painel, em Reservas. */
@@ -188,7 +191,9 @@ export function VisaoGeral(props: Props) {
         </p>
       );
     }
-    if (contagem(v, hoje).tipo === 'encerrada' || (noites.length === 0 && fora.length === 0)) return null;
+    if (contagem(v, hoje).tipo === 'encerrada') return null;
+    const doChecklist = checklistAResolver(props.checklist, props.usuarioId);
+    if (noites.length === 0 && fora.length === 0 && doChecklist === null) return null;
     return (
       <section data-testid="a-resolver" aria-labelledby="titulo-a-resolver" className="grupo">
         <h2 id="titulo-a-resolver">{t.aResolver}</h2>
@@ -225,6 +230,11 @@ export function VisaoGeral(props: Props) {
                 <span className="linha-texto linha-titulo">{t.foraDasDatas(fora.length)}</span>
                 <Icone nome="chevron-right" />
               </button>
+            </li>
+          )}
+          {doChecklist !== null && (
+            <li>
+              <LinhaDoChecklist viagemId={v.id} texto={doChecklist} />
             </li>
           )}
         </ul>

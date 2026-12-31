@@ -27,13 +27,17 @@ export function falhaDoItem(e: unknown, oQue: string, viagem: string, relida: bo
 }
 
 /** O texto de um item continua na tela só no próprio checklist. */
-export const noChecklist = (viagemId: string) => (destino: Rota) =>
-  destino.tipo === 'viagem' && destino.id === viagemId && destino.secao === 'checklist';
+export const noChecklist = (viagemId: string, noComputador: boolean) => (destino: Rota) =>
+  (destino.tipo === 'viagem' || destino.tipo === 'admin-viagem') &&
+  (destino.tipo === 'admin-viagem') === noComputador &&
+  destino.id === viagemId &&
+  destino.secao === 'checklist';
 
 /** `semResposta`: os textos já enviados com este id sem se saber se valeram. */
 const itemEmBranco = () => ({ id: crypto.randomUUID() as string, semResposta: new Set<string>() });
 
 interface Props {
+  noComputador: boolean;
   alcance: Alcance;
   conta: string;
   viagem: Viagem;
@@ -42,7 +46,7 @@ interface Props {
 }
 
 /** O campo no fim da seção. Salvo o item, ele fica limpo e com o teclado aberto, para o próximo. */
-export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props) {
+export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFechar }: Props) {
   const idDoErro = useId();
   const { erro: avisarErro, aviso } = useMensagens();
   const [texto, setTexto] = useState('');
@@ -64,7 +68,7 @@ export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props)
       parte: PARTE_DO_NOVO,
       onde: t.ondeNovo,
       fase,
-      continuaEm: noChecklist(viagem.id),
+      continuaEm: noChecklist(viagem.id, noComputador),
       descartar: aoFechar,
       alterado: texto.trim() !== '',
     },
@@ -174,8 +178,21 @@ export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props)
     });
   }
 
+  const fechar = () => {
+    if (!ocupado) antesDeDescartar(aoFechar, PARTE_DO_NOVO);
+  };
+
   return (
-    <div ref={raiz} className="item-novo">
+    <div
+      ref={raiz}
+      className="item-novo"
+      onKeyDown={(e) => {
+        // O Esc que cancela a escolha de um caractere é do teclado, e não do campo.
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        if (!e.repeat) fechar();
+      }}
+    >
       <div className="item-novo-linha">
         <label className="campo">
           <span className="so-leitor">{t.novo(t.secoes[alcance])}</span>
@@ -211,7 +228,7 @@ export function NovoItem({ alcance, conta, viagem, checklist, aoFechar }: Props)
           rotulo={t.fecharNovo}
           data-testid={`fechar-novo-${alcance}`}
           aria-disabled={ocupado || undefined}
-          onClick={() => !ocupado && antesDeDescartar(aoFechar, PARTE_DO_NOVO)}
+          onClick={fechar}
         >
           <Icone nome="x" />
         </BotaoRedondo>
