@@ -14,12 +14,15 @@ export class PrazoVencido extends Error {}
  * contagem. Vencido, rejeita com `PrazoVencido`; cancelado por `deFora`, com o motivo do cancelamento. Nos dois casos o
  * `sinal` interrompe o pedido, mas quem chama não espera por isso.
  *
+ * Com `parado()` verdadeiro, o prazo não vence: quem o parou chama `renovar` ao terminar.
+ *
  * `setTimeout`, e não `AbortSignal.timeout`: o relógio dos testes o alcança, e o nome do erro muda com o navegador.
  */
 export function comPrazo<T>(
   ms: number,
   acao: (sinal: AbortSignal, renovar: () => void) => Promise<T>,
   deFora?: AbortSignal,
+  parado = () => false,
 ): Promise<T> {
   const controle = new AbortController();
   let relogio: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +34,10 @@ export function comPrazo<T>(
     };
     const contar = () => {
       clearTimeout(relogio);
-      if (!controle.signal.aborted) relogio = setTimeout(() => desistir(new PrazoVencido()), ms);
+      if (controle.signal.aborted) return;
+      relogio = setTimeout(() => {
+        if (!parado()) desistir(new PrazoVencido());
+      }, ms);
     };
     cancelar = () => desistir(deFora?.reason);
     if (deFora?.aborted) {

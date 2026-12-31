@@ -629,6 +629,7 @@ export const textos = {
       aindaNaoAbre: 'Este arquivo ainda não abre no iPhone.',
       paginaNaoAbriu: 'Não foi possível abrir esta página. Abra no computador.',
       paginaSemImagem: 'Não deu para mostrar esta página. Feche e abra de novo.',
+      paginaIncompleta: 'Falta uma parte desta página. Feche e abra de novo.',
       appAtualizado: 'O app foi atualizado.',
       recarregar: 'Recarregar',
       anexar: (titulo: string) => `Anexar arquivos à reserva ${titulo}`,

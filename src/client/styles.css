@@ -2702,10 +2702,14 @@
     flex: none;
     flex-direction: column;
     gap: 0.5rem;
+    /* Quem acerta a rolagem quando um aviso entra é VisorAnexo.tsx. */
+    overflow-anchor: none;
+  }
+  .visor-folha {
+    flex: none;
   }
   .visor-pagina {
     position: relative;
-    flex: none;
     width: 100%;
     overflow: hidden;
     /* O papel é branco também no escuro. */
@@ -2720,6 +2724,11 @@
   .visor-pagina p {
     padding: 2rem 1rem;
     text-align: center;
+  }
+  .visor-aviso {
+    padding: 0.75rem 1rem;
+    text-align: center;
+    text-wrap: balance;
   }
 
   @keyframes sobe {
