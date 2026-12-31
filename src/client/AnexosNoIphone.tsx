@@ -115,11 +115,17 @@ export function AnexosNoIphone({ conta, viagemId, reservaId, anexos, tentativas,
       const controle = new AbortController();
       abertura.current = controle;
       setAbrindo(a.id);
+      const download = new AbortController();
+      controle.signal.addEventListener('abort', () => download.abort(controle.signal.reason));
       try {
-        // Ao lado do arquivo, para ganhar tempo. A falha, se houver, aparece em `abrirPdf`.
-        if (modo === 'pdf') carregarLeitor().catch(() => {});
-        const arquivo = await baixarAnexo(conta, viagemId, reservaId, a.id, controle.signal);
-        controle.signal.throwIfAborted();
+        // Ao lado do arquivo, para ganhar tempo. Travado, a espera acaba já: pedi-lo de novo depois do arquivo dobraria o
+        // prazo. Outra falha aparece em `abrirPdf`, que tenta de novo.
+        if (modo === 'pdf')
+          carregarLeitor().catch((e: unknown) => {
+            if (e instanceof ErroSemConexao) download.abort(e);
+          });
+        const arquivo = await baixarAnexo(conta, viagemId, reservaId, a.id, download.signal);
+        download.signal.throwIfAborted();
         tentativas.delete(a.id);
         const conteudo = await abrirConteudo(a.nome, arquivo, controle.signal);
         if (controle.signal.aborted) {

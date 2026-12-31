@@ -651,7 +651,7 @@ export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoI
   baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
 
 /** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
-async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
+export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
   const leitor = resposta.body?.getReader();
   const partes: Uint8Array<ArrayBuffer>[] = [];
   while (leitor) {
