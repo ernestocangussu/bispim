@@ -20,8 +20,11 @@ export interface MedidaDaPagina {
 
 export interface PaginaDesenhada {
   canvas: HTMLCanvasElement;
-  /** Faltou uma imagem ou fonte que não chegou; o resto está desenhado. Só da segunda página em diante. */
-  incompleta: boolean;
+  /**
+   * Faltou uma imagem ou fonte que não chegou; o resto está desenhado. Só da segunda página em diante. A resposta vem
+   * depois do desenho, e nunca rejeita: sem conseguir conferir, é `true`.
+   */
+  incompleta: Promise<boolean>;
 }
 
 export interface DocumentoPdf {
@@ -123,18 +126,11 @@ const DECODIFICADORES = new Map([
   ['jbig2.wasm', 'jbig2_nowasm_fallback.js'],
 ]);
 
-/** Para ver se uma página já desenhada precisa de um decodificador. Curto: o desenho pronto espera por isso. */
-const ESPERA_DA_CONFERENCIA_MS = 5_000;
-
-interface OpcoesDosDecodificadores {
-  /** Com `true`, o worker pede o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda. */
-  useWasm: boolean;
-  wasmUrl: string;
-  BinaryDataFactory?: new (pastas: Record<string, string | null>) => object;
-}
-const COM_DECODIFICADORES: OpcoesDosDecodificadores = { useWasm: true, wasmUrl: `${__PASTA_PDFJS__}wasm/` };
+const PASTA_DOS_DECODIFICADORES = `${__PASTA_PDFJS__}wasm/`;
 /** Não é um endereço: o `import` do worker falha na hora, sem ir à rede. */
-const SEM_DECODIFICADORES: OpcoesDosDecodificadores = { useWasm: false, wasmUrl: 'sem-decodificadores/' };
+const SEM_DECODIFICADORES = 'sem-decodificadores/';
+/** O erro do pdf.js numa imagem cujo decodificador não veio: "JBig2 failed to initialize". */
+const FALTOU_DECODIFICADOR = 'failed to initialize';
 
 /**
  * Um worker por documento. Criado aqui, e não pelo pdf.js: se o arquivo do worker não carregasse, ele passaria a ler os
@@ -167,7 +163,11 @@ function criarWorker(sinal: AbortSignal): Promise<Worker> {
  * Uma imagem ou fonte da página não pôde ser lida? O pdf.js só a pula, e o desenho termina sem erro. `faltouFonte`: não
  * chegou uma das fontes do app. No lugar dela sai uma do aparelho, como em toda fonte que o PDF não traz.
  */
-async function ficouIncompleta(pagina: Pdfjs.PDFPageProxy, faltouFonte: boolean): Promise<boolean> {
+async function ficouIncompleta(
+  pagina: Pdfjs.PDFPageProxy,
+  faltouFonte: boolean,
+  faltouDecodificador: boolean,
+): Promise<boolean> {
   for (const [, imagem] of pagina.objs) if (imagem === null) return true;
   // O que é de mais de uma página fica à parte. A página diz de quais precisa.
   const { argsArray } = await pagina.getOperatorList();
@@ -176,7 +176,10 @@ async function ficouIncompleta(pagina: Pdfjs.PDFPageProxy, faltouFonte: boolean)
     // Imagem: null. Fonte: o texto do erro.
     const peca: unknown = pagina.commonObjs.get(id);
     if (peca === null || typeof peca === 'string') return true;
-    return faltouFonte && (peca as { missingFile?: boolean }).missingFile === true;
+    const fonte = peca as { missingFile?: boolean; charProcOperatorList?: Map<string, { fnArray: unknown[] }> };
+    if (faltouFonte && fonte.missingFile === true) return true;
+    // Fonte em que cada letra é um desenho: a que não pôde ser lida fica vazia.
+    return faltouDecodificador && [...(fonte.charProcOperatorList?.values() ?? [])].some((l) => l.fnArray.length === 0);
   });
 }
 
@@ -194,50 +197,49 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   const porta = await iniciarWorker(sinal);
   let primeira: HTMLCanvasElement | null = null;
   const fim = new AbortController();
-  const abertos = new Set<() => void>();
+  let faltouNaLeitura = false;
+  // Antes de o pdf.js ouvir o worker: ouvindo depois, a leitura que falhou terminaria antes de o motivo ser visto.
+  porta.addEventListener('message', ({ data }: MessageEvent<{ reason?: { message?: unknown } } | null>) => {
+    if (String(data?.reason?.message).includes(FALTOU_DECODIFICADOR)) faltouNaLeitura = true;
+  });
+  // O tipo publicado de `port` está errado: só aceitaria null.
+  const worker = new pdfjs.PDFWorker({ port: porta as unknown as null, verbosity: pdfjs.VerbosityLevel.ERRORS });
+  const tarefas: Pdfjs.PDFDocumentLoadingTask[] = [];
 
-  /** A leitura do documento num worker, e como encerrar os dois. */
-  function prepararLeitor(porta: Worker) {
-    // O tipo publicado de `port` está errado: só aceitaria null.
-    const worker = new pdfjs.PDFWorker({ port: porta as unknown as null, verbosity: pdfjs.VerbosityLevel.ERRORS });
-    let tarefa: Pdfjs.PDFDocumentLoadingTask | null = null;
-    const encerrar = () => {
-      abertos.delete(encerrar);
-      // O pdf.js encerra o documento conversando com o worker. Um arquivo que o prende não segura a memória.
-      const encerrado = Promise.resolve(tarefa?.destroy()).catch(() => {});
-      void Promise.race([encerrado, new Promise((ok) => setTimeout(ok, 1000))]).then(() => {
-        worker.destroy();
-        porta.terminate();
-      });
-    };
-    abertos.add(encerrar);
-    const ler = async (opcoes: OpcoesDosDecodificadores) => {
-      const data = new Uint8Array(await conteudo.arrayBuffer());
-      fim.signal.throwIfAborted();
-      tarefa = pdfjs.getDocument({
-        data,
-        worker,
-        verbosity: pdfjs.VerbosityLevel.ERRORS,
-        enableXfa: false,
-        useSystemFonts: false,
-        disableWorkerRendering: true,
-        useWorkerFetch: false,
-        BinaryDataFactory: Pecas,
-        cMapUrl: `${__PASTA_PDFJS__}cmaps/`,
-        cMapPacked: true,
-        standardFontDataUrl: `${__PASTA_PDFJS__}standard_fonts/`,
-        ...opcoes,
-      });
-      return tarefa.promise;
-    };
-    return { ler, encerrar };
+  /** Uma leitura neste worker. As opções dos decodificadores valem para o worker inteiro: as da última leitura. */
+  function ler(data: Uint8Array, opcoes: { wasmUrl: string; BinaryDataFactory: object; stopAtErrors?: boolean }) {
+    fim.signal.throwIfAborted();
+    const tarefa = pdfjs.getDocument({
+      data,
+      worker,
+      verbosity: pdfjs.VerbosityLevel.ERRORS,
+      // Só para o worker pedir o decodificador à página, em `Pecas`: nenhum WebAssembly é publicado nem roda.
+      useWasm: true,
+      enableXfa: false,
+      useSystemFonts: false,
+      disableWorkerRendering: true,
+      useWorkerFetch: false,
+      cMapUrl: `${__PASTA_PDFJS__}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${__PASTA_PDFJS__}standard_fonts/`,
+      ...opcoes,
+    });
+    tarefas.push(tarefa);
+    return tarefa;
   }
+  const lerArquivo = async (opcoes: Parameters<typeof ler>[1]) =>
+    ler(new Uint8Array(await conteudo.arrayBuffer()), opcoes).promise;
 
   function fechar() {
     if (primeira) soltarCanvas(primeira);
     primeira = null;
     fim.abort();
-    abertos.forEach((encerrar) => encerrar());
+    // O pdf.js encerra o documento conversando com o worker. Um arquivo que o prende não segura a memória.
+    const encerrado = Promise.allSettled(tarefas.map((tarefa) => tarefa.destroy()));
+    void Promise.race([encerrado, new Promise((ok) => setTimeout(ok, 1000))]).then(() => {
+      worker.destroy();
+      porta.terminate();
+    });
   }
 
   // Cancelado com o worker ocupado, ou o worker parou por um erro: encerra já, sem esperar a resposta dele.
@@ -256,8 +258,8 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   let faltouPeca = false;
   let faltouFonte = false;
   /** As páginas sendo desenhadas. O limite delas fica parado enquanto uma peça é buscada, e recomeça quando ela termina. */
-  const desenhando = new Set<{ renovar: () => void; recomecar: () => void }>();
-  /** As que já vieram: o segundo documento não as busca de novo. */
+  const desenhando = new Set<() => void>();
+  /** As que já vieram, para não buscar de novo. */
   const pecas = new Map<string, Blob>();
   let pecasAChegar = 0;
   /** Uma peça ficou presa: as próximas não esperam 20 s cada uma. Vale até não haver página sendo desenhada. */
@@ -277,7 +279,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       throw e;
     } finally {
       pecasAChegar--;
-      desenhando.forEach((pagina) => pagina.renovar());
+      desenhando.forEach((renovar) => renovar());
     }
   };
   class Pecas {
@@ -297,89 +299,94 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         // Sem a peça, o pdf.js desenha como der. Com a rede travada ao abrir, é melhor avisar e deixar tentar de novo.
         if (e instanceof ErroSemConexao) travou(e);
         if (decodificador !== undefined && !pecas.has(`${this.pastas[kind] ?? ''}${decodificador}`))
-          seguirSemDecodificadores();
+          await seguirSemDecodificadores();
         throw e;
       }
     }
   }
 
-  const { ler } = prepararLeitor(porta);
-  /** De onde saem as páginas, da segunda em diante. */
-  let atual: Promise<Pdfjs.PDFDocumentProxy> | null = null;
-  let semDecodificadores = false;
-  let faltouAoAbrir = false;
-
-  const outroDocumento = async (opcoes: OpcoesDosDecodificadores) => {
-    const outra = await iniciarWorker(fim.signal);
-    if (fim.signal.aborted) outra.terminate();
-    fim.signal.throwIfAborted();
-    return prepararLeitor(outra).ler(opcoes);
+  /** Uma leitura vazia, só pelas opções: o worker as toma antes de ver que não há documento. */
+  const mudarOpcoes = async (wasmUrl: string) => {
+    const tarefa = ler(new TextEncoder().encode('%PDF-'), { wasmUrl, BinaryDataFactory: Pecas });
+    await tarefa.promise.catch(() => {});
+    return tarefa;
   };
 
+  let faltouAoAbrir = false;
+  let semDecodificadores: Promise<unknown> | null = null;
   /**
-   * Sem o decodificador, o worker ainda tenta importá-lo sozinho, sem limite de tempo, e as páginas com imagem ficariam
-   * presas. Elas recomeçam noutro documento, em que essa tentativa falha na hora.
+   * Sem o decodificador, o worker ainda tentaria importá-lo sozinho, sem limite de tempo, e as páginas com imagem
+   * ficariam presas. Antes de ele saber da falha, o endereço passa a ser um que falha na hora: a página segue sem a
+   * imagem. Nada disso usa a rede. Ao abrir, a falha é da primeira página.
    */
   function seguirSemDecodificadores() {
-    if (!abrindo.signal.aborted) faltouAoAbrir = true;
-    if (!abrindo.signal.aborted || fim.signal.aborted || semDecodificadores) return;
-    semDecodificadores = true;
-    atual = outroDocumento(SEM_DECODIFICADORES);
-    atual.catch(() => {});
-    desenhando.forEach((pagina) => pagina.recomecar());
+    if (!abrindo.signal.aborted) {
+      faltouAoAbrir = true;
+      return;
+    }
+    return (semDecodificadores ??= mudarOpcoes(SEM_DECODIFICADORES).catch(() => {}));
   }
 
-  /**
-   * A página precisa de um decodificador? Uma imagem usada como molde (ImageMask) some sem deixar rastro no pdf.js. A
-   * página é lida de novo num worker à parte, só para ver se ele pede um. Um worker novo por página, porque cada um só
-   * pede uma vez; e uma página por vez, para não somar cópias do arquivo na memória.
-   */
-  const precisam = new Map<number, Promise<boolean>>();
+  /** Para a leitura que só confere: nada vai à rede. */
+  class SemPecas {
+    fetch = () => Promise.reject(new Error('só confere'));
+  }
+  let rigoroso: Promise<Pdfjs.PDFDocumentProxy> | null = null;
   let vezDeConferir: Promise<unknown> = Promise.resolve();
-  function precisaDeDecodificador(n: number): Promise<boolean> {
-    const sabida = precisam.get(n);
-    if (sabida) return sabida;
-    const conferir = async () => {
-      let pediu = false;
-      class SoVer {
-        fetch({ filename }: { filename: string }): Promise<never> {
-          pediu ||= DECODIFICADORES.has(filename);
-          return Promise.reject(new Error('só para ver'));
-        }
-      }
-      let encerrar = () => {};
-      try {
-        const leitor = prepararLeitor(await iniciarWorker(fim.signal));
-        encerrar = leitor.encerrar;
-        await comPrazo(ESPERA_DA_CONFERENCIA_MS, async () => {
-          const doc = await leitor.ler({ ...SEM_DECODIFICADORES, useWasm: true, BinaryDataFactory: SoVer });
-          await (await doc.getPage(n)).getOperatorList();
-        });
-      } catch {
-        // A página já está desenhada: vale o que deu para ver.
-      } finally {
-        encerrar();
-      }
-      return pediu;
-    };
+  /**
+   * A página usa como molde (ImageMask) uma imagem cujo decodificador não veio? O pdf.js some com o molde sem deixar
+   * rastro. Lida de novo, parando no primeiro erro, ele para ali, e o motivo só aparece na mensagem do worker. Uma página
+   * por vez, para a mensagem ser dela.
+   */
+  function faltouMolde(n: number): Promise<boolean> {
+    const conferir = () =>
+      comPrazo(
+        ESPERA_SEM_PROGRESSO_MS,
+        async () => {
+          rigoroso ??= lerArquivo({
+            wasmUrl: SEM_DECODIFICADORES,
+            BinaryDataFactory: SemPecas,
+            stopAtErrors: true,
+          });
+          const pagina = await (await rigoroso).getPage(n);
+          faltouNaLeitura = false;
+          await pagina.getOperatorList();
+          pagina.cleanup();
+          return faltouNaLeitura;
+        },
+        fim.signal,
+      );
     const resposta = vezDeConferir.then(conferir);
-    vezDeConferir = resposta;
-    precisam.set(n, resposta);
+    vezDeConferir = resposta.catch(() => {});
     return resposta;
   }
 
+  async function conferir(pagina: Pdfjs.PDFPageProxy, n: number): Promise<boolean> {
+    try {
+      if (n === 1 || !faltouPeca) return false;
+      const ver = () => ficouIncompleta(pagina, faltouFonte, semDecodificadores !== null);
+      if (await comPrazo(ESPERA_SEM_PROGRESSO_MS, ver, fim.signal)) return true;
+      return semDecodificadores !== null && (await faltouMolde(n));
+    } catch {
+      return true;
+    } finally {
+      pagina.cleanup();
+    }
+  }
+
   try {
-    const pdf = await Promise.race([ler(COM_DECODIFICADORES), interrompido]);
-    atual = Promise.resolve(pdf);
+    const pdf = await Promise.race([
+      lerArquivo({ wasmUrl: PASTA_DOS_DECODIFICADORES, BinaryDataFactory: Pecas }),
+      interrompido,
+    ]);
 
     const desenhar = async (
-      doc: Pdfjs.PDFDocumentProxy,
       n: number,
       largura: number,
       s: AbortSignal,
       avancou = () => {},
     ): Promise<PaginaDesenhada> => {
-      const pagina = await doc.getPage(n);
+      const pagina = await pdf.getPage(n);
       s.throwIfAborted();
       const ponto = pagina.getViewport({ scale: 1 });
       const px = tamanhoDoDesenho(ponto.width, ponto.height, largura, window.devicePixelRatio);
@@ -395,42 +402,25 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       s.addEventListener('abort', parar, { once: true });
       try {
         await desenho.promise;
-        avancou();
-        const incompleta =
-          n > 1 &&
-          ((faltouPeca && (await ficouIncompleta(pagina, faltouFonte))) ||
-            (semDecodificadores && (await precisaDeDecodificador(n))));
         s.throwIfAborted();
-        return { canvas, incompleta };
+        return { canvas, incompleta: conferir(pagina, n) };
       } catch (e) {
         soltarCanvas(canvas);
+        pagina.cleanup();
         throw e;
       } finally {
         s.removeEventListener('abort', parar);
-        pagina.cleanup();
       }
     };
 
     const desenharComLimite = (n: number, largura: number, s: AbortSignal) =>
       comLimite(
         async (signal, renovar) => {
-          let vez = new AbortController();
-          const pagina = { renovar, recomecar: () => vez.abort() };
-          signal.addEventListener('abort', () => vez.abort(signal.reason), { once: true });
-          desenhando.add(pagina);
+          desenhando.add(renovar);
           try {
-            for (;;) {
-              const doc = atual!;
-              vez = new AbortController();
-              try {
-                return await desenhar(await doc, n, largura, vez.signal, renovar);
-              } catch (e) {
-                // Recomeça só se o documento mudou no meio.
-                if (signal.aborted || doc === atual) throw e;
-              }
-            }
+            return await desenhar(n, largura, signal, renovar);
           } finally {
-            desenhando.delete(pagina);
+            desenhando.delete(renovar);
             if (desenhando.size === 0) redeTravada = false;
           }
         },
@@ -438,7 +428,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         () => pecasAChegar > 0,
       );
 
-    primeira = (await Promise.race([desenhar(pdf, 1, larguraCss, sinal), interrompido])).canvas;
+    primeira = (await Promise.race([desenhar(1, larguraCss, sinal), interrompido])).canvas;
     // Todas antes de mostrar: cada página já nasce com o seu lugar, e a rolagem não pula.
     const lidas = await Promise.race([
       Promise.all(
@@ -454,10 +444,11 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
       ),
       interrompido,
     ]);
-    // Neste worker, o decodificador que faltou à primeira página não é mais pedido. As outras o pedem noutro.
+    // O worker guarda que o decodificador faltou à primeira página. Encerrar uma leitura o faz esquecer, e as outras
+    // páginas o pedem de novo.
     if (faltouAoAbrir) {
-      atual = outroDocumento(COM_DECODIFICADORES);
-      atual.catch(() => {});
+      const esquecer = mudarOpcoes(PASTA_DOS_DECODIFICADORES).then((tarefa) => tarefa.destroy());
+      await Promise.race([esquecer, interrompido]);
     }
     const padrao = lidas.find((m) => m !== null) ?? { largura: 1, altura: 1 };
     return {
@@ -467,7 +458,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         primeira = null;
         return canvas;
       },
-      desenhar: (n, largura, s) => (n === 1 ? desenhar(pdf, n, largura, s) : desenharComLimite(n, largura, s)),
+      desenhar: (n, largura, s) => (n === 1 ? desenhar(n, largura, s) : desenharComLimite(n, largura, s)),
       fechar,
     };
   } catch (e) {

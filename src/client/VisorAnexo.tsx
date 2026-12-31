@@ -85,11 +85,16 @@ function Pagina({ documento, n, medida, largura }: PaginaProps) {
     else
       documento.desenhar(n, largura, controle.signal).then(
         ({ canvas, incompleta }) => {
-          if (controle.signal.aborted) soltarCanvas(canvas);
-          else {
-            setEstado(incompleta ? 'incompleta' : 'inteira');
-            mostrar(canvas);
+          if (controle.signal.aborted) {
+            soltarCanvas(canvas);
+            return;
           }
+          mostrar(canvas);
+          // O aviso de antes fica até a resposta, para não sair e voltar. Fora de vista ou redesenhada, ela não vale mais.
+          setEstado((antes) => (antes === 'falhou' ? 'inteira' : antes));
+          void incompleta.then((falta) => {
+            if (!controle.signal.aborted) setEstado(falta ? 'incompleta' : 'inteira');
+          });
         },
         () => {
           if (!controle.signal.aborted) setEstado('falhou');
