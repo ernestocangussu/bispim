@@ -177,22 +177,28 @@ export function VisaoGeral(props: Props) {
       : [];
   const proximas = listas ? proximasReservas(listas.reservas, agora, hoje, PROXIMAS_MAX) : [];
 
-  /** Ao lado da capa: a leitura em curso ou o que falta resolver. */
-  function aoLado(): ReactNode {
-    if (!listas) {
-      return partes.some((p) => p.lista === null && p.falhou) ? (
-        <div className="cartao pilha-curta">
-          <p>{t.naoCarregou}</p>
-          {carregarDeNovo}
-        </div>
-      ) : (
-        <p role="status" className="cartao leve">
-          {t.carregando}
-        </p>
-      );
-    }
+  /** Sem as duas listas: a leitura em curso ou a falha dela. */
+  function leituraDasListas(): ReactNode {
+    if (listas) return null;
+    return partes.some((p) => p.lista === null && p.falhou) ? (
+      <div className="cartao pilha-curta">
+        <p>{t.naoCarregou}</p>
+        {carregarDeNovo}
+      </div>
+    ) : (
+      <p role="status" className="cartao leve">
+        {t.carregando}
+      </p>
+    );
+  }
+
+  /** O que falta resolver. O checklist não depende das reservas nem dos lugares: sem eles, a linha dele aparece sozinha. */
+  function aResolver(): ReactNode {
     if (contagem(v, hoje).tipo === 'encerrada') return null;
-    const doChecklist = checklistAResolver(props.checklist, props.usuarioId);
+    const { checklist } = props;
+    // Tudo ainda a caminho: o quadro sumiria logo depois, se não faltar nada.
+    if (!listas && !checklist.itens && !checklist.velho) return null;
+    const doChecklist = checklistAResolver(checklist, props.usuarioId);
     if (noites.length === 0 && fora.length === 0 && doChecklist === null) return null;
     return (
       <section data-testid="a-resolver" aria-labelledby="titulo-a-resolver" className="grupo">
@@ -242,7 +248,9 @@ export function VisaoGeral(props: Props) {
     );
   }
 
-  const lateral = aoLado();
+  const leitura = leituraDasListas();
+  const pendencias = aResolver();
+  const temLado = leitura !== null || pendencias !== null;
   return (
     <section data-testid="secao-geral" aria-label={textos.viagem.secoes.geral} className="geral">
       <div className="geral-topo">
@@ -255,9 +263,14 @@ export function VisaoGeral(props: Props) {
           viagem={v}
           titulo={titulo}
           aoSumirCapa={props.aoSumirCapa}
-          larga={lateral === null}
+          larga={!temLado}
         />
-        {lateral}
+        {temLado && (
+          <div className="geral-lado">
+            {leitura}
+            {pendencias}
+          </div>
+        )}
 
         {listas && partes.some((p) => p.desatualizada) && (
           <div role="status" className="cartao pilha-curta geral-largo">

@@ -92,9 +92,9 @@ export function registrarLeitor(conta: string, viagemId: string, ler: () => Prom
   };
 }
 
-// ---- Editar e excluir ----
+// ---- Criar, editar e excluir ----
 
-/** Os itens com uma edição ou exclusão a caminho, mesmo que a folha já tenha fechado. */
+/** Os itens com uma criação, edição ou exclusão a caminho, mesmo que a folha já tenha fechado. */
 const escrevendo = new Set<string>();
 
 /** Reabrir o item agora mostraria o texto de antes. */

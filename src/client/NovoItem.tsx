@@ -5,7 +5,7 @@ import { textos } from '../shared/textos';
 import { criarItem, ErroApi, mensagemDe, type ItemDoChecklist, type Viagem } from './api';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
 import { Icone } from './icones';
-import { lerChecklist } from './marcas-do-checklist';
+import { segurarItem, type LeituraDaEscrita } from './marcas-do-checklist';
 import type { Rota } from './rota';
 import { Botao, BotaoRedondo, comEnter, ErroDoCampo, useMensagens } from './ui';
 import type { Checklist } from './useChecklist';
@@ -61,7 +61,6 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
     conta,
     viagemId: viagem.id,
     nomeDaViagem: viagem.nome,
-    listar: lerChecklist,
   });
   useTextoAberto(
     {
@@ -105,16 +104,20 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
   }
 
   /** O item como está no servidor: null se não entrou; undefined se a leitura falhou, com a mensagem já na tela. */
-  async function procurar(id: string, aoFalhar: string): Promise<ItemDoChecklist | null | undefined> {
+  async function procurar(
+    ler: LeituraDaEscrita,
+    id: string,
+    aoFalhar: string,
+  ): Promise<ItemDoChecklist | null | undefined> {
     try {
-      return (await checklist.lerDeNovo()).itens.find((i) => i.id === id) ?? null;
+      return (await ler()).itens.find((i) => i.id === id) ?? null;
     } catch (e) {
       if (vivo.current && !telaSemConta(e) && !(e instanceof ErroApi && e.status === 404)) avisarErro(aoFalhar);
       return undefined;
     }
   }
 
-  async function aoRecusar(e: unknown, item: { id: string; texto: string }) {
+  async function aoRecusar(e: unknown, item: { id: string; texto: string }, ler: LeituraDaEscrita) {
     if (telaSemConta(e)) return;
     const codigo = e instanceof ErroApi ? e.codigo : null;
     const perdida = semCerteza(e);
@@ -122,7 +125,7 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
     if (perdida || codigo === 'item_ja_salvo') {
       const { semResposta } = novo.current;
       if (perdida) semResposta.add(item.texto);
-      const lido = await procurar(item.id, falha(false));
+      const lido = await procurar(ler, item.id, falha(false));
       if (lido === undefined) return;
       // Com um texto só, o item na lista é este, mesmo que alguém já o tenha mudado. Se a pessoa trocou o texto entre um envio
       // e outro, o que entrou pode ser o de antes: o de agora é outro item.
@@ -140,7 +143,7 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
     else {
       avisarErro(falha(true));
       // 404: a pessoa pode ter saído da viagem, e a leitura leva à lista.
-      if (e instanceof ErroApi && e.status === 404) await checklist.lerDeNovo().catch(() => {});
+      if (e instanceof ErroApi && e.status === 404) await ler().catch(() => {});
     }
   }
 
@@ -158,7 +161,7 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
     setErro(null);
     fase.current = 'salvando';
     const item = { id: novo.current.id, texto: conferido.texto, alcance };
-    void rodar(async () => {
+    const escrever = async (ler: LeituraDaEscrita) => {
       try {
         await gravar(() => criarItem(conta, viagem.id, item), t.oItem(item.texto));
         // Juntos na tela: o item aparece, e o campo fica limpo.
@@ -172,9 +175,14 @@ export function NovoItem({ noComputador, alcance, conta, viagem, checklist, aoFe
         });
         if (vivo.current) void checklist.reler();
       } catch (e) {
-        await aoRecusar(e, item);
+        await aoRecusar(e, item, ler);
       }
       fase.current = 'aberto';
+    };
+    // Se a pessoa sair no meio, uma releitura só (P619).
+    void segurarItem(conta, viagem.id, item.id, checklist.lerDeNovo, async (ler) => {
+      await rodar(() => escrever(ler));
+      return vivo.current ? 'ficou' : 'saiu';
     });
   }
 

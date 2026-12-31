@@ -2334,7 +2334,17 @@
       grid-column: 1 / -1;
     }
   }
-  .geral-grade > .grupo {
+  /* Ao lado da capa: a leitura das listas, quando há, e "A resolver", que ocupa o resto da altura. */
+  .geral-lado {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+  }
+  .geral-lado > :last-child {
+    flex: 1;
+  }
+  .geral-grade > .grupo,
+  .geral-lado > .grupo {
     padding-bottom: 0.375rem;
   }
   .geral-grade h2 {
