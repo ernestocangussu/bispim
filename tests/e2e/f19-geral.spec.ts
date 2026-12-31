@@ -138,22 +138,106 @@ test('C24 e C18 (interpretação 2): com o checklist carregando e com erro, a li
   await expect(falta(page)).toContainText('Faltam 2 para você e 1 do grupo');
 });
 
+// ---------------------------------------------------------------------------------------------------------------------
+// P620: o checklist não depende das reservas nem dos lugares. Aqui há um hotel de 10 a 12/01: depois de tudo lido, faltam noites.
+
+/** O que só pode ser dito depois de ler reservas e lugares (o mesmo do E9, em f16-geral.spec.ts). */
+const AFIRMA = /nenhuma reserva|ninguém tem hospedagem|fora das datas|nada marcado|Tudo pronto/i;
+const TODOS_FEITOS = { pass: ['ana'], rem: ['ana'], carro: ['bia'] };
+const comHotel = (m: MundoF19) => {
+  const { praia, ana } = cena(m);
+  const em = (local: string) => ({ local, fuso: 'America/Sao_Paulo' });
+  m.reserva(praia, ana, {
+    ...{ id: 'hotel', tipo: 'hospedagem', titulo: 'Hotel Exemplo' },
+    ...{ inicio: em('2027-01-10T15:00'), fim: em('2027-01-12T11:00') },
+  });
+};
+/** Abre a Visão geral com o pedido preso ou em erro, e espera a tela dizer isso. Devolve o que o faz chegar. */
+async function abrirCom(page: Page, pedido: RegExp, estado: 'carregando' | 'em erro', mudar?: (m: MundoF19) => void) {
+  const m = await simularF19(page, (m) => {
+    comHotel(m);
+    mudar?.(m);
+  });
+  const soltar = estado === 'carregando' ? m.segurar(pedido) : null;
+  if (!soltar) m.regra(pedido, SEM_REDE, 'resposta', 99);
+  await page.goto(GERAL);
+  const geral = page.getByTestId('secao-geral');
+  if (soltar)
+    await expect(
+      geral
+        .getByText(/^Carregando.*…$/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+  else await expect(page.getByTestId('carregar-geral')).toBeVisible();
+  await expect.poll(() => m.contar(LER), 'o checklist foi pedido').toBeGreaterThan(0);
+  return async () => {
+    if (soltar) soltar();
+    else {
+      m.religar();
+      await page.getByTestId('carregar-geral').click();
+    }
+  };
+}
+
 for (const [quais, pedido] of [
   ['as reservas', LISTA],
   ['os lugares', LER_LUGARES],
 ] as const)
-  test(`C24 (interpretação 3): com ${quais} em erro, a Visão geral diz o erro e não afirma que está tudo pronto; ao tentar de novo, a linha aparece`, async ({
+  for (const estado of ['carregando', 'em erro'] as const) {
+    test(`C24 (P620): com ${quais} ${estado}, a linha mostra a conta certa, sem afirmar nada sobre reservas ou noites, e leva ao checklist`, async ({
+      page,
+    }) => {
+      const chegar = await abrirCom(page, pedido, estado);
+      const quadro = page.getByTestId('a-resolver');
+      await expect(quadro.getByTestId('checklist-a-resolver')).toContainText('Faltam 2 para você e 1 do grupo');
+      await page.waitForTimeout(400);
+      await expect(page.getByTestId('secao-geral')).not.toContainText(AFIRMA);
+      for (const id of ['noites-sem-hospedagem', 'reservas-fora']) await expect(page.getByTestId(id)).toHaveCount(0);
+      await falta(page).click();
+      await noCaminho(page, `${GERAL}/checklist`);
+      await expect(circulo(page, 'pass')).toBeVisible();
+      // De volta, e com tudo lido, as noites entram no mesmo quadro.
+      await page.getByTestId('aba-geral').click();
+      await expect(falta(page)).toBeVisible();
+      await chegar();
+      await expect(quadro.getByTestId('noites-sem-hospedagem')).toBeVisible();
+      await expect(falta(page)).toContainText('Faltam 2 para você e 1 do grupo');
+    });
+
+    for (const [nome, mudar] of [
+      ['vazio', (m: MundoF19) => void (m.itens = [])],
+      ['todo feito', (m: MundoF19) => marcar(m, TODOS_FEITOS)],
+    ] as const)
+      test(`C24 (P620): com ${quais} ${estado} e o checklist ${nome}, "A resolver" não aparece`, async ({ page }) => {
+        const chegar = await abrirCom(page, pedido, estado, mudar);
+        // Enquanto o checklist carrega, a linha pode dizer isso; o que se confere é depois de ele chegar.
+        await expect(page.getByTestId('a-resolver')).toHaveCount(0);
+        await page.waitForTimeout(400);
+        await expect(page.getByTestId('a-resolver')).toHaveCount(0);
+        await expect(page.getByTestId('secao-geral')).not.toContainText(AFIRMA);
+        await chegar();
+        await expect(page.getByTestId('a-resolver').getByTestId('noites-sem-hospedagem')).toBeVisible();
+        await expect(falta(page)).toHaveCount(0);
+      });
+  }
+
+for (const [quais, pedido] of [
+  ['as reservas', LISTA],
+  ['os lugares', LER_LUGARES],
+] as const)
+  test(`C24 (P620): ${quais} chegam com o foco do teclado na linha: ela não o perde, e Enter abre o checklist`, async ({
     page,
   }) => {
-    const m = await simularF19(page);
-    m.regra(pedido, SEM_REDE, 'resposta', 99);
-    await page.goto(GERAL);
-    await expect(page.getByTestId('carregar-geral')).toBeVisible();
-    await expect(page.locator('main')).not.toContainText(/Tudo pronto/);
-    // O checklist continua ao alcance pela barra lateral.
-    await expect(page.getByTestId('aba-checklist')).toBeVisible();
-    await esperarLeitura(page);
-    m.religar();
-    await page.getByTestId('carregar-geral').click();
+    const chegar = await abrirCom(page, pedido, 'carregando');
     await expect(falta(page)).toContainText('Faltam 2 para você e 1 do grupo');
+    const alvo = falta(page).locator('a, button').or(falta(page)).last();
+    await alvo.focus();
+    await expect(alvo).toBeFocused();
+    await chegar();
+    await expect(page.getByTestId('noites-sem-hospedagem')).toBeVisible();
+    await esperarLeitura(page);
+    await expect(alvo).toBeFocused();
+    await page.keyboard.press('Enter');
+    await noCaminho(page, `${GERAL}/checklist`);
   });

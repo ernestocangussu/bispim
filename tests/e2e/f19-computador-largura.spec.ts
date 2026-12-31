@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test';
-import { abrir, cena, circulo, digitarNovo, type MundoF19 } from './f19-apoio';
-import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
+import { abrir, cena, circulo, digitarNovo, simularF19, type MundoF19 } from './f19-apoio';
+import { LISTA } from './f03-tela-apoio';
+import { conferir } from './f05-largura-apoio';
+import { alturasDosControles, conferirDentroDaTela, SEM_REDE } from './f14-tela-apoio';
 import { alcancavel } from './f16-apoio';
 import { contrastes } from './f16-contraste';
 import { abrirBarra, esperarLeitura, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
 
 // F19, PR 2, C25: a barra lateral com o item Checklist em 899 px (atrás de um botão), 900 e 1280 px, nos dois temas, e a
-// seção nas mesmas larguras. Só no `desktop`, com as medidas explícitas. API simulada.
+// seção nas mesmas larguras. E o erro das reservas com "A resolver", na Visão geral (P620). Só no `desktop`, com as medidas explícitas. API simulada.
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
@@ -87,4 +89,50 @@ for (const width of [899, 900, 1280])
       await expect(page.locator('dialog[open]')).toHaveCount(0);
       await abrirBarra(page);
       await conferirBarra(page, onde);
+    });
+
+for (const width of [900, 1280])
+  for (const tema of ['light', 'dark'] as const)
+    test(`C24 (P620): ${width} px, tema ${tema === 'light' ? 'claro' : 'escuro'}: o erro das reservas e "A resolver" empilhados ${width === 900 ? 'abaixo' : 'ao lado'} da capa, sem cortar nem sobrepor`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme: tema });
+      const m = await simularF19(page);
+      m.regra(LISTA, SEM_REDE, 'resposta', 99);
+      await page.goto('/admin/viagens/praia');
+      await expect(page.getByTestId('carregar-geral')).toBeVisible();
+      await expect(page.getByTestId('checklist-a-resolver')).toContainText('Faltam 2 para você e 1 do grupo');
+      await esperarLeitura(page);
+      await esperarParada(page);
+      // O cartão do erro: a maior caixa em volta do botão que não inclui a capa nem "A resolver".
+      const { capa, erro, resolver } = await page.evaluate(() => {
+        const de = (id: string) => document.querySelector(`[data-testid="${id}"]`)!;
+        const [capa, resolver] = [de('capa-viagem'), de('a-resolver')];
+        let cartao = de('carregar-geral');
+        while (!cartao.parentElement!.contains(capa) && !cartao.parentElement!.contains(resolver))
+          cartao = cartao.parentElement!;
+        const caixa = (e: Element) => {
+          const { left, right, top, bottom } = e.getBoundingClientRect();
+          const cortado = e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
+          return { left, right, top, bottom, cortado };
+        };
+        return { capa: caixa(capa), erro: caixa(cartao), resolver: caixa(resolver) };
+      });
+      for (const [nome, x] of Object.entries({ erro, resolver })) {
+        // A 900 px a Visão geral tem uma coluna só, com ou sem erro: os dois ficam abaixo da capa.
+        if (width === 900) expect(x.top, `${nome}: abaixo da capa`).toBeGreaterThanOrEqual(capa.bottom);
+        else {
+          expect(x.left, `${nome}: à direita da capa`).toBeGreaterThanOrEqual(capa.right);
+          expect(x.top, `${nome}: ao lado da capa, e não abaixo`).toBeLessThan(capa.bottom);
+        }
+        expect(x.right, `${nome}: na tela`).toBeLessThanOrEqual(width);
+        expect(x.cortado, `${nome}: conteúdo cortado`).toBe(false);
+      }
+      expect(Math.abs(erro.left - resolver.left), 'na mesma coluna').toBeLessThan(1);
+      const [cima, baixo] = erro.top < resolver.top ? [erro, resolver] : [resolver, erro];
+      expect(baixo.top, 'um não cobre o outro').toBeGreaterThanOrEqual(cima.bottom);
+      await conferir(page, `${width} px`, '[data-testid="secao-geral"]');
+      await alcancavel(page.getByTestId('carregar-geral'), 'tentar de novo');
+      await alcancavel(page.getByTestId('checklist-a-resolver'), 'linha do checklist');
     });

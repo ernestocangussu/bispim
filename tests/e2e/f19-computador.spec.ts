@@ -643,6 +643,41 @@ test.describe('C23 (C17): texto não salvo', () => {
       await descoberto(erro(page), 'aviso');
     });
 
+  test('C23 (C17, P619): item novo com a rede presa, e a pessoa vai a outra seção: uma releitura só, e em uns 25 s o aviso pede para conferir, com o nome do item', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date('2027-01-05T12:00:00-03:00') });
+    const m = await pelaVisaoGeral(page);
+    m.segurar(CRIAR);
+    await digitarNovo(page, 'cada', 'Lanterna');
+    await page.getByTestId('salvar-novo-cada').click();
+    await expect.poll(() => m.contar(CRIAR), 'o pedido saiu').toBe(1);
+    await page.getByTestId('aba-lugares').click();
+    await noCaminho(page, `${VIAGEM}/lugares`);
+    await semPergunta(page);
+    await esperarLeitura(page);
+    const lidas = m.contarEnviados(LER);
+    m.segurar(LER);
+    await page.clock.fastForward(8_000);
+    expect(await m.contarEnviadosDepois(LER), 'antes do prazo da escrita, não relê').toBe(lidas);
+    await page.clock.fastForward(2_500);
+    await expect.poll(() => m.contarEnviados(LER), 'relê depois do prazo da escrita').toBe(lidas + 1);
+    await expect(erro(page), 'nada é dito antes de reler').toHaveCount(0);
+    // 10 s da escrita e 15 s de uma releitura só. Já passaram 10,5 s; com 2 s de folga, até 27 s.
+    for (let s = 0; s < 16 && (await erro(page).count()) === 0; s++) {
+      await page.clock.fastForward(1_000);
+      await page.waitForTimeout(50);
+    }
+    await expect(erro(page)).toContainText('“Lanterna”');
+    await expect(erro(page)).toContainText(/confira/i);
+    await expect(erro(page)).not.toContainText(/não foi (salvo|adicionado|criado)/i);
+    await descoberto(erro(page), 'aviso');
+    // Nenhuma segunda releitura, nem no tempo em que ela sairia.
+    await page.clock.fastForward(16_000);
+    expect(await m.contarEnviadosDepois(LER), 'uma releitura só').toBe(lidas + 1);
+    expect(m.contarEnviados(CRIAR)).toBe(1);
+  });
+
   for (const [nome, sair, fim] of [
     ['Esc', (page: Page) => page.keyboard.press('Escape'), 'grava'],
     ['o X', (page: Page) => page.getByTestId('fechar-folha').click(), 'falha'],
