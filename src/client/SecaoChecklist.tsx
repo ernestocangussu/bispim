@@ -121,11 +121,13 @@ interface PropsLinha {
   item: ItemDoChecklist;
   conta: string;
   membros: Membro[];
+  /** Uma edição ou exclusão a caminho: a folha só abre de novo quando ela terminar. */
+  ocupado: boolean;
   aoMarcar: () => void;
   aoAbrir: () => void;
 }
 
-function Linha({ item, conta, membros, aoMarcar, aoAbrir }: PropsLinha) {
+function Linha({ item, conta, membros, ocupado, aoMarcar, aoAbrir }: PropsLinha) {
   return (
     <li data-testid={`item-${item.id}`} className="item-checklist">
       <button
@@ -147,7 +149,8 @@ function Linha({ item, conta, membros, aoMarcar, aoAbrir }: PropsLinha) {
           rotulo={t.opcoesDe(item.texto)}
           data-testid={`opcoes-item-${item.id}`}
           aria-haspopup="dialog"
-          onClick={aoAbrir}
+          aria-disabled={ocupado || undefined}
+          onClick={() => !ocupado && aoAbrir()}
         >
           <Icone nome="ellipsis" />
         </BotaoRedondo>
@@ -257,6 +260,7 @@ export function SecaoChecklist({ viagem, conta, lendoViagem, checklist }: Props)
                       item={item}
                       conta={conta}
                       membros={membros}
+                      ocupado={checklist.ocupado(item.id)}
                       aoMarcar={() => tocar(item)}
                       aoAbrir={() => {
                         erro(null);

@@ -2002,6 +2002,10 @@
     background: none;
     color: var(--ink2);
   }
+  .item-checklist > .redondo[aria-disabled='true'] {
+    opacity: 0.35;
+    cursor: default;
+  }
   .item-checklist > .redondo > .icone {
     width: 1.25rem;
     height: 1.25rem;

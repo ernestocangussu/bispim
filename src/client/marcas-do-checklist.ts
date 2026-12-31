@@ -92,6 +92,39 @@ export function registrarLeitor(conta: string, viagemId: string, ler: () => Prom
   };
 }
 
+// ---- Editar e excluir ----
+
+/** Os itens com uma edição ou exclusão a caminho, mesmo que a folha já tenha fechado. */
+const escrevendo = new Set<string>();
+
+/** Reabrir o item agora mostraria o texto de antes. */
+export const itemOcupado = (conta: string, viagemId: string, itemId: string) =>
+  escrevendo.has(chaveDe(conta, viagemId, itemId));
+
+/** `escrever` diz se a pessoa saiu no meio: aí o item só fica livre com a lista aberta relida. */
+export async function segurarItem(
+  conta: string,
+  viagemId: string,
+  itemId: string,
+  escrever: () => Promise<'ficou' | 'saiu'>,
+) {
+  const chave = chaveDe(conta, viagemId, itemId);
+  if (escrevendo.has(chave)) return;
+  escrevendo.add(chave);
+  avisarTelas();
+  try {
+    if ((await escrever()) === 'saiu') {
+      // Se não der, a tela já diz que pode estar desatualizada.
+      await leitores
+        .get(chaveDe(conta, viagemId))?.()
+        .catch(() => {});
+    }
+  } finally {
+    escrevendo.delete(chave);
+    avisarTelas();
+  }
+}
+
 // ---- A fila ----
 
 export interface PedidoDeMarca {

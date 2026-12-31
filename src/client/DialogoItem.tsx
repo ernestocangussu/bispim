@@ -4,7 +4,7 @@ import { textos } from '../shared/textos';
 import { editarItem, ErroApi, excluirItem, type ItemDoChecklist, type Viagem } from './api';
 import { Camada, Confirmacao } from './camadas';
 import { antesDeDescartar, useTextoAberto, type FaseDoTexto } from './guarda';
-import { lerChecklist } from './marcas-do-checklist';
+import { lerChecklist, segurarItem } from './marcas-do-checklist';
 import { falhaDoItem, mensagemDoTexto, noChecklist } from './NovoItem';
 import { Botao, comEnter, ErroDoCampo, useMensagens } from './ui';
 import type { Checklist } from './useChecklist';
@@ -27,7 +27,10 @@ interface Props {
   aoExcluir: () => void;
 }
 
-/** Mudar o texto de um item, ou excluí-lo. O texto só sai da tela salvo ou descartado pela pessoa. */
+/**
+ * Mudar o texto de um item, ou excluí-lo. O texto só sai da tela salvo, descartado ou, já a caminho
+ * do servidor, com a pessoa: a falha então aparece onde ela estiver, com o nome do item.
+ */
 export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, aoExcluir }: Props) {
   const id = useId();
   const { erro: avisarErro } = useMensagens();
@@ -62,6 +65,11 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
 
   const sumiu = agora === null;
   const fechar = () => antesDeDescartar(aoFechar, PARTE);
+  const escrever = (acao: () => Promise<void>) =>
+    void segurarItem(conta, viagem.id, item.id, async () => {
+      await rodar(acao);
+      return vivo.current ? 'ficou' : 'saiu';
+    });
 
   function recusar(mensagem: string) {
     setErro(mensagem);
@@ -83,8 +91,8 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
   function concluir(mudar: ((itens: ItemDoChecklist[]) => ItemDoChecklist[]) | null, fim: () => void) {
     fase.current = 'resolvido';
     seSair(null);
-    if (!vivo.current) return;
     if (mudar) checklist.ajustar(mudar);
+    if (!vivo.current) return;
     fim();
     if (mudar) void checklist.reler();
   }
@@ -106,7 +114,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
     }
     setErro(null);
     fase.current = 'salvando';
-    void rodar(async () => {
+    escrever(async () => {
       try {
         await gravar(() => editarItem(conta, viagem.id, item.id, novo, antes), t.oItem(novo));
         concluir((itens) => itens.map((i) => (i.id === item.id ? { ...i, texto: novo } : i)), aoFechar);
@@ -141,7 +149,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
   function excluir() {
     avisarErro(null);
     fase.current = 'salvando';
-    void rodar(async () => {
+    escrever(async () => {
       try {
         await gravar(() => excluirItem(conta, viagem.id, item.id), t.aExclusao(item.texto));
         concluir((itens) => itens.filter((i) => i.id !== item.id), aoExcluir);
@@ -183,12 +191,11 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
         tipo="folha"
         titulo={t.dialogo}
         testid="dialogo-item"
-        travada={ocupado}
         foraFecha={false}
         aoFechar={fechar}
         pe={
           <>
-            <Botao tipo="suave" data-testid="cancelar-item" ocupado={ocupado} onClick={fechar}>
+            <Botao tipo="suave" data-testid="cancelar-item" onClick={fechar}>
               {sumiu ? textos.botoes.fechar : textos.botoes.cancelar}
             </Botao>
             {!sumiu && (
@@ -256,6 +263,7 @@ export function DialogoItem({ item, agora, conta, viagem, checklist, aoFechar, a
           texto={[marcas > 0 && t.jaMarcaram(marcas), t.efeitoExcluir[item.alcance]].filter(Boolean).join(' ')}
           rotulo={t.excluir}
           ocupado={ocupado}
+          liberada
           aoConfirmar={excluir}
           aoCancelar={() => setExcluindo(false)}
         />

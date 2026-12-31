@@ -4,6 +4,7 @@ import { ErroApi, type ItemDoChecklist } from './api';
 import { comPendentes } from './checklist';
 import {
   esquecerLidas,
+  itemOcupado,
   lerChecklist,
   marcar,
   pendentesDe,
@@ -52,6 +53,8 @@ export function useChecklist(leitura: LeituraReservas, nomeDaViagem: string) {
     lerDeNovo,
     /** Relê depois de uma escrita que valeu. */
     reler: parte.reler,
+    /** Uma edição ou exclusão dele está a caminho. */
+    ocupado: (itemId: string) => itemOcupado(conta, viagemId, itemId),
     /** Põe na lista o que uma escrita acabou de gravar. */
     ajustar: (mudar: (itens: ItemDoChecklist[]) => ItemDoChecklist[]) =>
       parte.ajustar((lido) => ({ ...lido, itens: mudar(lido.itens) })),
