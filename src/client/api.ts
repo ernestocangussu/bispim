@@ -125,11 +125,23 @@ let sessaoNaTela: SessaoNaTela | null = null;
 /** Quantas vezes um pedido descobriu que a sessão na tela acabou ou é de outra conta. */
 let perdas = 0;
 
+let sessaoAberta = new AbortController();
+
+/** Cancelado quando a sessão na tela termina: para o que continua com a tela fechada (o download no computador). */
+export const sinalDaSessao = () => sessaoAberta.signal;
+
+export function cancelarOQueEraDaSessao() {
+  sessaoAberta.abort();
+  sessaoAberta = new AbortController();
+}
+
 /**
  * Cada sessão mostrada na tela registra a sua; um pedido só avisa quem estava registrado quando ele saiu. Assim o
  * 401 ou 409 atrasado de um pedido de antes de sair (ou de antes de a conta mudar) não derruba a sessão de agora.
  */
 export function ouvirSessao(s: SessaoNaTela | null) {
+  // A tela deixou de mostrar aquela conta, seja qual for o caminho.
+  if (sessaoNaTela) cancelarOQueEraDaSessao();
   sessaoNaTela = s;
 }
 
@@ -137,12 +149,15 @@ export function ouvirSessao(s: SessaoNaTela | null) {
 function avisarSessaoPerdida(ouvinte: SessaoNaTela | null) {
   if (!ouvinte || ouvinte !== sessaoNaTela) return;
   perdas += 1;
+  cancelarOQueEraDaSessao();
   ouvinte.aoPerder();
 }
 
 function avisarContaMudou(ouvinte: SessaoNaTela | null) {
   if (!ouvinte || ouvinte !== sessaoNaTela) return;
   perdas += 1;
+  // Já aqui: a troca está provada, mesmo que a releitura da conta falhe.
+  cancelarOQueEraDaSessao();
   ouvinte.aoMudarConta();
 }
 
@@ -156,6 +171,10 @@ export function guardarSessaoNaTela() {
   return {
     perdeu: () => avisarSessaoPerdida(ouvinte),
     mudouConta: () => avisarContaMudou(ouvinte),
+    /** A sessão terminou, e quem chama já cuida da tela: só cancela o que era dela. */
+    terminou: () => {
+      if (ouvinte && ouvinte === sessaoNaTela) cancelarOQueEraDaSessao();
+    },
     /** A sessão na tela ainda é a mesma, e nenhum pedido descobriu que ela acabou? */
     vale: () => ouvinte !== null && ouvinte === sessaoNaTela && perdas === antes,
   };
@@ -649,16 +668,6 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
  */
 export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string, sinal?: AbortSignal) =>
   baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
-
-let contaAberta = new AbortController();
-
-/** Cancelado quando a pessoa sai da conta: para o que continua depois de a tela fechar (o download no computador). */
-export const sinalDaConta = () => contaAberta.signal;
-
-export function cancelarAoSair() {
-  contaAberta.abort();
-  contaAberta = new AbortController();
-}
 
 /** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
 export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {

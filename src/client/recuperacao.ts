@@ -1,6 +1,7 @@
 // Recuperação de conta (F15): chamadas à API e o código que chega pelo link do dono.
 import { CONTEXTO_RECUPERACAO, FRAGMENTO_RECUPERAR } from '../shared/recuperacao';
 import { textos } from '../shared/textos';
+import { guardarSessaoNaTela } from './api';
 import {
   cadastrarPasskey,
   corpoJson,
@@ -72,7 +73,12 @@ export interface Situacao {
 }
 
 export async function buscarSituacao(): Promise<Situacao> {
-  return lerComPrazo(API, json<Situacao>, { cache: 'no-store' });
+  const sessao = guardarSessaoNaTela();
+  const ler = (resposta: Response) => {
+    if (resposta.status === 401) sessao.terminou();
+    return json<Situacao>(resposta);
+  };
+  return lerComPrazo(API, ler, { cache: 'no-store' });
 }
 
 /**
@@ -80,7 +86,13 @@ export async function buscarSituacao(): Promise<Situacao> {
  * com a mesma conta: se o passkey for de outra, o servidor recusa.
  */
 export async function gerarCodigo(usuarioId: string): Promise<string> {
-  const pedir = () => postJson(`${API}/codigo`, { usuarioId });
+  const sessao = guardarSessaoNaTela();
+  const pedir = async () => {
+    const resposta = await postJson(`${API}/codigo`, { usuarioId });
+    // Sem sessão, ou a de outra conta: provado aqui, mesmo que a releitura da conta falhe.
+    if (resposta.status === 401 || resposta.status === 409) sessao.terminou();
+    return resposta;
+  };
   let resposta = await pedir();
   if (resposta.status === 403 && (await erroDe(resposta)) === 'confirme_passkey') {
     try {

@@ -25,7 +25,7 @@ import {
   guardarSessaoNaTela,
   listarReservas,
   mensagemDe,
-  sinalDaConta,
+  sinalDaSessao,
   type AnexoReserva,
   type DadosReserva,
   type Membro,
@@ -793,8 +793,8 @@ export function Reservas(props: Props) {
     void rodar(async () => {
       erro(null);
       aviso(null);
-      // Fechar o detalhe ou mudar de tela não cancela; sair da conta, sim.
-      const sinal = sinalDaConta();
+      // Fechar o detalhe ou mudar de tela não cancela; o fim da sessão, sim.
+      const sinal = sinalDaSessao();
       try {
         const conteudo = await baixarAnexo(conta, viagemId, r.id, a.id, sinal);
         sinal.throwIfAborted();
