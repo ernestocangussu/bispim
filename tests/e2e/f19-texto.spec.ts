@@ -7,6 +7,7 @@ import {
   digitarNovo,
   EDITAR,
   erro,
+  EXCLUIR,
   irParaSerra,
   LER,
   linha,
@@ -31,6 +32,9 @@ test.beforeEach(({ page: _ }, info) => {
 const salvarNovo = (page: Page) => page.getByTestId('salvar-novo-cada').click();
 const comTexto = (page: Page, texto: string) =>
   page.getByTestId('checklist-cada').locator('[data-testid^="marcar-"]').filter({ hasText: texto });
+/** A mensagem de falha à vista: a geral, a da folha do item ou a do campo de item novo. */
+const mensagem = (page: Page) =>
+  erro(page).or(page.getByTestId('erro-item')).or(page.getByTestId('erro-novo-cada')).filter({ visible: true }).first();
 /** Os ids mandados em cada POST. */
 const ids = (corpos: unknown[]) => corpos.map((c) => (c as { id: string }).id);
 
@@ -75,6 +79,20 @@ test.describe('C15: adicionar com a resposta perdida', () => {
     const [a, b] = ids(m.corpos(CRIAR));
     expect(b).toBe(a);
     expect(m.itens.filter((i) => i.texto === 'Lanterna')).toHaveLength(1);
+  });
+
+  test('C2 e C15: falha certa (500) ao adicionar, com a pessoa na tela: a mensagem diz o nome do item, e o texto continua no campo', async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    m.regra(CRIAR, { status: 500, json: { erro: 'interno' } });
+    await digitarNovo(page, 'cada', 'Lanterna');
+    await salvarNovo(page);
+    await expect(mensagem(page)).toContainText('Lanterna');
+    await descoberto(mensagem(page), 'mensagem');
+    await expect(novoTexto(page, 'cada')).toHaveValue('Lanterna');
+    await expect(novoTexto(page, 'cada')).toBeEditable();
+    expect(m.itens.some((i) => i.texto === 'Lanterna')).toBe(false);
   });
 
   test('C15: o servidor gravou, e a releitura também falhou: salvar de novo não duplica', async ({ page }) => {
@@ -140,6 +158,38 @@ test.describe('C9 e C16: editar com a rede ruim', () => {
     await page.getByTestId('salvar-item').click();
     await expect(page.getByTestId('dialogo-item')).toHaveCount(0);
     expect(m.itemPorId('pass')!.texto).toBe('Passaporte válido');
+  });
+
+  test('C9: a resposta da edição se perde, e a releitura também falha: a mensagem pede para conferir, com o nome do item, sem afirmar que falhou; o digitado fica', async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    m.perder(EDITAR);
+    m.regra(LER, SEM_REDE, 'resposta', 99);
+    const lidas = m.contar(LER);
+    await abrirItem(page, 'pass', 'Passaporte válido');
+    await page.getByTestId('salvar-item').click();
+    await expect.poll(() => m.contar(LER), 'relê').toBeGreaterThan(lidas);
+    await expect(mensagem(page)).toContainText('Passaporte');
+    await expect(mensagem(page)).toContainText(/confira/i);
+    await expect(mensagem(page)).not.toContainText(/não (foi|foram) (salv|mudad|alterad|editad)|não mudou/i);
+    await descoberto(mensagem(page), 'mensagem');
+    await expect(page.getByTestId('texto-item')).toHaveValue('Passaporte válido');
+  });
+
+  test('C10 e C14: excluir com falha certa (500), com a folha aberta: a mensagem diz o nome do item, e ele fica', async ({
+    page,
+  }) => {
+    const m = await abrir(page);
+    m.regra(EXCLUIR, { status: 500, json: { erro: 'interno' } });
+    await abrirItem(page, 'carro');
+    await page.getByTestId('excluir-item').click();
+    await page.getByTestId('confirmar').click();
+    await expect(mensagem(page)).toContainText('Reserva do carro');
+    await descoberto(mensagem(page), 'mensagem');
+    await expect(page.getByTestId('dialogo-item')).toBeVisible();
+    await expect(linha(page, 'carro')).toHaveCount(1);
+    expect(m.itemPorId('carro')).toBeDefined();
   });
 
   test('C16: salvar a edição de um item que outra pessoa excluiu: a folha diz, e o digitado não se perde', async ({
@@ -369,7 +419,7 @@ test.describe('C17: sair com texto não salvo', () => {
     await expect(novoTexto(page, 'cada')).toHaveValue('Lanterna');
   });
 
-  test('C17: edição sendo salva, e a pessoa volta: não pergunta; a falha avisa com o nome do item', async ({
+  test('C17 (P613): edição sendo salva, e a pessoa usa o gesto de voltar: não pergunta, e a folha segura o texto enquanto salva; a falha avisa com o nome do item, com a folha aberta e o digitado nela', async ({
     page,
   }) => {
     const m = await peloCartao(page);
@@ -380,10 +430,16 @@ test.describe('C17: sair com texto não salvo', () => {
     await expect.poll(() => m.contar(EDITAR)).toBe(1);
     await page.goBack();
     await semPergunta(page);
+    const folhaComTexto = async () => {
+      await expect(page.getByTestId('dialogo-item')).toBeVisible();
+      await expect(page.getByTestId('texto-item')).toHaveValue('Passaporte válido');
+      await noCaminho(page, TELA);
+    };
+    await folhaComTexto();
     soltar();
-    await expect(erro(page).or(page.getByTestId('erro-item')).filter({ visible: true }).first()).toContainText(
-      'Passaporte',
-    );
+    await expect(mensagem(page)).toContainText('Passaporte');
+    await folhaComTexto();
+    await expect(page.getByTestId('texto-item')).toBeEditable();
     expect(m.itemPorId('pass')!.texto).toBe('Passaporte');
   });
 

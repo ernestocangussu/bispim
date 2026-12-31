@@ -1,7 +1,19 @@
 import type { Page } from '@playwright/test';
-import { abrir, abrirItem, ALCANCES, cena, circulo, digitarNovo, linha, novoTexto, type MundoF19 } from './f19-apoio';
+import {
+  abrir,
+  abrirItem,
+  ALCANCES,
+  cena,
+  circulo,
+  digitarNovo,
+  EDITAR,
+  erro,
+  linha,
+  novoTexto,
+  type MundoF19,
+} from './f19-apoio';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
-import { alcancavel, rolagem } from './f16-apoio';
+import { alcancavel, descoberto, rolagem } from './f16-apoio';
 import { contrastesForaDaBarra } from './f16-contraste';
 import { esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
@@ -134,6 +146,34 @@ for (const letra of [100, 125])
     for (const id of ['texto-item', 'excluir-item', 'cancelar-item', 'salvar-item'])
       expect((await page.getByTestId(id).boundingBox())!.height, id).toBeGreaterThanOrEqual(43.99);
     for (const id of ['cancelar-item', 'salvar-item']) await alcancavel(page.getByTestId(id), id);
+  });
+
+for (const [nome, texto] of [
+  ['com espaços', LONGO],
+  ['sem espaços', CORRIDO],
+] as const)
+  test(`C21: letra em 125%, item de 120 caracteres ${nome}: a mensagem de falha ao salvar cabe na tela e não cobre o Salvar da folha`, async ({
+    page,
+  }) => {
+    const m = await abrir(page, cheia);
+    await letraEm(page, 125);
+    m.regra(EDITAR, { status: 500, json: { erro: 'interno' } });
+    // O nome de antes e o digitado têm 120 caracteres: o pior caso, seja qual for o que a mensagem usa.
+    await abrirItem(page, texto === LONGO ? 'longo' : 'corrido', `${texto.slice(0, 119)}?`);
+    await page.getByTestId('salvar-item').click();
+    const msg = erro(page).or(page.getByTestId('erro-item')).filter({ visible: true }).first();
+    await expect(msg).toContainText(texto.slice(0, 10));
+    await conferirDentroDaTela(page, 'folha com a mensagem');
+    await descoberto(msg, 'mensagem');
+    expect(
+      await msg.evaluate((e) => e.scrollWidth - e.clientWidth),
+      'texto da mensagem cortado de lado',
+    ).toBeLessThanOrEqual(1);
+    const salvar = page.getByTestId('salvar-item');
+    await salvar.scrollIntoViewIfNeeded();
+    await alcancavel(salvar, 'Salvar');
+    const [a, b] = [(await msg.boundingBox())!, (await salvar.boundingBox())!];
+    expect(a.y + a.height <= b.y || b.y + b.height <= a.y, 'a mensagem e o Salvar não se sobrepõem').toBe(true);
   });
 
 for (const a of ALCANCES)
