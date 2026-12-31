@@ -1,6 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 import { barra, J, simularF10, type MundoF10 } from './f10-apoio';
 import type { Resp, ViagemSim } from './f14-tela-apoio';
+import { pdf } from './f16-anexos-apoio';
 import { AGORA, recuperacaoSimulada } from './f16-apoio';
 import { expect } from './helpers';
 
@@ -73,4 +74,50 @@ export async function cenaI14(page: Page, mais?: (m: MundoF10, v: ViagemSim) => 
   });
   await recuperacaoSimulada(page, true);
   return m;
+}
+
+/** Quadrado 64 × 64 preto em JBIG2 (uma região genérica em MMR), sem o cabeçalho de arquivo, como o PDF pede. */
+function jbig2(): Buffer {
+  const u32 = (...ns: number[]) => Buffer.concat(ns.map((n) => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])));
+  // 1ª linha: modo horizontal, 0 branco e 64 preto. As outras 63: iguais à de cima. Depois, o fim do bloco.
+  const bits = '001' + '00110101' + '0000001111' + '0000110111' + '11'.repeat(63) + '000000000001'.repeat(2);
+  const mmr = Buffer.from(bits.match(/.{1,8}/g)!.map((b) => parseInt(b.padEnd(8, '0'), 2)));
+  const segmento = (n: number, tipo: number, dados: Buffer) =>
+    Buffer.concat([u32(n), Buffer.from([tipo, 0, 1]), u32(dados.length), dados]);
+  return Buffer.concat([
+    segmento(0, 48, Buffer.concat([u32(64, 64, 0, 0), Buffer.from([0, 0, 0])])),
+    segmento(1, 38, Buffer.concat([u32(64, 64, 0, 0), Buffer.from([0, 1]), mmr])),
+  ]);
+}
+
+/** O PDF de `pdf({ jp2: true })` com a imagem do pé em JBIG2, preta. O objeto fica do mesmo tamanho: a tabela continua certa. */
+export function pdfComJbig2(): Buffer {
+  const base = pdf({ jp2: true });
+  const inicio = base.indexOf('4 0 obj\n') + '4 0 obj\n'.length;
+  const fim = base.indexOf('\nendobj', inicio);
+  const imagem = jbig2();
+  const objeto = Buffer.concat([
+    Buffer.from(
+      `<</Type/XObject/Subtype/Image/Width 64/Height 64/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/JBIG2Decode/Length ${imagem.length}>>stream\n`,
+    ),
+    imagem,
+    Buffer.from('\nendstream'),
+  ]);
+  if (objeto.length > fim - inicio) throw new Error('a imagem JBIG2 não cabe no lugar da JPEG 2000');
+  return Buffer.concat([
+    base.subarray(0, inicio),
+    objeto,
+    Buffer.alloc(fim - inicio - objeto.length, ' '),
+    base.subarray(fim),
+  ]);
+}
+
+/** Segura os arquivos do app (fora de /api/) que casam com `padrao`, até `presa` virar false; os já presos não voltam. */
+export async function prenderArquivo(page: Page, padrao: string) {
+  const r = { presa: true, pedidos: 0 };
+  await page.route(padrao, (rota) => {
+    r.pedidos++;
+    return r.presa ? undefined : rota.continue();
+  });
+  return r;
 }

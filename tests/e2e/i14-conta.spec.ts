@@ -406,11 +406,14 @@ test.describe('L10: sair com a releitura que falha', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('L11: criar conta com a consulta do convite presa', () => {
-  test('L11: o cadastro termina em até 15 s depois do passkey, e o convite não se perde', async ({ page }) => {
+  test('L11: sem a entrada automática na viagem: o cadastro termina em até 15 s depois do passkey, e o convite não se perde', async ({
+    page,
+  }) => {
     await page.clock.install({ time: AGORA });
     const s = await cenaConvite(page, { conectada: false });
-    // Pior caso: a entrada na viagem no cadastro também não aconteceu; só o convite do endereço leva a ela.
+    // Pior caso: nem o cadastro nem a entrada automática depois dele puseram a pessoa na viagem; só o convite leva a ela.
     s.cs.falhaEntrada = true;
+    const aceitar = await rede(page, new RegExp(`^POST ${ACEITAR}$`), 'sem rede');
     const consulta = await rede(page, new RegExp(`^POST ${CONSULTAR}$`));
     await page.goto(caminhoDo(s.c));
     await page.getByTestId('campo-nome').fill('Nova Pessoa');
@@ -426,10 +429,34 @@ test.describe('L11: criar conta com a consulta do convite presa', () => {
     await page.waitForTimeout(300);
     s.cs.falhaEntrada = false;
     expect(new URL(page.url()).searchParams.get('convite'), 'o convite continua no endereço').toBe(s.c.token);
+    aceitar.modo = 'boa';
     await page.reload();
     await expect(page.getByTestId('participar')).toBeVisible();
     await page.getByTestId('participar').click();
     await expect(page.getByTestId('titulo-viagem')).toHaveText(s.v.nome);
+  });
+
+  test('L11: a entrada automática na viagem funciona: o cadastro termina em até 15 s depois do passkey, e a viagem abre', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: AGORA });
+    const s = await cenaConvite(page, { conectada: false });
+    // O cadastro não pôs a pessoa na viagem; quem põe é o pedido de aceitar o convite, que o app faz sozinho.
+    s.cs.falhaEntrada = true;
+    await rede(page, new RegExp(`^POST ${CONSULTAR}$`));
+    await page.goto(caminhoDo(s.c));
+    await page.getByTestId('campo-nome').fill('Nova Pessoa');
+    await page.getByTestId('criar-conta').click();
+    await expect.poll(() => s.cs.contar(VERIFICAR)).toBe(1);
+    await page.waitForTimeout(300);
+    await page.clock.fastForward(15_200);
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Nova Pessoa');
+    await expect(page.getByTestId('titulo-viagem')).toHaveText(s.v.nome);
+    expect(s.cs.contar(ACEITAR), 'entrou sozinha, uma vez').toBe(1);
+    expect(s.v.ativos).toHaveLength(2);
+    expect([s.cs.contar(OPCOES), s.cs.contar(VERIFICAR)]).toEqual([1, 1]);
+    await expect.poll(() => page.url(), 'o convite usado sai do endereço').not.toContain('convite');
+    await expect(page.getByTestId('erro')).toHaveCount(0);
   });
 });
 
