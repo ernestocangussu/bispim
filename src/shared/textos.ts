@@ -498,6 +498,8 @@ export const textos = {
     semEdicao: 'Você não pode mais editar esta viagem.',
     // A quem saiu da tela antes da resposta.
     naoCriou: (nome: string, motivo: string) => `A viagem ${nome} não foi criada. ${motivo}`,
+    // Um envio de antes valeu, e a pessoa mudou algo depois dele.
+    jaSalva: 'Esta viagem já foi salva, com outros dados. Abra-a na lista para editar.',
     confiraSeCriou: (nome: string) => `Sem resposta do servidor. Confira se a viagem ${nome} foi criada.`,
   },
   convites: {
@@ -589,6 +591,8 @@ export const textos = {
     excluida: 'Reserva excluída.',
     semRespostaCriar:
       'Sem resposta do servidor. A lista foi atualizada: confira se a reserva aparece antes de criar de novo.',
+    // Um envio de antes valeu, e a pessoa mudou algo depois dele.
+    jaSalva: 'Esta reserva já foi salva, com outros dados. Abra-a na lista para editar.',
     // A escrita valeu, mas a releitura da lista não chegou.
     gravouSemAtualizar: (feito: string) =>
       `${feito} Não foi possível atualizar as reservas: toque em Carregar reservas de novo.`,

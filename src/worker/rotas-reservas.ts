@@ -21,7 +21,7 @@ import {
 import { lerLinkDoMaps, regraDoLink, type ErroDoLink } from '../shared/rota-maps';
 import { CAMPOS_TRANSPORTE, camposDoTipo, LIMITES_TRANSPORTE, linkDeTelefone } from '../shared/transporte';
 import { apagar, guardar, ler } from './arquivos';
-import { depois, lerCampos, type ComSessao } from './pedido';
+import { depois, ehUuid, lerCampos, type ComSessao } from './pedido';
 import { buscarPontos } from './pontos';
 import {
   abrirAnexo,
@@ -49,6 +49,7 @@ const STATUS = {
   link_nao_usado: 400,
   campo_nao_usado: 400,
   reserva_mudou: 409,
+  ja_salvo: 409,
   limite_de_reservas: 409,
   limite_de_anexos: 409,
   espaco_da_viagem: 409,
@@ -99,6 +100,8 @@ const CAMPOS = [
   'mapsLink',
   ...CAMPOS_TRANSPORTE,
 ] as const;
+// Só ao criar: o id criado no aparelho (I15).
+const CAMPOS_NOVA = [...CAMPOS, 'id'] as const;
 // Só na edição: o `atualizado_em` lido pela tela (F17, PR 3).
 const CAMPOS_EDICAO = [...CAMPOS, 'versao'] as const;
 const TEXTOS = { origem: LOCAL_MAX, destino: LOCAL_MAX, localizador: LOCALIZADOR_MAX, detalhes: DETALHES_MAX } as const;
@@ -122,13 +125,17 @@ function lerPonta(bruto: unknown): Ponta | ErroDeDados {
  * `atualizado_em` que a tela leu) é obrigatória; sem ela, ou fora do formato, corpo_invalido.
  */
 async function lerReserva(req: Request, criando: boolean): Promise<DadosReserva | ErroDeDados> {
-  const corpo: Partial<Record<(typeof CAMPOS_EDICAO)[number], unknown>> | null = await lerCampos(
+  const corpo: Partial<Record<(typeof CAMPOS_NOVA | typeof CAMPOS_EDICAO)[number], unknown>> | null = await lerCampos(
     req,
-    criando ? CAMPOS : CAMPOS_EDICAO,
+    criando ? CAMPOS_NOVA : CAMPOS_EDICAO,
     CORPO_RESERVA_MAX,
   );
   if (!corpo) return 'corpo_invalido';
   const dados: DadosReserva = {};
+  if (corpo.id !== undefined) {
+    if (!ehUuid(corpo.id)) return 'corpo_invalido';
+    dados.id = corpo.id;
+  }
   if (!criando) {
     if (typeof corpo.versao !== 'number' || !Number.isSafeInteger(corpo.versao) || corpo.versao < 0) {
       return 'corpo_invalido';

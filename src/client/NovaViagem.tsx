@@ -1,6 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { textos } from '../shared/textos';
-import { criarViagem, ErroRespostaPerdida, guardarSessaoNaTela, mensagemDe, type ResumoViagem } from './api';
+import {
+  criarViagem,
+  ErroRespostaPerdida,
+  guardarSessaoNaTela,
+  mensagemDe,
+  type DadosViagem,
+  type ResumoViagem,
+} from './api';
+import { criacaoNova, foiCriado, jaSalvo, type Criacao } from './criacao';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { comecarSalvamento, guardarFalha } from './fora-da-tela';
 import { caminhoDaViagem, navegar } from './rota';
@@ -22,6 +30,26 @@ export function NovaViagem({ conta, recarregar }: Props) {
   const { ocupado, rodar, vivo } = useTrava();
   // Muda quando o texto é descartado e não há para onde ir: o formulário recomeça vazio.
   const [geracao, setGeracao] = useState(0);
+  const criacao = useRef(criacaoNova());
+
+  /** O que dizer de uma falha; null: a lista relida mostra que a viagem foi criada. `incerta`: pode ter sido. */
+  async function conferir(
+    e: unknown,
+    nova: Criacao,
+    { nome, dataInicio, dataFim }: DadosViagem,
+  ): Promise<{ mensagem: string; incerta: boolean } | null> {
+    const perdida = e instanceof ErroRespostaPerdida;
+    if (!perdida && !jaSalvo(e)) return { mensagem: mensagemDe(e), incerta: semCerteza(e) };
+    const lida = await recarregar();
+    if (!lida) return { mensagem: textos.viagem.semRespostaSemAtualizar, incerta: true };
+    // Saiu antes da resposta: o aviso pede para conferir (C5), e a lista já está em dia.
+    if (perdida && !vivo.current) return { mensagem: textos.viagem.semRespostaCriar, incerta: true };
+    const achada = lida.find((v) => v.id === nova.id);
+    // `ja_salvo` e fora da lista (ex.: excluída logo depois): só dá para dizer que não foi concluído.
+    if (!achada) return { mensagem: perdida ? textos.viagem.semRespostaCriar : mensagemDe(e), incerta: perdida };
+    const igual = achada.nome === nome && achada.dataInicio === dataInicio && achada.dataFim === dataFim;
+    return foiCriado(nova, e, igual) ? null : { mensagem: textos.formViagem.jaSalva, incerta: false };
+  }
 
   function salvar({ nome, dataInicio, dataFim }: DadosDoForm, gravou: () => void) {
     void rodar(async () => {
@@ -31,28 +59,31 @@ export function NovaViagem({ conta, recarregar }: Props) {
       const daqui = window.location.pathname;
       // De volta a /admin/nova, o formulário é outro; e `vivo` pode mudar só depois de a tela conferir.
       const terminar = comecarSalvamento(() => vivo.current && window.location.pathname === daqui);
-      let id: string;
+      const dados = { nome, dataInicio, dataFim };
+      const nova = criacao.current;
+      let { id } = nova;
+      nova.enviados.add(JSON.stringify(dados));
       try {
-        ({ id } = await criarViagem(conta, { nome, dataInicio, dataFim }));
+        ({ id } = await criarViagem(conta, { id, ...dados }));
       } catch (e) {
-        if (e instanceof ErroRespostaPerdida) {
-          // Pode ter sido criada: relê a lista antes de liberar o botão, para a pessoa conferir.
-          const lida = await recarregar();
-          if (vivo.current) erro(lida ? textos.viagem.semRespostaCriar : textos.viagem.semRespostaSemAtualizar);
-        } else if (vivo.current) {
-          erro(mensagemDe(e));
+        // Pode ter sido criada: relê a lista antes de liberar o botão.
+        const falhou = await conferir(e, nova, dados);
+        if (falhou) {
+          const { mensagem, incerta } = falhou;
+          if (vivo.current) erro(mensagem);
+          // Saiu antes da resposta: a falha fica à vista, em qualquer tela, até ser fechada. Outra conta não a recebe.
+          else if (!telaSemConta(e) && sessao.vale()) {
+            const { confiraSeCriou, naoCriou } = textos.formViagem;
+            const falha = incerta ? confiraSeCriou(nome) : naoCriou(nome, mensagem);
+            guardarFalha(falha, () => falha);
+          }
+          return;
         }
-        // Saiu antes da resposta: a falha fica à vista, em qualquer tela, até ser fechada. Outra conta não a recebe.
-        if (!vivo.current && !telaSemConta(e) && sessao.vale()) {
-          const { confiraSeCriou, naoCriou } = textos.formViagem;
-          const falha = semCerteza(e) ? confiraSeCriou(nome) : naoCriou(nome, mensagemDe(e));
-          guardarFalha(falha, () => falha);
-        }
-        return;
       } finally {
         terminar();
       }
       gravou();
+      criacao.current = criacaoNova();
       // A lista ganha a viagem mesmo que a pessoa já esteja em outra tela.
       await recarregar();
       // Saiu do formulário antes da resposta: não a leva para a viagem nova.
@@ -75,7 +106,10 @@ export function NovaViagem({ conta, recarregar }: Props) {
           parte: 'viagem-nova',
           onde: textos.formViagem.ondeNova,
           continuaEm: (destino) => destino.tipo === 'admin-nova',
-          descartar: () => setGeracao((g) => g + 1),
+          descartar: () => {
+            criacao.current = criacaoNova();
+            setGeracao((g) => g + 1);
+          },
         }}
         aoSalvar={salvar}
       />
