@@ -18,6 +18,7 @@ import {
   prenderArquivo,
   rede,
   SEM_PROGRESSO_MS,
+  tocarEReceberLeitor,
   vencer,
 } from './i14-apoio';
 
@@ -227,7 +228,8 @@ test.describe('L12 e L14: anexos', () => {
       const { botao } = await abrir(page);
       const parado = await botao('um.pdf').innerText();
       const parte = await prenderArquivo(page, padrao);
-      await botao('um.pdf').click();
+      if (nome === 'o leitor') await botao('um.pdf').click();
+      else await tocarEReceberLeitor(page, botao('um.pdf'));
       if (umPedido) await expect.poll(() => parte.pedidos, 'o arquivo foi pedido, uma vez').toBe(1);
       else await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBeGreaterThan(0);
       await page.clock.fastForward(19_000);
@@ -272,7 +274,8 @@ test.describe('L12 e L14: anexos', () => {
           await expect(detalhe(page).getByTestId('erro')).toHaveText('Sem conexão');
           await expect(botao('um.pdf')).toHaveText(parado);
         };
-        await botao('um.pdf').click();
+        if (nome === 'o leitor') await botao('um.pdf').click();
+        else await tocarEReceberLeitor(page, botao('um.pdf'));
         await expect.poll(() => parte.pedidos, 'o arquivo foi pedido').toBe(1);
         await semConexao();
         if (!volta) {
@@ -314,7 +317,7 @@ test.describe('L12 e L14: anexos', () => {
       const { botao } = await abrirCom(page);
       const parado = await botao('imagem.pdf').innerText();
       const d = await prenderArquivo(page, decodificador);
-      await botao('imagem.pdf').click();
+      await tocarEReceberLeitor(page, botao('imagem.pdf'));
       await expect.poll(() => d.pedidos, 'o decodificador foi pedido').toBeGreaterThan(0);
       await page.clock.fastForward(SEM_PROGRESSO_MS + 200);
       await expect(detalhe(page).getByTestId('erro')).toHaveText('Sem conexão');

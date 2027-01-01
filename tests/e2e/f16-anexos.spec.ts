@@ -4,6 +4,7 @@ import { controleDaCsp, vigiarCsp } from './f14-apoio';
 import { ERRO_404, SEM_CONEXAO, SEM_REDE, type Resp } from './f14-tela-apoio';
 import {
   abrirDetalhe,
+  COM_LEITOR,
   comAnexos,
   corDaPagina,
   detalhe,
@@ -16,6 +17,7 @@ import {
   PNG,
   semRecarregar,
   visor,
+  visorAberto,
 } from './f16-anexos-apoio';
 import { irEVoltar } from './f16-apoio';
 import { abrirReserva, esperarParada, voltarALista } from './f16-navegar';
@@ -110,7 +112,7 @@ test.describe('C21: abrir', () => {
       ['jp2.pdf', 1],
     ] as const) {
       await botao(nome).click();
-      await expect(visor(page)).toBeVisible();
+      await visorAberto(page, nome);
       await expect(visor(page)).toContainText(nome);
       await expect(visor(page).locator('[data-testid^="pagina-pdf-"]')).toHaveCount(paginas);
       let fim = -Infinity;
@@ -204,7 +206,7 @@ test.describe('C21: abrir', () => {
         expect(m.contarEnviados(BAIXAR), 'nenhum outro pedido').toBe(enviados + 1);
         await expect(visor(page)).toHaveCount(0);
         liberar();
-        await expect(visor(page)).toBeVisible();
+        await visorAberto(page, nome);
         await expect(visor(page)).toContainText(nome);
         await page.getByTestId('fechar-visor').click();
         await voltouAoDetalhe(page, botao(nome), nome);
@@ -290,7 +292,7 @@ test.describe('C21: abrir', () => {
       ['passe.pkpass', 'Este arquivo ainda não abre no iPhone.'],
     ] as const) {
       await botao(nome).click();
-      await expect(detalhe(page).getByTestId('erro'), nome).toHaveText(texto);
+      await expect(detalhe(page).getByTestId('erro'), nome).toHaveText(texto, nome.endsWith('.pdf') ? COM_LEITOR : {});
       await expect(visor(page), nome).toHaveCount(0);
       await expect.poll(() => leitores(page), `${nome}: leitor encerrado`).toBe(0);
       // A tela continua utilizável, e a mensagem sai.
@@ -346,7 +348,7 @@ test.describe('Fechar e cancelar', () => {
     for (const nome of ['um.pdf', 'mapa.png'])
       for (const [jeito, fechar] of Object.entries(FECHAR)) {
         await botao(nome).click();
-        await expect(visor(page)).toBeVisible();
+        await visorAberto(page, nome);
         await fechar(page);
         await voltouAoDetalhe(page, botao(nome), `${nome}, ${jeito}`);
       }
@@ -438,7 +440,8 @@ test.describe('Fechar e cancelar', () => {
           });
         } else liberar = m.segurar(padrao);
         await botao('um.pdf').click();
-        await expect.poll(() => (typeof padrao === 'string' ? pedidos : m.contar(padrao))).toBe(1);
+        const prazo = parte === 'o worker do leitor' ? COM_LEITOR : {};
+        await expect.poll(() => (typeof padrao === 'string' ? pedidos : m.contar(padrao)), prazo).toBe(1);
         await expect(visor(page)).toHaveCount(0);
         // Qualquer visor ou mensagem, mesmo por um instante, fica anotado.
         await page.evaluate(() => {
@@ -592,7 +595,10 @@ test.describe('Esclarecimento 8: o leitor não carrega', () => {
         // Sem servidor.
         saude.ok = false;
         await botao('um.pdf').click();
-        await expect(detalhe(page).getByTestId('erro')).toContainText(SEM_CONEXAO);
+        await expect(detalhe(page).getByTestId('erro')).toContainText(
+          SEM_CONEXAO,
+          parte === 'worker' ? COM_LEITOR : {},
+        );
         await expect(page.getByTestId('recarregar-app')).toHaveCount(0);
         await expect(visor(page)).toHaveCount(0);
         // Com servidor.
