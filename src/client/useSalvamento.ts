@@ -2,7 +2,7 @@
 import type { RefObject } from 'react';
 import { useRef } from 'react';
 import { textos } from '../shared/textos';
-import { ErroApi, ErroRespostaPerdida, guardarSessaoNaTela, mensagemDe } from './api';
+import { ErroApi, ErroRespostaPerdida, gravacaoIncerta, guardarSessaoNaTela, mensagemDe } from './api';
 import { avisaDepoisDeSair, comecarSalvamento, guardarFalha } from './fora-da-tela';
 import { useMensagens, useTrava } from './ui';
 import { relerListas, telaSemConta } from './useReservas';
@@ -19,9 +19,9 @@ interface Onde {
   complemento?: () => string[];
 }
 
-/** O servidor pode ter gravado: a resposta se perdeu, ou o erro não veio do app (ex.: tempo limite no caminho). */
+/** O servidor pode ter gravado: a resposta se perdeu, ou não diz se valeu (o envio de anexos a recebe sem converter). */
 export const semCerteza = (e: unknown) =>
-  !(e instanceof ErroApi) || e instanceof ErroRespostaPerdida || (e.status >= 500 && e.codigo === null);
+  !(e instanceof ErroApi) || e instanceof ErroRespostaPerdida || gravacaoIncerta(e.status, e.codigo);
 
 const motivoDe = (e: unknown) =>
   e instanceof ErroApi && (e.codigo === 'reserva_mudou' || e.codigo === 'ordem_mudou')

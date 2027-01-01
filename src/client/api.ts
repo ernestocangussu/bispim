@@ -99,11 +99,27 @@ export class ErroSemConexao extends ErroApi {
   }
 }
 
-/** A escrita saiu, mas a resposta não chegou: pode ter sido gravada. */
+/** A escrita saiu, mas a resposta não chegou, ou não diz se valeu (`gravacaoIncerta`): pode ter sido gravada. */
 export class ErroRespostaPerdida extends ErroApi {
-  constructor() {
+  constructor(
+    /** O erro da resposta que chegou sem dizer se valeu. */
+    readonly resposta: ErroApi | null = null,
+  ) {
     super(textos.viagem.semResposta, 0);
   }
+}
+
+/** Numa gravação, esta resposta deixa a dúvida se valeu? O banco pode ter gravado antes de o servidor falhar (I15). */
+export const gravacaoIncerta = (status: number, codigo: string | null): boolean =>
+  status >= 500 && (codigo === null || codigo === 'erro_interno');
+
+/** Para quem trata a falha do servidor de outro jeito que a resposta perdida: o erro da resposta, se ela chegou. */
+export const erroDaResposta = (e: unknown): unknown => (e instanceof ErroRespostaPerdida && e.resposta) || e;
+
+/** Para o que se repete sem efeito novo: sem resposta, basta tentar de novo. */
+function erroSemDuvida(e: unknown): unknown {
+  const erro = erroDaResposta(e);
+  return erro instanceof ErroRespostaPerdida ? new ErroSemConexao() : erro;
 }
 
 export function mensagemDe(erro: unknown): string {
@@ -215,6 +231,12 @@ function erroDoStatus(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTel
   );
 }
 
+/** O de uma escrita: se a resposta não diz que nada foi gravado, é como se ela tivesse se perdido. */
+function erroDaEscrita(status: number, corpoErro: CorpoErro, ouvinte: SessaoNaTela | null): ErroApi {
+  const erro = erroDoStatus(status, corpoErro, ouvinte);
+  return gravacaoIncerta(erro.status, erro.codigo) ? new ErroRespostaPerdida(erro) : erro;
+}
+
 /** O corpo não chegou inteiro numa leitura: basta tentar de novo. Só o 401 já diz tudo sem ele. */
 function erroSemCorpo(resposta: Response | undefined, ouvinte: SessaoNaTela | null): ErroApi {
   return resposta?.status === 401 ? erroDoStatus(401, { erro: 'sem_sessao' }, ouvinte) : new ErroSemConexao();
@@ -263,10 +285,10 @@ async function pedir<T>(
     if (leitura) throw erroSemCorpo(veio.resposta, ouvinte);
     // Uma escrita pode ter sido gravada, a não ser que o status já diga que não.
     if (!veio.resposta || veio.resposta.ok || e instanceof PrazoVencido) throw new ErroRespostaPerdida();
-    throw erroDoStatus(veio.resposta.status, {}, ouvinte);
+    throw erroDaEscrita(veio.resposta.status, {}, ouvinte);
   }
   const { resposta, texto } = lido;
-  if (!resposta.ok) throw erroDoStatus(resposta.status, lerCorpoErro(texto), ouvinte);
+  if (!resposta.ok) throw (leitura ? erroDoStatus : erroDaEscrita)(resposta.status, lerCorpoErro(texto), ouvinte);
   if (resposta.status === 204) return undefined as T;
   try {
     return JSON.parse(texto) as T;
@@ -309,9 +331,15 @@ export async function buscarCidades(conta: string, id: string, texto: string): P
     return (await pedir<{ cidades: Cidade[] }>(conta, 'POST', `${rota(id)}/capa/cidades`, corpo, ESPERA_DA_BUSCA_MS))
       .cidades;
   } catch (e) {
-    throw e instanceof ErroRespostaPerdida ? new ErroSemConexao() : e;
+    throw erroSemDuvida(e);
   }
 }
+
+/** A tela da capa trata a falha do servidor de um jeito, e a resposta perdida de outro. */
+const daCapa = <T>(pedido: Promise<T>): Promise<T> =>
+  pedido.catch((e: unknown) => {
+    throw erroDaResposta(e);
+  });
 
 /** `dados.anterior`: a capa que a pessoa viu; se a de agora é outra, 409 `capa_mudou`. Repetir o `capaId` não muda nada. */
 export function gravarCapa(
@@ -325,11 +353,11 @@ export function gravarCapa(
   corpo.set('dados', JSON.stringify(dados));
   corpo.set('claro', imagens.claro, 'claro.webp');
   corpo.set('escuro', imagens.escuro, 'escuro.webp');
-  return pedir<{ ok: true }>(conta, 'PUT', rotaCapa(id, capaId), corpo, ESPERA_DO_ENVIO_MS);
+  return daCapa(pedir<{ ok: true }>(conta, 'PUT', rotaCapa(id, capaId), corpo, ESPERA_DO_ENVIO_MS));
 }
 
 export const tirarCapa = (conta: string, id: string, capaId: string) =>
-  pedir<void>(conta, 'DELETE', rotaCapa(id, capaId));
+  daCapa(pedir<void>(conta, 'DELETE', rotaCapa(id, capaId)));
 
 export const baixarCapa = (conta: string, id: string, capaId: string, tema: TemaDaCapa) =>
   baixar(conta, `${rotaCapa(id, capaId)}/${tema}`, ESPERA_DO_ENVIO_MS);
@@ -379,7 +407,7 @@ export async function aceitarConvite(conta: string, token: string): Promise<{ vi
   try {
     return await pedir<{ viagemId: string }>(conta, 'POST', '/api/convites/aceitar', corpoDoConvite(token));
   } catch (e) {
-    throw e instanceof ErroRespostaPerdida ? new ErroSemConexao() : e;
+    throw erroSemDuvida(e);
   }
 }
 

@@ -7,6 +7,7 @@ import {
   desfazerAcerto,
   editarGasto,
   ErroApi,
+  erroDaResposta,
   ErroRespostaPerdida,
   ErroSemConexao,
   ESPERA_DO_GASTO_MS,
@@ -468,7 +469,7 @@ export function SecaoGastos({ visivel, noComputador, nomeDaViagem, lendoViagem, 
     /** Descartada pela pessoa, sem resposta, e a releitura mostra que não gravou: não avisa nada. */
     calaSeDescartada?: boolean;
   }) {
-    const mensagemDoErro = o.mensagem ?? mensagemDe;
+    const mensagemDoErro = (e: unknown) => (o.mensagem ?? mensagemDe)(erroDaResposta(e));
     // Depois dos 10 s, a pessoa pode ter fechado a confirmação e aberto outra coisa.
     const aberta = () => alvoDe(naTela.current) === o.id;
     const sobre = (mensagem: string) => mensagemSobre(o.nome, mensagem, aberta());

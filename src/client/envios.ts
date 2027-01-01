@@ -334,12 +334,9 @@ function entrou(f: Fila, item: Item, envio: EnvioDaFila, id: string) {
 const daReserva = (f: Fila, { destino }: Item) =>
   f.itens.filter((x) => x.destino.viagemId === destino.viagemId && x.destino.reserva.id === destino.reserva.id);
 
-/** Sem resposta que valha, ou o erro que o app dá quando o banco falha, às vezes já com o anexo gravado. */
-const podeTerGravado = (e: unknown) => semCerteza(e) || (e instanceof ErroApi && e.codigo === 'erro_interno');
-
 async function tratarFalha(f: Fila, item: Item, e: unknown, envio: EnvioDaFila): Promise<void> {
   const motivo = mensagemDe(e);
-  if (podeTerGravado(e)) {
+  if (semCerteza(e)) {
     if (!f.semResposta.includes(envio)) f.semResposta.push(envio);
     // Sem o arquivo inteiro, o servidor não grava.
     const saiuInteiro = !(e instanceof ErroRespostaPerdida) || f.progresso.enviados >= f.progresso.total;
