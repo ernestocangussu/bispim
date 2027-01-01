@@ -1,0 +1,524 @@
+import type { Page } from '@playwright/test';
+import { irEVoltar } from './f16-apoio';
+import { abrirConta, esperarParada } from './f16-navegar';
+import {
+  abrirApp,
+  ANEXO,
+  API,
+  banco,
+  comCasa,
+  comInternet,
+  conteudo,
+  DE_ANA,
+  errosDoApp,
+  EU,
+  guardados,
+  guardarTudo,
+  nadaNoBanco,
+  passou,
+  proibidos,
+  SAIR,
+  semInternet,
+  verGuardados,
+  VIAGENS,
+  vigiar,
+  type Montagem,
+} from './f20-apoio';
+import { expect, test } from './helpers';
+
+// F20, PR 2: quem pode ver os guardados (C11 e C12) e a chave "Guardar neste iPhone" (C14 e C14b). O app e o service worker de
+// verdade, com a API simulada e a rede mandada por um servidor do próprio teste (f20-apoio.ts). Sessão encerrada (C13):
+// f20-consultar.spec.ts. Com passkey e servidor de verdade: f20-guardados.passkey.spec.ts.
+
+test.use({ timezoneId: 'America/Sao_Paulo' });
+test.describe.configure({ timeout: 90_000 });
+test.beforeEach(({ browserName: _ }, info) => {
+  test.skip(info.project.name === 'desktop', 'só no iPhone');
+});
+
+async function tocarEmSair(page: Page): Promise<void> {
+  await abrirConta(page);
+  await page.getByTestId('sair').click();
+}
+/** Numa página nova, sem internet: o app abre e não oferece nem mostra nada guardado. */
+async function nadaSemInternet(x: Montagem, onde: string): Promise<void> {
+  await semInternet(x);
+  const page = await abrirApp(x);
+  await expect(page.getByText('Sem conexão').first(), onde).toBeVisible();
+  // O botão viria em até 5 s.
+  await passou(5000);
+  await expect(page.getByTestId('abrir-guardados'), onde).toHaveCount(0);
+  await expect(page.locator('body'), onde).not.toContainText(DE_ANA);
+  await page.close();
+}
+/** Numa página nova, sem internet: tudo à vista de novo. */
+async function tudoSemInternet(x: Montagem, onde: string): Promise<void> {
+  await semInternet(x);
+  const page = await abrirApp(x);
+  await verGuardados(page);
+  for (const id of ['farol', 'pousada', 'voo'])
+    await expect(page.getByTestId(`guardado-reserva-${id}`), onde).toBeVisible();
+  await page.close();
+}
+
+test.describe('C11: Sair', () => {
+  test('C11: a saída normal: escondido logo após o toque, antes da resposta; depois dela, nada no banco, nem o nome da conta', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const page = await guardarTudo(x);
+      x.c.rede([SAIR, 'presa'], [/./, 'cai']);
+      await tocarEmSair(page);
+      await expect.poll(() => x.c.contar(SAIR)).toBe(1);
+      // Outra abertura do app, com a saída ainda sem resposta.
+      const outra = await abrirApp(x);
+      await expect(outra.getByText('Sem conexão').first()).toBeVisible();
+      await passou(5000);
+      await expect(outra.getByTestId('abrir-guardados')).toHaveCount(0);
+      await expect(outra.locator('body')).not.toContainText(DE_ANA);
+      await outra.close();
+      await expect(page.getByTestId('abrir-guardados')).toHaveCount(0);
+      await expect(page.getByTestId('tela-guardados')).toHaveCount(0);
+
+      x.c.rede();
+      x.c.soltar();
+      await expect(page.getByTestId('status')).toHaveText('Sem sessão');
+      await expect(page.locator('body')).not.toContainText(DE_ANA);
+      await nadaNoBanco(x.parada);
+      expect(JSON.stringify((await banco(x.parada)).dono ?? {})).not.toContain('Ana');
+      await page.close();
+      await nadaSemInternet(x, 'depois de sair');
+      expect(errosDoApp(x)).toEqual([]);
+    });
+  });
+
+  test('C11: a resposta de Sair se perde e a rede some: continua escondido, também ao reabrir; com internet, o banco é limpo', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const page = await guardarTudo(x);
+      x.c.rede([SAIR, 'perdida'], [/./, 'cai']);
+      await tocarEmSair(page);
+      await expect.poll(() => x.c.contar(SAIR)).toBe(1);
+      expect(x.m.eu, 'premissa: o servidor encerrou a sessão').toBeNull();
+      await passou(1500);
+      await expect(page.getByTestId('abrir-guardados')).toHaveCount(0);
+      await page.close();
+      await nadaSemInternet(x, 'reabrir');
+      await comInternet(x);
+      const outra = await abrirApp(x);
+      await expect(outra.getByTestId('entrar')).toBeVisible();
+      await passou(1500);
+      await expect(outra.getByTestId('abrir-guardados'), 'na entrada').toHaveCount(0);
+      await expect(outra.locator('body')).not.toContainText(DE_ANA);
+      await nadaNoBanco(x.parada);
+      await outra.close();
+      await nadaSemInternet(x, 'no fim');
+    });
+  });
+
+  for (const [nome, falha] of [
+    ['500', 500],
+    ['429', 429],
+    ['o pedido não chega ao servidor', 'cai'],
+  ] as const)
+    test(`C11: Sair falha (${nome}) e a sessão continua: tudo volta, sem baixar de novo`, async ({
+      context,
+      baseURL,
+    }) => {
+      await comCasa(context, baseURL!, async (x) => {
+        const page = await guardarTudo(x);
+        const antes = await conteudo(x.parada);
+        const de = x.c.pedidos.length;
+        x.c.rede([SAIR, falha]);
+        await tocarEmSair(page);
+        await expect.poll(() => x.c.contar(SAIR)).toBe(1);
+        await expect(page.getByTestId('erro')).toBeVisible();
+        await expect(page.getByTestId('status')).toHaveText('Conectado como Ana Exemplo');
+        await expect
+          .poll(async () => (await banco(x.parada)).dono, 'sem a marca de saída')
+          .toMatchObject({
+            conta: 'ana',
+            saida: null,
+          });
+        expect(await conteudo(x.parada)).toEqual(antes);
+        await page.close();
+        await tudoSemInternet(x, nome);
+        expect(x.c.contar(ANEXO, de)).toBe(0);
+      });
+    });
+
+  for (const [nome, falha] of [
+    ['500', 500],
+    ['429', 429],
+  ] as const)
+    test(`C11: Sair falha (${nome}) e a rede some em seguida: fica escondido; com internet e a mesma conta, tudo volta`, async ({
+      context,
+      baseURL,
+    }) => {
+      await comCasa(context, baseURL!, async (x) => {
+        const page = await guardarTudo(x);
+        const antes = await conteudo(x.parada);
+        x.c.rede([SAIR, falha], [/./, 'cai']);
+        await tocarEmSair(page);
+        await expect(page.getByTestId('erro')).toBeVisible();
+        await passou(1500);
+        await page.close();
+        await nadaSemInternet(x, 'sem saber da sessão');
+        await comInternet(x);
+        const de = x.c.pedidos.length;
+        const outra = await abrirApp(x);
+        await expect.poll(async () => (await banco(x.parada)).dono?.saida, { timeout: 15_000 }).toBeNull();
+        expect(await conteudo(x.parada)).toEqual(antes);
+        await outra.close();
+        await tudoSemInternet(x, nome);
+        expect(x.c.contar(ANEXO, de)).toBe(0);
+      });
+    });
+
+  for (const [nome, saida] of [
+    ['com a saída certa', 'boa'],
+    ['com a resposta de Sair perdida', 'perdida'],
+  ] as const)
+    test(`C11: o download a caminho durante a saída não volta a gravar, ${nome}`, async ({ context, baseURL }) => {
+      await comCasa(context, baseURL!, async (x) => {
+        x.c.rede([ANEXO, 'presa']);
+        const page = await abrirApp(x);
+        await expect.poll(() => x.c.contar(ANEXO), { timeout: 15_000 }).toBe(1);
+        x.c.rede([SAIR, saida]);
+        await tocarEmSair(page);
+        await expect.poll(() => x.c.contar(SAIR)).toBe(1);
+        // O arquivo estava pronto no servidor antes da saída: chega com a sessão de antes.
+        x.m.entrarComo(x.ana);
+        x.c.soltar();
+        x.m.entrarComo(null);
+        await expect(page.getByTestId('entrar')).toBeVisible();
+        await passou(2000);
+        await nadaNoBanco(x.parada);
+        expect(x.c.contar(ANEXO), 'nenhum outro é pedido').toBe(1);
+        await page.close();
+        await nadaSemInternet(x, nome);
+      });
+    });
+
+  test('C11: duas abas: sair numa apaga e esconde também para a outra, que estava baixando e não volta a gravar', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const sai = await abrirApp(x);
+      await expect(sai.getByTestId('titulo-viagem')).toBeVisible();
+      const baixa = await abrirApp(x);
+      await expect(baixa.getByTestId('titulo-viagem')).toBeVisible();
+      await guardados(x.parada, Object.values(x.ids));
+      await passou(1500);
+      // Um anexo novo, que a outra aba começa a baixar.
+      x.m.anexo(x.pousada, x.ana, 'voucher.pdf', Buffer.from('%PDF-1.7 inventado'));
+      x.c.rede([ANEXO, 'presa']);
+      const de = x.c.pedidos.length;
+      await baixa.getByTestId('atualizar').click();
+      await expect.poll(() => x.c.contar(ANEXO, de), { timeout: 15_000 }).toBe(1);
+
+      x.c.rede();
+      await tocarEmSair(sai);
+      await expect(sai.getByTestId('status')).toHaveText('Sem sessão');
+      await nadaNoBanco(x.parada);
+      x.m.entrarComo(x.ana);
+      x.c.soltar();
+      x.m.entrarComo(null);
+      await passou(2000);
+      await nadaNoBanco(x.parada, 'depois de chegar o arquivo da outra aba');
+      await irEVoltar(baixa, () => passou(200));
+      await baixa
+        .getByTestId('atualizar')
+        .click({ timeout: 2000 })
+        .catch(() => undefined);
+      await expect(baixa.getByTestId('entrar')).toBeVisible();
+      await expect(baixa.getByTestId('abrir-guardados')).toHaveCount(0);
+      await nadaNoBanco(x.parada, 'no fim');
+      await Promise.all([sai.close(), baixa.close()]);
+      await nadaSemInternet(x, 'duas abas');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('C12: outra conta', () => {
+  /** Ana com tudo guardado e a sessão encerrada; a entrada está aberta, e a Bia vai entrar. */
+  async function biaVaiEntrar(x: Montagem): Promise<Page> {
+    await (await guardarTudo(x)).close();
+    x.m.entrarComo(null);
+    x.c.quemEntra = () => x.bia;
+    // O vigia começa a anotar quando o servidor aceita a entrada: até ali, a tela é a de quem saiu, com os guardados da Ana.
+    await vigiar(x.ctx, DE_ANA);
+    await x.ctx.addInitScript(() => {
+      const w = window as unknown as { __proibidos: string[] };
+      const original = window.fetch;
+      window.fetch = async (...a: Parameters<typeof fetch>) => {
+        const r = await original(...a);
+        const url = a[0] instanceof Request ? a[0].url : String(a[0]);
+        // Um quadro de folga: a resposta acabou de chegar, e a tela ainda é a pintada antes dela.
+        if (url.includes('/verify-authentication') && r.ok)
+          requestAnimationFrame(() => requestAnimationFrame(() => (w.__proibidos.length = 0)));
+        return r;
+      };
+    });
+    const page = await abrirApp(x);
+    await expect(page.getByTestId('abrir-guardados')).toBeVisible();
+    expect(await proibidos(page), 'controle: o vigia vê o nome da Ana na entrada').toContain('Ana Exemplo');
+    return page;
+  }
+
+  test('C12: a Bia entra no iPhone da Ana: nunca vê nada dela, nem por um instante; no banco, só o que é da Bia', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const daBia = x.m.reserva(x.m.viagemPorId('ilha')!, x.bia, {
+        id: 'barco',
+        tipo: 'evento',
+        titulo: 'Barco da Bia',
+        inicio: { local: '2027-01-12T09:00', fuso: 'America/Sao_Paulo' },
+      });
+      const anexo = x.m.anexo(daBia, x.bia, 'barco.pdf', x.bytes.cartao).id;
+      const page = await biaVaiEntrar(x);
+      await page.getByTestId('entrar').click();
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Bia Exemplo');
+      await guardados(x.parada, [anexo]);
+      expect(await proibidos(page)).toEqual([]);
+      const b = await banco(x.parada);
+      expect(b.dono).toMatchObject({ conta: 'bia', nome: 'Bia Exemplo', saida: null });
+      expect(b.viagens.map((v) => v.id)).toEqual(['ilha']);
+      await page.close();
+      await semInternet(x);
+      const outra = await abrirApp(x);
+      await verGuardados(outra);
+      await expect(outra.getByTestId('guardado-reserva-barco')).toBeVisible();
+      await expect(outra.locator('body')).not.toContainText(DE_ANA);
+    });
+  });
+
+  /** A Bia entra, o servidor aceita, e as leituras que dizem quem ela é ficam presas. */
+  async function entraSemResposta(x: Montagem): Promise<Page> {
+    const page = await biaVaiEntrar(x);
+    x.c.rede([EU, 'presa'], [VIAGENS, 'presa']);
+    await page.getByTestId('entrar').click();
+    await expect.poll(() => x.m.eu?.id).toBe('bia');
+    await expect.poll(() => x.c.contar(EU), 'a conta foi pedida').toBeGreaterThan(0);
+    await passou(3000);
+    return page;
+  }
+
+  test('C12: a Bia entra e a conta demora a responder: enquanto isso, nada da Ana na tela', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const page = await entraSemResposta(x);
+      expect(await proibidos(page)).toEqual([]);
+      await expect(page.getByTestId('abrir-guardados')).toHaveCount(0);
+    });
+  });
+
+  test('C12: a Bia entra, a conta não responde e ela fecha o app: ao reabrir sem internet, nada da Ana; com internet, só o que é da Bia', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      await (await entraSemResposta(x)).close();
+      await nadaSemInternet(x, 'sem saber quem é');
+      await comInternet(x);
+      const outra = await abrirApp(x);
+      await expect(outra.getByTestId('titulo-viagem')).toHaveText('Ilha da Bia');
+      await expect
+        .poll(async () => (await banco(x.parada)).viagens.map((v) => v.id), { timeout: 15_000 })
+        .toEqual(['ilha']);
+      expect((await banco(x.parada)).anexos).toEqual({});
+      expect(await proibidos(outra)).toEqual([]);
+    });
+  });
+
+  test('C12: a conta já é outra quando o app abre, e quando a rede volta com os guardados da Ana abertos: some tudo', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      await (await guardarTudo(x)).close();
+      await semInternet(x);
+      const aberta = await abrirApp(x);
+      await verGuardados(aberta);
+      await expect(aberta.getByTestId('guardado-reserva-farol')).toBeVisible();
+      x.m.entrarComo(x.bia);
+      await vigiar(x.ctx, DE_ANA);
+      await comInternet(x);
+      // Outra aba abre já com a Bia: o vigia está nela desde antes de carregar.
+      const nova = await abrirApp(x);
+      await expect(nova.getByTestId('titulo-viagem')).toHaveText('Ilha da Bia');
+      expect(await proibidos(nova)).toEqual([]);
+      await expect
+        .poll(async () => (await banco(x.parada)).viagens.map((v) => v.id), { timeout: 15_000 })
+        .toEqual(['ilha']);
+      expect((await banco(x.parada)).anexos).toEqual({});
+      expect(await proibidos(nova)).toEqual([]);
+      // A aba antiga, ao voltar a ela.
+      await irEVoltar(aberta, () => passou(200));
+      await expect(aberta.locator('body')).not.toContainText(DE_ANA, { timeout: 15_000 });
+      await expect(aberta.getByTestId('tela-guardados')).toHaveCount(0);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('C14 e C14b: a chave "Guardar neste iPhone"', () => {
+  const chave = (page: Page) => page.getByTestId('chave-guardar');
+  const ligada = (page: Page) =>
+    chave(page).evaluate((e) =>
+      e instanceof HTMLInputElement ? e.checked : e.getAttribute('aria-checked') === 'true',
+    );
+  async function confirmacao(page: Page): Promise<void> {
+    await expect(page.getByTestId('confirmar')).toBeVisible();
+    await expect(page.locator('dialog[open]').last()).toContainText(/internet/i);
+    await esperarParada(page);
+  }
+  /** Desliga sem que nada seja perguntado. */
+  async function desligaSemPerguntar(page: Page): Promise<void> {
+    await chave(page).click();
+    await expect.poll(() => ligada(page)).toBe(false);
+    await expect(page.getByTestId('confirmar')).toHaveCount(0);
+  }
+
+  test('C14: ligada de início; com internet, desligar apaga tudo sem perguntar, nada é baixado até ligar de novo; ligar traz tudo de volta', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const page = await guardarTudo(x);
+      await abrirConta(page);
+      expect(await ligada(page)).toBe(true);
+      await desligaSemPerguntar(page);
+      await nadaNoBanco(x.parada);
+      await page.close();
+
+      const de = x.c.pedidos.length;
+      const outra = await abrirApp(x);
+      await expect(outra.getByTestId('titulo-viagem')).toBeVisible();
+      await passou(5000);
+      await irEVoltar(outra, () => passou(200));
+      await passou(2000);
+      expect(x.c.contar(ANEXO, de)).toBe(0);
+      await nadaNoBanco(x.parada);
+      await abrirConta(outra);
+      expect(await ligada(outra), 'continua desligada ao reabrir').toBe(false);
+      await chave(outra).click();
+      await guardados(x.parada, Object.values(x.ids), 'ao ligar de novo');
+      expect(await ligada(outra)).toBe(true);
+      expect(errosDoApp(x)).toEqual([]);
+    });
+  });
+
+  test('C14: desligar com um download a caminho: o arquivo que chega depois não é guardado', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      x.c.rede([ANEXO, 'presa']);
+      const page = await abrirApp(x);
+      await expect.poll(() => x.c.contar(ANEXO), { timeout: 15_000 }).toBe(1);
+      await abrirConta(page);
+      await desligaSemPerguntar(page);
+      x.c.rede();
+      x.c.soltar();
+      await passou(2000);
+      await nadaNoBanco(x.parada);
+      expect(x.c.contar(ANEXO)).toBe(1);
+    });
+  });
+
+  for (const [nome, cortar] of [
+    ['o iPhone sem rede', semInternet],
+    [
+      'rede no iPhone, mas a última leitura falhou',
+      async (x: Montagem, page: Page) => {
+        x.c.rede([API, 500]);
+        const de = x.c.pedidos.length;
+        await page.getByTestId('atualizar').click();
+        await expect.poll(() => x.c.contar(API, de)).toBeGreaterThan(0);
+        await expect(page.getByTestId('tela-desatualizada').or(page.getByTestId('erro')).first()).toBeVisible();
+      },
+    ],
+  ] as const)
+    test(`C14b: com ${nome}, desligar pergunta; cancelar e Esc não apagam nada, com a chave ligada; confirmar apaga tudo`, async ({
+      context,
+      baseURL,
+    }) => {
+      await comCasa(context, baseURL!, async (x) => {
+        const page = await guardarTudo(x);
+        const antes = await conteudo(x.parada);
+        await cortar(x, page);
+        await abrirConta(page);
+        for (const cancelar of [() => page.getByTestId('cancelar').click(), () => page.keyboard.press('Escape')]) {
+          await chave(page).click();
+          await confirmacao(page);
+          expect(await conteudo(x.parada), 'nada apagado antes de responder').toEqual(antes);
+          await cancelar();
+          await expect(page.getByTestId('confirmar')).toHaveCount(0);
+          await expect(page.getByTestId('sair'), 'a folha da conta continua aberta').toBeVisible();
+          await passou(500);
+          expect(await ligada(page)).toBe(true);
+          expect(await conteudo(x.parada)).toEqual(antes);
+          expect((await banco(x.parada)).desligado).toBe(false);
+        }
+        await chave(page).click();
+        await confirmacao(page);
+        await page.getByTestId('confirmar').click();
+        await expect.poll(() => ligada(page)).toBe(false);
+        await nadaNoBanco(x.parada);
+        await page.close();
+        await nadaSemInternet(x, 'depois de desligar');
+        await comInternet(x);
+        const de = x.c.pedidos.length;
+        const outra = await abrirApp(x);
+        await expect(outra.getByTestId('titulo-viagem')).toBeVisible();
+        await passou(5000);
+        expect(x.c.contar(ANEXO, de), 'nada é baixado até ligar').toBe(0);
+        await nadaNoBanco(x.parada);
+      });
+    });
+
+  test('C14b: sem internet e só com reservas guardadas, sem nenhum arquivo, também pergunta; sem nada guardado, não', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(
+      context,
+      baseURL!,
+      async (x) => {
+        const page = await abrirApp(x);
+        await expect.poll(async () => (await banco(x.parada)).viagens.length, { timeout: 15_000 }).toBe(2);
+        expect((await banco(x.parada)).anexos, 'premissa: só reservas').toEqual({});
+        await semInternet(x);
+        await abrirConta(page);
+        await chave(page).click();
+        await confirmacao(page);
+        await page.getByTestId('cancelar').click();
+        expect(await ligada(page)).toBe(true);
+        expect((await banco(x.parada)).viagens).toHaveLength(2);
+        await chave(page).click();
+        await page.getByTestId('confirmar').click();
+        await nadaNoBanco(x.parada);
+
+        // Ligada de novo, ainda sem internet: não há nada guardado, e desligar não pergunta.
+        await expect.poll(() => ligada(page)).toBe(false);
+        await chave(page).click();
+        await expect.poll(() => ligada(page)).toBe(true);
+        await desligaSemPerguntar(page);
+      },
+      ({ farol, voo }) => {
+        farol.anexos = [];
+        voo.anexos = [];
+      },
+    );
+  });
+});

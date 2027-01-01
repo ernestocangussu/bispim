@@ -3,6 +3,7 @@ import { passkeySimulado, vigiarTela, vistos } from './f14-correcoes-apoio';
 import { caminhoDo, cenaConvite, CONSULTAR } from './f14-convite-simulado';
 import { ERRO_404, SEM_REDE, simularF14, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { AGORA, CODIGO, DATAS, recuperacaoSimulada, viagensDe } from './f16-apoio';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 import { abrirConta, abrirSairDaViagem, voltarALista } from './f16-navegar';
 
@@ -162,6 +163,7 @@ test.describe('C2: quando não abre sozinha', () => {
   test('C2: a lista falha ao carregar / e volta depois → nada abre sem a pessoa pedir duas vezes, e não há laço', async ({
     page,
   }) => {
+    await semFundo(page);
     const m = await simularF14(page, (m) => void viagensDe(m, ['andamento']));
     m.regra(VIAGENS, SEM_REDE, 'resposta', 99);
     await page.goto('/');

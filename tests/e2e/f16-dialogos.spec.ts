@@ -3,6 +3,7 @@ import { CRIAR, EXCLUIR, LISTA, simularF03, type MundoF03 } from './f03-tela-apo
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { ERRO_404, SEM_REDE, viagemGet, type Resp } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada } from './f16-apoio';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 import { rolar } from './i01-apoio';
 import {
@@ -442,6 +443,7 @@ test.describe('C38: releitura ao voltar ao app', () => {
     test(`C38: ${caminho}: voltar antes de 60 s não faz pedido; depois de 60 s, a mudança de outro aparelho aparece`, async ({
       page,
     }) => {
+      await semFundo(page);
       const api = contarPedidosApi(page);
       const m = await abrir(page, caminho);
       // F12: no Roteiro, a leitura dos tempos só sai depois das outras.

@@ -16,6 +16,7 @@ import { LISTA } from './f03-tela-apoio';
 import { SEM_REDE } from './f14-tela-apoio';
 import { irEVoltar, rolagem } from './f16-apoio';
 import { esperarLeitura, esperarParada } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F19, PR 1: o cartão no Roteiro (C1, C18) e a releitura (C22b).
@@ -93,6 +94,7 @@ for (const [quando, agora] of [
   test(`C1: ${quando}, o cartão aparece na viagem vazia, com as reservas carregando e com erro nelas, e abre o checklist`, async ({
     page,
   }) => {
+    await semFundo(page);
     await page.clock.setFixedTime(new Date(agora));
     const m = await simularF19(page);
     await page.goto(ROTEIRO);

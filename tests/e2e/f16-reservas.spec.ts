@@ -6,6 +6,7 @@ import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE, VIAGENS } from './f14-tela-apoio';
 import { descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
 import { abrirConta, abrirReserva, esperarLeitura, esperarParada, irParaGrupo } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F16, PR 2a: aba Reservas do iPhone (C14, C19, C20, C22, B4) e a lista de anexos (abrir: f16-anexos.spec.ts). API simulada, nos três perfis.
@@ -294,6 +295,7 @@ test.describe('C19: filtros na tela', () => {
   test('A lista de reservas falha ao abrir → mensagem, e não "sem reservas"; atualizar traz as reservas', async ({
     page,
   }) => {
+    await semFundo(page);
     const m = await abrir(page, (m) => {
       cena(m);
       m.regra(LISTA, SEM_REDE);
@@ -607,6 +609,7 @@ test.describe('C38, C37: releitura com as telas novas', () => {
 test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas, lugares, a ordem dos dias, os tempos de transporte gravados e o checklist, uma vez cada; convites, só no Grupo', async ({
   page,
 }) => {
+  await semFundo(page);
   const pedidos: string[] = [];
   page.on('request', (r) => {
     const { pathname } = new URL(r.url());
