@@ -392,6 +392,26 @@ for (const qual of QUAIS) {
   });
 }
 
+test('D15 (D34): viagem nova sendo salva, e a pessoa volta a "Nova viagem": "Salvando…" continua até a resposta', async ({
+  page,
+}) => {
+  const { m, soltar } = await salvarPreso(page, 'nova');
+  const salvando = page.getByTestId('salvando-fora');
+  await expect(salvando, 'na própria tela, o botão mostra').toHaveCount(0);
+  await escolherViagem(page, 'v2');
+  await naViagem(page, 'Serra');
+  await expect(salvando).toBeVisible();
+  await esperarLeitura(page);
+  await page.getByTestId('nova-viagem').click();
+  await noCaminho(page, '/admin/nova');
+  await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('');
+  await expect(salvando).toBeVisible();
+  soltar();
+  await expect.poll(() => gravado(m, 'nova')).toBe(1);
+  await expect(salvando).toHaveCount(0);
+  await noCaminho(page, '/admin/nova');
+});
+
 for (const [fim, resp, texto] of [
   ['recusada', ERRO_500, /não foi criada/],
   ['sem resposta', 'perde', /Confira/],

@@ -29,7 +29,8 @@ export function NovaViagem({ conta, recarregar }: Props) {
       aviso(null);
       const sessao = guardarSessaoNaTela();
       const daqui = window.location.pathname;
-      const terminar = comecarSalvamento(() => window.location.pathname === daqui);
+      // De volta a /admin/nova, o formulário é outro; e `vivo` pode mudar só depois de a tela conferir.
+      const terminar = comecarSalvamento(() => vivo.current && window.location.pathname === daqui);
       let id: string;
       try {
         ({ id } = await criarViagem(conta, { nome, dataInicio, dataFim }));
