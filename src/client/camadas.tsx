@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { textos } from '../shared/textos';
 import { ligarFolha, type Folha } from './folha';
+import { fecharFalhas, useFalhas, useSalvandoFora } from './fora-da-tela';
 import { Icone } from './icones';
 import { segurarVoltar } from './rota';
 import { Botao, BotaoRedondo } from './ui';
@@ -23,11 +24,19 @@ interface NaTela {
   aviso: string | null;
   /** A camada aberta por último, ou null com a tela livre. */
   topo: string | null;
-  /** Registra uma camada aberta; devolve como tirá-la. */
-  empilhar: (id: string) => () => void;
+  /** A última que não é uma pergunta nem um menu: as falhas que ficam até serem fechadas não aparecem neles. */
+  topoDasFalhas: string | null;
+  /** Registra uma camada aberta; devolve como tirá-la. `breve`: uma pergunta ou um menu. */
+  empilhar: (id: string, breve?: boolean) => () => void;
 }
 
-const NaTelaContext = createContext<NaTela>({ erro: null, aviso: null, topo: null, empilhar: () => () => {} });
+const NaTelaContext = createContext<NaTela>({
+  erro: null,
+  aviso: null,
+  topo: null,
+  topoDasFalhas: null,
+  empilhar: () => () => {},
+});
 
 /** Guarda as mensagens do App e a pilha de camadas abertas. */
 export function ComCamadas({
@@ -39,31 +48,46 @@ export function ComCamadas({
   aviso: string | null;
   children: ReactNode;
 }) {
-  const [pilha, setPilha] = useState<string[]>([]);
-  const empilhar = useCallback((id: string) => {
-    setPilha((p) => [...p, id]);
-    return () => setPilha((p) => p.filter((x) => x !== id));
+  const [pilha, setPilha] = useState<{ id: string; breve: boolean }[]>([]);
+  const empilhar = useCallback((id: string, breve = false) => {
+    setPilha((p) => [...p, { id, breve }]);
+    return () => setPilha((p) => p.filter((x) => x.id !== id));
   }, []);
-  const topo = pilha.at(-1) ?? null;
-  const valor = useMemo(() => ({ erro, aviso, topo, empilhar }), [erro, aviso, topo, empilhar]);
+  const topo = pilha.at(-1)?.id ?? null;
+  const topoDasFalhas = pilha.findLast((x) => !x.breve)?.id ?? null;
+  const valor = useMemo(
+    () => ({ erro, aviso, topo, topoDasFalhas, empilhar }),
+    [erro, aviso, topo, topoDasFalhas, empilhar],
+  );
   return <NaTelaContext.Provider value={valor}>{children}</NaTelaContext.Provider>;
 }
 
 /** Há erro ou aviso na tela, ou uma camada aberta? */
 export function useTelaOcupada(): boolean {
   const { erro, aviso, topo } = useContext(NaTelaContext);
-  return erro !== null || aviso !== null || topo !== null;
+  const falhas = useFalhas();
+  return erro !== null || aviso !== null || topo !== null || falhas.length > 0;
 }
+
+/** A mensagem de erro à vista. */
+export const useErroNaTela = () => useContext(NaTelaContext).erro;
 
 /**
  * Erro e aviso. Cada camada tem o seu lugar para eles, e só o da mais alta mostra: com uma folha ou confirmação aberta,
  * a mensagem por baixo dela não seria vista. Sem `camada`, é o lugar da tela. `espera`: um aviso só desta camada, que some
- * com ela.
+ * com ela. Também mostra o que é de uma tela de que a pessoa já saiu (fora-da-tela.ts).
  */
 export function Mensagens({ camada = null, espera = null }: { camada?: string | null; espera?: string | null }) {
-  const { erro, aviso: deTodos, topo } = useContext(NaTelaContext);
-  const aviso = espera ?? deTodos;
-  if (camada !== topo || (!erro && !aviso)) return null;
+  const naTela = useContext(NaTelaContext);
+  const todasAsFalhas = useFalhas();
+  const salvandoFora = useSalvandoFora();
+  const noTopo = camada === naTela.topo;
+  const aqui = camada === naTela.topoDasFalhas;
+  const erro = noTopo ? naTela.erro : null;
+  const aviso = noTopo ? (espera ?? naTela.aviso) : null;
+  const falhas = aqui ? todasAsFalhas : [];
+  const salvando = aqui && salvandoFora;
+  if (!erro && !aviso && !salvando && falhas.length === 0) return null;
   return (
     <div className="mensagens">
       {aviso && (
@@ -75,7 +99,38 @@ export function Mensagens({ camada = null, espera = null }: { camada?: string | 
           </p>
         </div>
       )}
-      {erro && (
+      {salvando && (
+        <div className="mensagem">
+          <Icone nome="circle-alert" />
+          <p data-testid="salvando-fora" role="status">
+            {textos.envio.salvando}
+          </p>
+        </div>
+      )}
+      {falhas.length > 0 && (
+        <div className="mensagem mensagem-erro">
+          <Icone nome="circle-alert" />
+          <div data-testid="erro" className="falhas">
+            {erro && <p role="alert">{erro}</p>}
+            <div role="alert">
+              {falhas.map((f) => (
+                <p key={f}>{f}</p>
+              ))}
+            </div>
+          </div>
+          <BotaoRedondo
+            rotulo={textos.envio.fecharFalhas}
+            data-testid="fechar-falhas"
+            onClick={() => {
+              fecharFalhas();
+              document.querySelector('main')?.focus({ preventScroll: true });
+            }}
+          >
+            <Icone nome="x" />
+          </BotaoRedondo>
+        </div>
+      )}
+      {erro && falhas.length === 0 && (
         <div className="mensagem mensagem-erro">
           <Icone nome="circle-alert" />
           <p data-testid="erro" role="alert">
@@ -210,7 +265,7 @@ export function Camada({
     // O navegador poria o foco no primeiro controle (o X, quase sempre). Fica no controle que a camada escolhe ou, sem
     // escolha, nela mesma: o leitor de tela lê o título, e o Tab segue dali.
     (d.querySelector<HTMLElement>('[data-foco-inicial]') ?? d).focus();
-    const desempilhar = empilhar(id);
+    const desempilhar = empilhar(id, tipo === 'dialogo' || tipo === 'menu');
     const soltar = noEndereco
       ? null
       : segurarVoltar(() => {
@@ -225,7 +280,7 @@ export function Camada({
       // Ainda na página: é o que faz o navegador devolver o foco.
       d.close();
     };
-  }, [id, empilhar, ancora, noEndereco]);
+  }, [id, empilhar, tipo, ancora, noEndereco]);
 
   return (
     <dialog

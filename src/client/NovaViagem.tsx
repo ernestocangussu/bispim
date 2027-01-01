@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { textos } from '../shared/textos';
 import { criarViagem, ErroRespostaPerdida, guardarSessaoNaTela, mensagemDe, type ResumoViagem } from './api';
 import { FormViagem, type DadosDoForm } from './FormViagem';
+import { comecarSalvamento, guardarFalha } from './fora-da-tela';
 import { caminhoDaViagem, navegar } from './rota';
 import { useMensagens, useTrava } from './ui';
 import { telaSemConta } from './useReservas';
@@ -27,6 +28,9 @@ export function NovaViagem({ conta, recarregar }: Props) {
       erro(null);
       aviso(null);
       const sessao = guardarSessaoNaTela();
+      const daqui = window.location.pathname;
+      // De volta a /admin/nova, o formulário é outro; e `vivo` pode mudar só depois de a tela conferir.
+      const terminar = comecarSalvamento(() => vivo.current && window.location.pathname === daqui);
       let id: string;
       try {
         ({ id } = await criarViagem(conta, { nome, dataInicio, dataFim }));
@@ -38,12 +42,15 @@ export function NovaViagem({ conta, recarregar }: Props) {
         } else if (vivo.current) {
           erro(mensagemDe(e));
         }
-        // Saiu antes da resposta: a falha aparece na tela em que a pessoa estiver. Outra conta não a recebe.
+        // Saiu antes da resposta: a falha fica à vista, em qualquer tela, até ser fechada. Outra conta não a recebe.
         if (!vivo.current && !telaSemConta(e) && sessao.vale()) {
           const { confiraSeCriou, naoCriou } = textos.formViagem;
-          erro(semCerteza(e) ? confiraSeCriou(nome) : naoCriou(nome, mensagemDe(e)));
+          const falha = semCerteza(e) ? confiraSeCriou(nome) : naoCriou(nome, mensagemDe(e));
+          guardarFalha(falha, () => falha);
         }
         return;
+      } finally {
+        terminar();
       }
       gravou();
       // A lista ganha a viagem mesmo que a pessoa já esteja em outra tela.

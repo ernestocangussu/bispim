@@ -10,17 +10,14 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { Periodo } from '../shared/datas-da-viagem';
-import { ARQUIVO_MAX_BYTES, nomeDeArquivoValido, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import {
   apagarAnexo,
   baixarAnexo,
   criarReserva,
   editarReserva,
-  enviarAnexo,
   ErroApi,
   ErroRespostaPerdida,
-  ErroSemConexao,
   excluirReserva,
   guardarSessaoNaTela,
   listarReservas,
@@ -31,11 +28,12 @@ import {
   type Membro,
   type Reserva,
 } from './api';
-import { Confirmacao } from './camadas';
+import { Confirmacao, useErroNaTela } from './camadas';
+import { enviarArquivos, ouvirFimDoEnvio, useEnvio } from './envios';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, tituloDoDia } from './horarioReserva';
 import { antesDeDescartar, temTextoNaoSalvo, type FaseDoTexto } from './guarda';
-import { DetalheNoPainel, LinhaDaReserva, PainelDaReserva, useLugarDoPainel, type Envio } from './PainelDaReserva';
+import { DetalheNoPainel, LinhaDaReserva, PainelDaReserva, useLugarDoPainel } from './PainelDaReserva';
 import { abrirReserva, abrirReservaNova, enderecoPronto, esquecerReserva, fecharReserva, useLocal } from './rota';
 import { Botao, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
@@ -64,10 +62,8 @@ type Pedido =
   | { tipo: 'versaoNova'; reservaId: string }
   | null;
 
-/** Uma ação da seção. Os arquivos que chegam durante ela não vão, e a tela diz. */
+/** Uma ação da seção. Os arquivos que chegam durante ela não vão, e a tela diz. O envio é à parte (envios.ts). */
 interface EmCurso {
-  /** O que fazer com eles enquanto ela não termina. */
-  espere: string;
   /** O que ela já disse. */
   resultado: string | null;
   /** Os que chegaram, por reserva. */
@@ -81,15 +77,6 @@ const ta = textos.reservas.anexos;
 
 // Último fuso salvo em cada viagem, por conta, enquanto a aba estiver aberta.
 const ultimosFusos = new Map<string, string>();
-
-/** O que já se sabe que o servidor recusaria, sem gastar o envio (nem uma gravação do KV). */
-function problemaDoArquivo(arquivo: File): string | null {
-  if (!nomeDeArquivoValido(arquivo.name)) return textos.errosApi.nome_de_arquivo_invalido;
-  if (!tipoDoArquivo(arquivo.name)) return textos.errosApi.tipo_de_arquivo;
-  if (arquivo.size === 0) return textos.errosApi.arquivo_vazio;
-  if (arquivo.size > ARQUIVO_MAX_BYTES) return textos.errosApi.arquivo_grande;
-  return null;
-}
 
 /** Salva o arquivo baixado com o nome original. */
 function salvarArquivo(conteudo: Blob, nome: string) {
@@ -164,9 +151,10 @@ export function Reservas(props: Props) {
   const comPainel = lista !== null && (modo !== null || detalhe !== undefined);
   useLugarDoPainel(raiz, visivel && comPainel, aberta);
   // O que vale agora, para o que termina depois de uma espera.
-  const agora = useRef({ visivel, modo, aberta });
+  const erroNaTela = useErroNaTela();
+  const agora = useRef({ visivel, modo, aberta, erroNaTela });
   useLayoutEffect(() => {
-    agora.current = { visivel, modo, aberta };
+    agora.current = { visivel, modo, aberta, erroNaTela };
   });
   const pedirFoco = useFoco(raiz);
   // Para onde vai o foco quando a ação em curso terminar. Pedido no fim (e não no meio) da ação: um pedido feito
@@ -200,24 +188,11 @@ export function Reservas(props: Props) {
   const fase = useRef<FaseDoTexto>('aberto');
   const [salvando, setSalvando] = useState(false);
   const [pedido, setPedido] = useState<Pedido>(null);
-  const [envio, setEnvio] = useState<Envio | null>(null);
+  const envio = useEnvio();
   const [alvoDoArraste, setAlvoDoArraste] = useState<string | null>(null);
   // Downloads seguidos com 503 anexo_indisponivel, por anexo (Desenho, 3).
   const tentativas = useRef(new Map<string, number>());
   const abridor = useRef<string | null>(null);
-
-  // Um arquivo solto fora de uma reserva não pode fazer o navegador abri-lo no lugar do app.
-  useEffect(() => {
-    const segurar = (e: globalThis.DragEvent) => {
-      if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault();
-    };
-    window.addEventListener('dragover', segurar);
-    window.addEventListener('drop', segurar);
-    return () => {
-      window.removeEventListener('dragover', segurar);
-      window.removeEventListener('drop', segurar);
-    };
-  }, []);
 
   // ---- Painel e endereço ----
 
@@ -312,15 +287,15 @@ export function Reservas(props: Props) {
   function dizer(tipo: 'erro' | 'aviso', mensagem: string | null) {
     const atual = emCurso.current;
     if (atual) atual.resultado = mensagem;
-    if (atual && mensagem !== null && atual.lotes.size > 0) mostrarJuntos(atual.espere);
+    if (atual && mensagem !== null && atual.lotes.size > 0) mostrarJuntos(ta.espereTerminar);
     else mensagens[tipo](mensagem);
   }
   const erro = (mensagem: string | null) => dizer('erro', mensagem);
   const aviso = (mensagem: string | null) => dizer('aviso', mensagem);
 
   /** Toda ação da seção passa por aqui. No fim, diz de novo os arquivos que não foram. */
-  function rodar(acao: () => Promise<void>, espere: string = ta.espereTerminar): Promise<void> {
-    const esta: EmCurso = { espere, resultado: null, lotes: new Map(), excluida: null };
+  function rodar(acao: () => Promise<void>): Promise<void> {
+    const esta: EmCurso = { resultado: null, lotes: new Map(), excluida: null };
     return rodarNaTrava(async () => {
       const sessao = guardarSessaoNaTela();
       emCurso.current = esta;
@@ -354,13 +329,18 @@ export function Reservas(props: Props) {
     noCampo?: RecusarNoCampo,
     oQue?: string,
   ): Promise<boolean> {
+    const sessao = guardarSessaoNaTela();
     try {
       await gravar(acao, oQue);
       return true;
     } catch (e) {
       // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela. Sem repetir nada.
-      if (!vivo.current || telaSemConta(e)) return false;
+      if (telaSemConta(e)) return false;
       const mudouAntes = e instanceof ErroApi && e.codigo === 'reserva_mudou';
+      if (!vivo.current) {
+        if (mudouAntes && oQue !== undefined && sessao.vale()) await conferirDeFora(conferir, oQue);
+        return false;
+      }
       if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404) || mudouAntes) {
         let lida: Reserva[];
         try {
@@ -375,6 +355,8 @@ export function Reservas(props: Props) {
             setDesatualizada(true);
             marcarConflito();
             erro(mensagemDe(e));
+            // A quem já está noutra seção: um envio de antes pode ter gravado isto mesmo.
+            if (oQue !== undefined) seSair(oQue);
             return false;
           }
           if (e instanceof ErroRespostaPerdida) {
@@ -426,6 +408,18 @@ export function Reservas(props: Props) {
         await reler();
       } else erro(mensagemDe(e));
       return false;
+    }
+  }
+
+  /**
+   * 409 `reserva_mudou` a quem já saiu da viagem. Pode ser o reenvio de uma edição já gravada (P379): se a lista a mostra,
+   * nada é dito; sem a lista, o aviso pede para conferir.
+   */
+  async function conferirDeFora(conferir: ((l: Reserva[]) => boolean) | null, oQue: string) {
+    try {
+      if (conferir?.(await listarReservas(conta, viagemId))) seSair(null);
+    } catch (e) {
+      if (!telaSemConta(e) && !(e instanceof ErroApi && e.status === 404)) seSair(oQue);
     }
   }
 
@@ -672,114 +666,31 @@ export function Reservas(props: Props) {
 
   // ---- Anexos ----
 
-  /**
-   * Envia os arquivos um por vez, com a barra de progresso. Os recusados aqui nem saem do computador. Se a pessoa sai, o
-   * envio continua.
-   */
-  function anexar(r: Reserva, arquivos: File[]) {
-    void rodar(async () => {
-      erro(null);
-      aviso(null);
-      const erros: string[] = [];
-      const comNome = (nome: string, mensagem: string) =>
-        arquivos.length > 1 ? ta.doArquivo(nome, mensagem) : mensagem;
-      const entraram = new Set<File>();
-      let parar = false;
-      let semCerteza = false;
-      for (let i = 0; i < arquivos.length && !parar; i++) {
-        const arquivo = arquivos[i]!;
-        const problema = problemaDoArquivo(arquivo);
-        if (problema) {
-          erros.push(comNome(arquivo.name, problema));
-          continue;
+  // Com uma ação em curso ou um erro à vista, a lista já mostra os arquivos: o aviso apagaria a mensagem deles.
+  useEffect(
+    () =>
+      ouvirFimDoEnvio((id, entraram) => {
+        const { visivel, erroNaTela } = agora.current;
+        if (id === viagemId && visivel && !emCurso.current && erroNaTela === null) {
+          mensagens.aviso(ta.enviados(entraram));
         }
-        const antes = new Set(lista?.find((x) => x.id === r.id)?.anexos.map((a) => a.id));
-        setEnvio({
-          reservaId: r.id,
-          nome: arquivo.name,
-          i: i + 1,
-          n: arquivos.length,
-          enviados: 0,
-          total: arquivo.size,
-        });
-        try {
-          await gravar(() =>
-            enviarAnexo(conta, viagemId, r.id, arquivo, (feitos, total) => {
-              if (vivo.current) setEnvio((e) => e && { ...e, enviados: feitos, total });
-            }),
-          );
-          entraram.add(arquivo);
-        } catch (e) {
-          if (telaSemConta(e)) {
-            setEnvio(null);
-            return;
-          }
-          if (e instanceof ErroSemConexao) {
-            erros.push(textos.erros.semConexao);
-            parar = true;
-          } else if (e instanceof ErroRespostaPerdida) {
-            // A rede caiu no meio, ou só a resposta se perdeu: a lista diz se o arquivo entrou (Desenho, 1).
-            try {
-              const lida = await carregar();
-              const entrou = lida
-                .find((x) => x.id === r.id)
-                ?.anexos.some((a) => !antes.has(a.id) && a.nome === arquivo.name && a.tamanho === arquivo.size);
-              if (entrou) {
-                entraram.add(arquivo);
-                continue;
-              }
-              erros.push(textos.erros.semConexao);
-            } catch (e2) {
-              if (telaSemConta(e2)) {
-                setEnvio(null);
-                return;
-              }
-              if (e2 instanceof ErroApi && e2.status === 404) {
-                setEnvio(null);
-                aoPerder.current();
-                return;
-              }
-              setDesatualizada(true);
-              semCerteza = true;
-              erros.push(navigator.onLine === false ? textos.erros.semConexao : textos.viagem.semRespostaSemAtualizar);
-            }
-            parar = true;
-          } else {
-            erros.push(comNome(arquivo.name, mensagemDe(e)));
-            // Reserva que sumiu ou permissão perdida: os próximos teriam a mesma resposta.
-            if (e instanceof ErroApi && (e.status === 403 || e.status === 404)) parar = true;
-          }
-        }
-      }
-      setEnvio(null);
-      const enviados = entraram.size;
-      const faltaram = arquivos.filter((a) => !entraram.has(a)).map((a) => a.name);
-      if (faltaram.length > 0) seSair(ta.daReserva(faltaram, r.titulo), semCerteza ? null : erros.join(' '));
-      if (!vivo.current) return;
-      if (enviados > 0 || parar) {
-        const estado = await reler();
-        if (estado === 'fim') return;
-        if (estado === 'velha' && erros.length === 0) {
-          aviso(tr.gravouSemAtualizar(ta.enviados(enviados)));
-          return;
-        }
-      }
-      if (erros.length > 0) erro(erros.join(' '));
-      else if (enviados > 0) aviso(ta.enviados(enviados));
-    }, ta.espereOEnvio);
-  }
+      }),
+    [viagemId, mensagens],
+  );
 
-  /** Arquivos soltos ou escolhidos. Com uma ação em curso, não vão, e a tela diz. */
+  /** Arquivos soltos ou escolhidos: vão para o fim da fila. Com uma ação em curso, não vão, e a tela diz. */
   function receber(r: Reserva, arquivos: File[]) {
     if (arquivos.length === 0) return;
     const atual = emCurso.current;
     if (!atual) {
-      anexar(r, arquivos);
+      erro(null);
+      aviso(null);
+      enviarArquivos({ conta, viagemId, nomeDaViagem: viagem.nome, reserva: r }, arquivos);
       return;
     }
     const nomes = new Set([...(atual.lotes.get(r.id)?.nomes ?? []), ...arquivos.map((a) => a.name)]);
     atual.lotes.set(r.id, { titulo: r.titulo, nomes: [...nomes] });
-    mostrarJuntos(atual.espere);
+    mostrarJuntos(ta.espereTerminar);
   }
 
   function aoSoltar(r: Reserva, e: DragEvent<HTMLElement>) {
@@ -822,7 +733,15 @@ export function Reservas(props: Props) {
 
   /** Arrastar arquivos sobre a reserva. `onde`: na lista ou no painel, para só um dos dois se destacar. */
   function soltarEm(r: Reserva, onde: string) {
-    if (!r.podeEditar) return {};
+    if (!r.podeEditar) {
+      return {
+        onDrop: (e: DragEvent<HTMLElement>) => {
+          if (!temArquivos(e)) return;
+          e.preventDefault();
+          erro(textos.errosApi.sem_permissao);
+        },
+      };
+    }
     return {
       onDragOver: (e: DragEvent<HTMLElement>) => {
         if (!temArquivos(e)) return;

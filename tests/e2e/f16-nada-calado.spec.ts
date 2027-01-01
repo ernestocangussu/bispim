@@ -18,7 +18,7 @@ import {
 import { semPergunta } from './f16-texto-apoio';
 import { expect, test } from './helpers';
 
-// F16, PR 3a (D1, D1b, D2 e D3): o que falha ou é ignorado no /admin passa a avisar. API simulada; cada resposta fica
+// F16, PR 3a (D1b, D2 e D3; o D1 deu lugar ao D30, no PR 3e): o que falha ou é ignorado no /admin passa a avisar. API simulada; cada resposta fica
 // presa até o teste a soltar. Tudo inventado.
 
 test.use({ serviceWorkers: 'block' });
@@ -32,7 +32,7 @@ const RESERVAS = '/admin/viagens/v1/reservas';
 const erro = (page: Page) => page.getByTestId('erro');
 
 // ---------------------------------------------------------------------------------------------------------------------
-// D1 e D1b: arquivos ignorados.
+// D1b: arquivos ignorados; e D30: a fila.
 
 /** A viagem Praia, da Ana (conectada), com as reservas `hotel`, `voo` (com o anexo bilhete.pdf) e `trem`. */
 async function abrirReservas(page: Page): Promise<MundoF03> {
@@ -118,33 +118,34 @@ async function avisoNoFim(page: Page, nome: string, reserva: string) {
   await expect(erro(page)).toContainText(`da reserva ${reserva}`);
 }
 
-for (const [como, id, reserva] of [
-  ['soltar', 'hotel', 'Hotel'],
-  ['escolher', 'voo', 'Voo'],
+// D30 (PR 3e) no lugar do D1: o arquivo que chega durante um envio entra na fila. A ordem entre viagens está em f16-envio.spec.ts.
+for (const [como, id] of [
+  ['soltar', 'hotel'],
+  ['escolher', 'voo'],
 ] as const)
-  test(`D1: ${como} outro arquivo ${id === 'hotel' ? 'na mesma reserva' : 'em outra reserva'} com um envio em curso: avisa que não foi enviado; o envio termina normal, e o aviso continua`, async ({
+  test(`D30: ${como} outro arquivo ${id === 'hotel' ? 'na mesma reserva' : 'em outra reserva'} com um envio em curso: entra na fila, sem aviso; o envio em curso não muda, e os dois são enviados`, async ({
     page,
   }) => {
     const m = await abrirReservas(page);
     const soltar = await enviarPreso(page, m, 'um.pdf');
     await (como === 'soltar' ? soltarEm : escolherEm)(page, id, 'dois.pdf');
-    await avisoDurante(page, 'dois.pdf', reserva);
-    await expect(erro(page)).not.toContainText('um.pdf');
+    await expect(page.getByTestId('envio-em-curso')).toContainText('2');
+    await expect(erro(page)).toHaveCount(0);
     await expect(page.getByTestId('progresso-envio'), 'o envio em curso não muda').toBeVisible();
+    expect(await m.contarEnviadosDepois(ENVIAR), 'o segundo espera o primeiro').toBe(1);
     soltar();
-    await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['um.pdf']);
-    await expect(page.getByTestId('progresso-envio')).toHaveCount(0);
-    await avisoNoFim(page, 'dois.pdf', reserva);
-    await expect(await abrirReserva(page, 'hotel')).toContainText('um.pdf');
-    expect(await m.contarEnviadosDepois(ENVIAR), 'o ignorado não sai sozinho').toBe(1);
-    expect(nomesDe(m, 'voo')).toEqual(['bilhete.pdf']);
-    // Terminado o envio, anexar de novo funciona.
-    await soltarEm(page, id, 'dois.pdf');
+    await expect.poll(() => nomesDe(m, 'hotel')).toContain('um.pdf');
     await expect.poll(() => nomesDe(m, id)).toContain('dois.pdf');
+    await expect(page.getByTestId('progresso-envio')).toHaveCount(0);
+    await esperarLeitura(page);
+    await expect(await abrirReserva(page, 'hotel')).toContainText('um.pdf');
+    expect(await m.contarEnviadosDepois(ENVIAR), 'cada um uma vez').toBe(2);
+    expect(nomesDe(m, 'hotel')).toEqual(id === 'hotel' ? ['um.pdf', 'dois.pdf'] : ['um.pdf']);
+    expect(nomesDe(m, 'voo')).toEqual(id === 'voo' ? ['bilhete.pdf', 'dois.pdf'] : ['bilhete.pdf']);
     await expect(erro(page)).toHaveCount(0);
   });
 
-test('D1: vários ignorados, em duas reservas, com dois arquivos em envio e o primeiro falhando: a falha e todos os ignorados ficam à vista; o segundo é enviado', async ({
+test('D30, D33: vários arquivos soltos, em duas reservas, com dois em envio e o primeiro falhando: a falha fica à vista com o nome, e todos os outros são enviados', async ({
   page,
 }) => {
   const m = await abrirReservas(page);
@@ -152,31 +153,35 @@ test('D1: vários ignorados, em duas reservas, com dois arquivos em envio e o pr
   const soltar = await enviarPreso(page, m, 'um.pdf', 'dois.pdf');
   await soltarEm(page, 'hotel', 'a.pdf', 'b.pdf');
   await soltarEm(page, 'voo', 'c.pdf');
-  for (const [nome, reserva] of [
-    ['a.pdf', 'Hotel'],
-    ['b.pdf', 'Hotel'],
-    ['c.pdf', 'Voo'],
-  ] as const)
-    await avisoDurante(page, nome, reserva);
+  await expect(erro(page)).toHaveCount(0);
   soltar();
-  await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['dois.pdf']);
-  await avisoNoFim(page, 'c.pdf', 'Voo');
-  await expect(erro(page)).toContainText(/a\.pdf.*b\.pdf.*da reserva Hotel/);
+  await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['dois.pdf', 'a.pdf', 'b.pdf']);
+  await expect.poll(() => nomesDe(m, 'voo')).toEqual(['bilhete.pdf', 'c.pdf']);
+  await esperarLeitura(page);
+  await expect(erro(page)).toHaveCount(1);
+  await expect(erro(page)).toBeVisible();
+  await expect(erro(page)).toContainText('um.pdf, da reserva Hotel');
   await expect(erro(page)).toContainText('Não deu para guardar o arquivo agora. Tente mais tarde.');
-  expect(await m.contarEnviadosDepois(ENVIAR)).toBe(2);
+  await expect(erro(page)).not.toContainText(/dois\.pdf|a\.pdf|b\.pdf|c\.pdf/);
+  expect(await m.contarEnviadosDepois(ENVIAR)).toBe(5);
 });
 
-test('D1: o único envio falha depois do aviso: a falha e o aviso ficam os dois à vista', async ({ page }) => {
+test('D30, D33: o envio em curso falha com outro na fila: a falha fica à vista, e o da fila é enviado', async ({
+  page,
+}) => {
   const m = await abrirReservas(page);
   m.regra(ENVIAR, { status: 503, json: { erro: 'falha_ao_guardar' } });
   const soltar = await enviarPreso(page, m, 'um.pdf');
   await soltarEm(page, 'voo', 'dois.pdf');
-  await avisoDurante(page, 'dois.pdf', 'Voo');
+  await expect(erro(page)).toHaveCount(0);
   soltar();
-  await avisoNoFim(page, 'dois.pdf', 'Voo');
+  await expect.poll(() => nomesDe(m, 'voo')).toEqual(['bilhete.pdf', 'dois.pdf']);
+  await esperarLeitura(page);
+  await expect(erro(page)).toHaveCount(1);
+  await expect(erro(page)).toContainText('um.pdf');
   await expect(erro(page)).toContainText('Não deu para guardar o arquivo agora. Tente mais tarde.');
+  await expect(erro(page)).not.toContainText('dois.pdf');
   expect(nomesDe(m, 'hotel')).toEqual([]);
-  expect(nomesDe(m, 'voo')).toEqual(['bilhete.pdf']);
 });
 
 /**
@@ -498,6 +503,23 @@ test.describe('D2 no computador', () => {
     await reabrirORoteiro(page);
     await naOrdem(page, D(8), NOVA);
     await semAviso(page);
+  });
+
+  test('D34 (P638): duas mudanças na fila, a resposta da primeira se perde, mas gravou, com a pessoa em Lugares: "Salvando…" some quando a segunda termina', async ({
+    page,
+  }) => {
+    const { m } = await abrirRoteiro(page);
+    await vigiarTela(page);
+    m.perder(GRAVAR_ORDEM);
+    const soltar = await moverDuasVezes(page, m, D(8));
+    await page.getByTestId('aba-lugares').click();
+    await expect(page).toHaveURL(/\/lugares$/);
+    await expect(page.getByTestId('salvando-fora')).toBeVisible();
+    soltar();
+    await expect.poll(() => m.ordens.v1?.[D(8)]?.itens.join(' '), 'as duas gravadas').toBe(NOVA);
+    await expect(page.getByTestId('salvando-fora')).toHaveCount(0);
+    await semAviso(page);
+    await expect(page.getByTestId('salvando-fora'), 'e não volta').toHaveCount(0);
   });
 
   // Sem sair da viagem: só outra seção dela.

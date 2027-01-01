@@ -37,6 +37,33 @@ export const textos = {
     descartar: 'Descartar',
     continuar: 'Continuar editando',
   },
+  /** O que continua fora da tela em que começou: a fila de anexos e o salvamento (F16, PR 3e). */
+  envio: {
+    titulo: 'Envio de arquivos',
+    enviando: (nome: string) => `Enviando ${nome}`,
+    cancelando: 'Cancelando o envio…',
+    faltam: (n: number) => (n === 1 ? 'Falta só este arquivo.' : `Faltam ${n} arquivos, com este.`),
+    cancelar: 'Cancelar envio',
+    naoSalvo: (n: number, quais: string, viagem: string, motivo: string) =>
+      `${n === 1 ? 'Não foi salvo' : 'Não foram salvos'}: ${quais}, na viagem ${viagem}. ${motivo}`,
+    naoEnviado: (n: number, quais: string, viagem: string) =>
+      `${n === 1 ? 'Não foi enviado' : 'Não foram enviados'}: ${quais}, na viagem ${viagem}. O envio foi cancelado.`,
+    /** O arquivo estava em dúvida, e a lista mostra um que pode ser ele ou outro. */
+    jaHaIgual: (quais: string, viagem: string) =>
+      `Confira: ${quais}, na viagem ${viagem}. Já há um arquivo com o mesmo nome e tamanho. Se não for o mesmo, anexe de novo.`,
+    fecharFalhas: 'Fechar as falhas',
+    solteNaReserva: 'Solte o arquivo em cima de uma reserva.',
+    salvando: 'Salvando…',
+    sairDaConta: 'Sair da conta?',
+    aoSair: (n: number) =>
+      n === 0
+        ? 'O envio dos arquivos terminou.'
+        : n === 1
+          ? 'Falta 1 arquivo. Se você sair, ele não será enviado.'
+          : `Faltam ${n} arquivos. Se você sair, eles não serão enviados.`,
+    continuarAqui: 'Continuar aqui',
+    sairMesmoAssim: 'Sair mesmo assim',
+  },
   conta: {
     titulo: 'Sua conta',
     abrirSemCodigo: 'Sua conta. Falta guardar um código de recuperação.',
@@ -660,10 +687,8 @@ export const textos = {
       enviando: (nome: string, i: number, n: number) =>
         n > 1 ? `Enviando ${nome} (${i} de ${n})` : `Enviando ${nome}`,
       enviados: (n: number) => (n === 1 ? 'Arquivo anexado.' : `${n} arquivos anexados.`),
-      doArquivo: (nome: string, mensagem: string) => `${nome}: ${mensagem}`,
-      // Arquivos soltos ou escolhidos com outro envio, ou outra ação das reservas, em curso.
+      // Arquivos soltos ou escolhidos com uma ação das reservas em curso.
       naoEnviados: (n: number, quais: string) => `${n === 1 ? 'Não foi enviado' : 'Não foram enviados'}: ${quais}.`,
-      espereOEnvio: 'Espere o envio atual terminar e anexe de novo.',
       espereTerminar: 'Espere terminar e anexe de novo.',
       anexeDeNovo: 'Anexe de novo.',
       chegando: 'Arquivo ainda chegando. Tente em um minuto.',

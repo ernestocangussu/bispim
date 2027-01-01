@@ -16,6 +16,7 @@ import { ComoChegar } from './ComoChegar';
 import { DadosDoTransporte } from './DadosDoTransporte';
 import { datasDaReserva, diaCurto } from './datas';
 import { nomeNaReserva, trajetoDe } from './DetalheReserva';
+import type { Andamento } from './envios';
 import { horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { painelAoLado } from './painel';
@@ -134,16 +135,7 @@ export function PainelDaReserva({ ref, visivel, titulo, idDoTitulo, aoFechar, ch
 
 // ---- Envio ----
 
-export interface Envio {
-  reservaId: string;
-  nome: string;
-  i: number;
-  n: number;
-  enviados: number;
-  total: number;
-}
-
-function Progresso({ envio }: { envio: Envio }) {
+function Progresso({ envio }: { envio: Andamento }) {
   const rotulo = ta.enviando(envio.nome, envio.i, envio.n);
   return (
     <div role="status">
@@ -166,7 +158,7 @@ interface PropsDetalhe {
   viagem: Periodo;
   ocupado: boolean;
   /** O envio em curso, se for para esta reserva. */
-  envio: Envio | null;
+  envio: Andamento | null;
   /** Arquivos sendo arrastados por cima. */
   recebendo: boolean;
   soltar: HTMLAttributes<HTMLElement>;
@@ -313,7 +305,7 @@ interface PropsLinha {
   aberta: boolean;
   /** O formulário está sendo salvo: o painel não muda até o fim. */
   parada: boolean;
-  envio: Envio | null;
+  envio: Andamento | null;
   recebendo: boolean;
   soltar: HTMLAttributes<HTMLElement>;
   aoAbrir: () => void;

@@ -763,7 +763,7 @@ export async function servidorResponde(): Promise<boolean> {
 /**
  * Envia um arquivo por XMLHttpRequest: o `fetch` não informa o progresso do envio. O nome vai na URL, e o
  * navegador põe o Content-Length. Sem resposta (rede caiu, ou a resposta se perdeu): ErroRespostaPerdida, e a tela
- * relê a lista antes de dizer o que houve.
+ * relê a lista antes de dizer o que houve. `sinal` interrompe o envio, que termina como se a resposta tivesse se perdido.
  */
 export function enviarAnexo(
   conta: string,
@@ -771,6 +771,7 @@ export function enviarAnexo(
   reservaId: string,
   arquivo: File,
   aoProgredir: (enviados: number, total: number) => void,
+  sinal?: AbortSignal,
 ): Promise<AnexoReserva> {
   if (navigator.onLine === false) return Promise.reject(new ErroSemConexao());
   const ouvinte = sessaoNaTela;
@@ -794,6 +795,7 @@ export function enviarAnexo(
     xhr.onerror = () => falhou(new ErroRespostaPerdida());
     xhr.onabort = () => falhou(new ErroRespostaPerdida());
     xhr.ontimeout = () => falhou(new ErroRespostaPerdida());
+    sinal?.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(arquivo);
   });
 }
