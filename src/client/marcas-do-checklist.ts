@@ -92,33 +92,42 @@ export function registrarLeitor(conta: string, viagemId: string, ler: () => Prom
   };
 }
 
-// ---- Editar e excluir ----
+// ---- Criar, editar e excluir ----
 
-/** Os itens com uma edição ou exclusão a caminho, mesmo que a folha já tenha fechado. */
+/** Os itens com uma criação, edição ou exclusão a caminho, mesmo que a folha já tenha fechado. */
 const escrevendo = new Set<string>();
 
 /** Reabrir o item agora mostraria o texto de antes. */
 export const itemOcupado = (conta: string, viagemId: string, itemId: string) =>
   escrevendo.has(chaveDe(conta, viagemId, itemId));
 
-/** `escrever` diz se a pessoa saiu no meio: aí o item só fica livre com a lista aberta relida. */
+/** Lê a lista para saber como ficou o item: na tela aberta agora ou, sem nenhuma, por fora dela. */
+export type LeituraDaEscrita = () => Promise<ChecklistLido>;
+
+/**
+ * `escrever` diz se a pessoa saiu no meio: aí o item só fica livre com a lista aberta relida. Se ela já leu para conferir a
+ * escrita, essa leitura basta: com a rede presa, cada uma custa 15 s. `semTela`: como ler sem o checklist aberto.
+ */
 export async function segurarItem(
   conta: string,
   viagemId: string,
   itemId: string,
-  escrever: () => Promise<'ficou' | 'saiu'>,
+  semTela: LeituraDaEscrita,
+  escrever: (ler: LeituraDaEscrita) => Promise<'ficou' | 'saiu'>,
 ) {
   const chave = chaveDe(conta, viagemId, itemId);
   if (escrevendo.has(chave)) return;
   escrevendo.add(chave);
   avisarTelas();
+  const daTela = () => leitores.get(chaveDe(conta, viagemId));
+  let relida = false;
+  const ler = () => {
+    relida = true;
+    return (daTela() ?? semTela)();
+  };
   try {
-    if ((await escrever()) === 'saiu') {
-      // Se não der, a tela já diz que pode estar desatualizada.
-      await leitores
-        .get(chaveDe(conta, viagemId))?.()
-        .catch(() => {});
-    }
+    // Se não der, a tela já diz que pode estar desatualizada.
+    if ((await escrever(ler)) === 'saiu' && !relida) await daTela()?.().catch(() => {});
   } finally {
     escrevendo.delete(chave);
     avisarTelas();

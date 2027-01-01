@@ -29,7 +29,7 @@ import { expect, test } from './helpers';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ page: _ }, info) => {
-  test.skip(info.project.name === 'desktop', 'o checklist no computador é o PR 2');
+  test.skip(info.project.name === 'desktop', 'a tela do iPhone; a do computador está em f19-computador.spec.ts');
 });
 
 const salvarNovo = (page: Page) => page.getByTestId('salvar-novo-cada').click();
@@ -383,6 +383,41 @@ test.describe('C17: sair com texto não salvo', () => {
     expect((await vistos(page)).mensagens).toEqual([]);
   });
 
+  test('C17 (P619): item novo com a rede presa, e a pessoa sai da tela: uma releitura só, e em uns 25 s o aviso pede para conferir, com o nome do item', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date('2027-01-05T12:00:00-03:00') });
+    const m = await peloCartao(page);
+    m.segurar(CRIAR);
+    await digitarNovo(page, 'cada', 'Lanterna');
+    await page.getByTestId('salvar-novo-cada').click();
+    await expect.poll(() => m.contar(CRIAR), 'o pedido saiu').toBe(1);
+    await page.getByTestId('aba-lugares').click();
+    await noCaminho(page, '/viagens/praia/lugares');
+    await semPergunta(page);
+    await esperarLeitura(page);
+    const lidas = m.contarEnviados(LER);
+    m.segurar(LER);
+    await page.clock.fastForward(8_000);
+    expect(await m.contarEnviadosDepois(LER), 'antes do prazo da escrita, não relê').toBe(lidas);
+    await page.clock.fastForward(2_500);
+    await expect.poll(() => m.contarEnviados(LER), 'relê depois do prazo da escrita').toBe(lidas + 1);
+    await expect(erro(page), 'nada é dito antes de reler').toHaveCount(0);
+    // 10 s da escrita e 15 s de uma releitura só. Já passaram 10,5 s; com 2 s de folga, até 27 s.
+    for (let s = 0; s < 16 && (await erro(page).count()) === 0; s++) {
+      await page.clock.fastForward(1_000);
+      await page.waitForTimeout(50);
+    }
+    await expect(erro(page)).toContainText('“Lanterna”');
+    await expect(erro(page)).toContainText(/confira/i);
+    await expect(erro(page)).not.toContainText(/não foi (salvo|adicionado|criado)/i);
+    await descoberto(erro(page), 'aviso');
+    // Nenhuma segunda releitura, nem no tempo em que ela sairia.
+    await page.clock.fastForward(16_000);
+    expect(await m.contarEnviadosDepois(LER), 'uma releitura só').toBe(lidas + 1);
+    expect(m.contarEnviados(CRIAR)).toBe(1);
+  });
+
   test('C17: item novo sendo salvo, e a pessoa sai da conta: não pergunta, e a falha não aparece na entrada', async ({
     page,
   }) => {
@@ -664,13 +699,13 @@ test.describe('C17: o "···" com o pedido a caminho', () => {
     await page.clock.fastForward(2_500);
     await expect.poll(() => m.contar(LER), 'relê depois do prazo da escrita').toBeGreaterThan(lidas);
     await travado(page);
-    // Medido: 10 s da escrita, 15 s da releitura e mais 15 s de uma segunda releitura, uns 40 s ao todo. A spec não dá
-    // número; o que se confere é que ele não fica travado para sempre.
-    for (let s = 0; s < 45 && (await opcoes(page).getAttribute('aria-disabled')) === 'true'; s++) {
+    // P617: 10 s da escrita e 15 s de uma releitura só. Já passaram 10,5 s; com 2 s de folga, até 27 s.
+    for (let s = 0; s < 16 && (await opcoes(page).getAttribute('aria-disabled')) === 'true'; s++) {
       await page.clock.fastForward(1_000);
       await page.waitForTimeout(50);
     }
-    await expect(opcoes(page)).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(opcoes(page), 'livre em até uns 25 s').not.toHaveAttribute('aria-disabled', 'true');
+    expect(await m.contarEnviadosDepois(LER), 'uma releitura só').toBe(lidas + 1);
     await expect(erro(page)).toContainText(/confira/i);
     await expect(erro(page)).toContainText(/“Passaporte( válido)?”/);
     await opcoes(page).click();
@@ -689,6 +724,8 @@ test.describe('C17: o "···" com o pedido a caminho', () => {
       await page.getByTestId('excluir-item').click();
       await page.getByTestId('confirmar').click();
       await expect.poll(() => m.contar(EXCLUIR)).toBe(1);
+      // P618: o botão não promete cancelar o que já foi enviado.
+      await expect(page.getByTestId('cancelar')).toHaveText('Fechar');
       await page.getByTestId('cancelar').click();
       await expect(page.getByTestId('confirmacao')).toHaveCount(0);
       // De novo, pela folha que ficou aberta: se a pergunta voltar, confirmar também não pode enviar outro.
@@ -714,4 +751,27 @@ test.describe('C17: o "···" com o pedido a caminho', () => {
       }
       expect(m.contarEnviados(EXCLUIR)).toBe(1);
     });
+
+  test('C10 e C17 (P618): texto alterado, e a exclusão falha depois de sair da folha: não pergunta, e o aviso diz o item, o motivo e o texto que não foi salvo', async ({
+    page,
+  }) => {
+    const m = await peloCartao(page);
+    const soltar = m.segurar(EXCLUIR);
+    m.regra(EXCLUIR, E500);
+    await abrirItem(page, 'pass', NOVO);
+    await page.getByTestId('excluir-item').click();
+    await page.getByTestId('confirmar').click();
+    await expect.poll(() => m.contar(EXCLUIR)).toBe(1);
+    await page.getByTestId('cancelar').click();
+    await page.getByTestId('cancelar-item').click();
+    await expect(folha(page)).toHaveCount(0);
+    await semPergunta(page);
+    soltar();
+    await expect(erro(page)).toContainText('“Passaporte”');
+    await expect(erro(page)).toContainText('Não foi possível concluir.');
+    await expect(erro(page)).toContainText(NOVO);
+    await descoberto(erro(page), 'aviso');
+    expect(m.itemPorId('pass')!.texto).toBe('Passaporte');
+    expect(m.contarEnviados(EDITAR)).toBe(0);
+  });
 });

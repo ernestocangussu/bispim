@@ -848,6 +848,8 @@ export const textos = {
     // O que não foi salvo, no aviso a quem já saiu da tela.
     oItem: (texto: string) => `“${texto}”, no checklist`,
     aExclusao: (texto: string) => `exclusão de “${texto}”, no checklist`,
+    // Junto da falha ao excluir, se a pessoa tinha mudado o texto e já saiu da folha.
+    textoPerdido: (texto: string) => `O texto que você tinha escrito: “${texto}”.`,
     // Onde está o texto que ainda não foi salvo.
     ondeNovo: 'no item novo do checklist',
     ondeEdicao: 'no item do checklist',

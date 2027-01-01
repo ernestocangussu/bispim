@@ -1,4 +1,5 @@
-// O checklist da viagem (F19): o cartão no Roteiro do iPhone, e a tela que ele abre.
+// O checklist da viagem (F19): a tela, igual no iPhone e no computador, e o que leva a ela: o cartão no Roteiro do iPhone e a
+// linha na Visão geral do computador.
 import { useRef, useState } from 'react';
 import { ALCANCES, type Alcance } from '../shared/checklist';
 import { textos } from '../shared/textos';
@@ -10,7 +11,17 @@ import { antesDeDescartar, irPara } from './guarda';
 import { Icone } from './icones';
 import { NovoItem, PARTE_DO_NOVO } from './NovoItem';
 import { caminhoDaSecao, caminhoDaViagem, navegar, voltarSeVeioDe } from './rota';
-import { Avatar, Botao, BotaoRedondo, Link, seletorDe, useFoco, useMensagens, useTrava } from './ui';
+import {
+  Avatar,
+  Botao,
+  BotaoRedondo,
+  enterUmaVezNosBotoes,
+  Link,
+  seletorDe,
+  useFoco,
+  useMensagens,
+  useTrava,
+} from './ui';
 import type { Checklist } from './useChecklist';
 
 const t = textos.checklist;
@@ -46,6 +57,33 @@ export function CartaoDoChecklist({
           // Enquanto lê, a linha já ocupa o lugar: o Roteiro não desce quando ela chega.
           <span className="linha-sub">{itens ? resumo(itens, conta) : '\u00a0'}</span>
         )}
+      </span>
+      <Icone nome="chevron-right" />
+    </Link>
+  );
+}
+
+/**
+ * O que dizer do checklist em "A resolver"; null: nada falta. Sem a leitura, a linha diz isso: a falta dela quer dizer que está
+ * tudo pronto.
+ */
+export function checklistAResolver({ itens, velho }: Checklist, conta: string): string | null {
+  if (velho) return t.naoCarregou;
+  if (!itens) return t.carregando;
+  const { voce, grupo } = faltam(itens, conta);
+  return voce + grupo === 0 ? null : t.faltam(voce, grupo);
+}
+
+/** A linha do checklist em "A resolver". */
+export function LinhaDoChecklist({ viagemId, texto }: { viagemId: string; texto: string }) {
+  return (
+    <Link para={caminhoDaSecao(viagemId, 'checklist', true)} foco data-testid="checklist-a-resolver" className="linha">
+      <span className="ladrilho tipo-outro">
+        <Icone nome="check-circle" />
+      </span>
+      <span className="linha-texto">
+        <span className="linha-titulo">{textos.viagem.secoes.checklist}</span>{' '}
+        <span className="linha-sub">{texto}</span>
       </span>
       <Icone nome="chevron-right" />
     </Link>
@@ -160,6 +198,8 @@ function Linha({ item, conta, membros, ocupado, aoMarcar, aoAbrir }: PropsLinha)
 }
 
 interface Props {
+  /** No `/admin`: com o título da seção, que no iPhone está no alto da tela. */
+  noComputador: boolean;
   viagem: Viagem;
   conta: string;
   lendoViagem: boolean;
@@ -167,7 +207,7 @@ interface Props {
 }
 
 /** A tela do checklist. As marcas continuam fora dela (marcas-do-checklist.ts); o item novo e a edição, em useSalvamento. */
-export function SecaoChecklist({ viagem, conta, lendoViagem, checklist }: Props) {
+export function SecaoChecklist({ noComputador, viagem, conta, lendoViagem, checklist }: Props) {
   const { itens, velho, lendo, lerDeNovo, marcar } = checklist;
   const { membros } = viagem;
   const { erro, aviso } = useMensagens();
@@ -216,7 +256,9 @@ export function SecaoChecklist({ viagem, conta, lendoViagem, checklist }: Props)
       aria-label={textos.viagem.secoes.checklist}
       aria-busy={lendoViagem || lendo || undefined}
       className="pilha checklist"
+      onKeyDownCapture={noComputador ? enterUmaVezNosBotoes : undefined}
     >
+      {noComputador && <h2 className="titulo-secao">{textos.viagem.secoes.checklist}</h2>}
       {!itens ? (
         velho ? (
           <div className="pilha-curta">
@@ -273,6 +315,7 @@ export function SecaoChecklist({ viagem, conta, lendoViagem, checklist }: Props)
                     {novoEm === alcance ? (
                       <NovoItem
                         key={alcance}
+                        noComputador={noComputador}
                         alcance={alcance}
                         conta={conta}
                         viagem={viagem}
@@ -303,6 +346,7 @@ export function SecaoChecklist({ viagem, conta, lendoViagem, checklist }: Props)
       {aberto && (
         <DialogoItem
           key={aberto.id}
+          noComputador={noComputador}
           item={aberto}
           agora={itens?.find((i) => i.id === aberto.id) ?? null}
           conta={conta}
