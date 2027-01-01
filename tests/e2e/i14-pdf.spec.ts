@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { AGORA } from './f16-apoio';
 import { comAnexos, detalhe, pagina, paginaDesenhada, pareceCom, pdf, PNG, visor } from './f16-anexos-apoio';
 import { expect, test } from './helpers';
-import { prenderArquivo, SEM_PROGRESSO_MS } from './i14-apoio';
+import { prenderArquivo, SEM_PROGRESSO_MS, tocarEReceberLeitor } from './i14-apoio';
 import {
   corEm,
   estragarDesenho,
@@ -311,7 +311,7 @@ test.describe('K11: PDFs que pedem mais do leitor', () => {
     const { botao, abrir } = await abrirPdf(page, pdfComCmap());
     const parado = await botao('x.pdf').innerText();
     const c = await prenderArquivo(page, CMAPS);
-    await botao('x.pdf').click();
+    await tocarEReceberLeitor(page, botao('x.pdf'));
     await expect.poll(() => c.pedidos, 'o cMap foi pedido').toBeGreaterThan(0);
     await page.clock.fastForward(SEM_PROGRESSO_MS - 1_000);
     await page.waitForTimeout(200);

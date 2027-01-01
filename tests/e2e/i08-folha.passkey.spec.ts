@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { visor } from './f16-anexos-apoio';
+import { visor, visorAberto } from './f16-anexos-apoio';
 import { gerarNaFolha } from './f16-apoio';
 import { abrirConta, abrirMembro, esperarParada } from './f16-navegar';
 import { expect, test } from './helpers';
@@ -649,7 +649,7 @@ test.describe('C12: nada mais muda', () => {
       await montar(page);
       const alvo = await abrirReserva(page, 'r8');
       await alvo.getByRole('button', { name: `Abrir ${nome}` }).click();
-      await expect(visor(page)).toBeVisible();
+      await visorAberto(page, nome);
       await esperarParada(page);
       const t = await topo(alvo);
       const d = await Dedo.em(page);

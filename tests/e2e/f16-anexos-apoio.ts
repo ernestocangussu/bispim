@@ -150,8 +150,15 @@ export const desenho = (alvo: Locator): Promise<Desenho | null> =>
 export function pareceCom(cor: number[], esperada: readonly number[], onde: string): void {
   for (let i = 0; i < 3; i++) expect(Math.abs(cor[i]! - esperada[i]!), `${onde}: ${cor} ≈ ${esperada}`).toBeLessThan(8);
 }
-/** Espera a página `n` ficar desenhada e confere que é ela mesma, com texto. */
+/** Para o que depende de baixar o leitor de PDF, na primeira abertura: numa máquina lenta, ele passa dos 5 s padrão. */
+export const COM_LEITOR = { timeout: 20_000 };
+/** Espera o visor de `nome` abrir. O de PDF só aparece com a primeira página pronta. */
+export const visorAberto = (page: Page, nome: string) =>
+  expect(visor(page), `visor de ${nome}`).toBeVisible(nome.endsWith('.pdf') ? COM_LEITOR : {});
+
+/** Espera o PDF abrir e a página `n` ficar desenhada, e confere que é ela mesma, com texto. */
 export async function paginaDesenhada(page: Page, n: number): Promise<Desenho> {
+  await visorAberto(page, 'x.pdf');
   await expect.poll(() => desenho(pagina(page, n)), `página ${n} desenhada`).not.toBeNull();
   await expect
     .poll(async () => (await desenho(pagina(page, n)))?.texto ?? 0, `texto da página ${n}`)
