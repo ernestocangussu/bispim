@@ -34,7 +34,7 @@ it.each([
   [503, 'busca_indisponivel'],
   [503, 'link_curto_indisponivel'],
   [503, 'sem_cotacao'],
-  [507, 'sem_espaco'],
+  [507, 'espaco_esgotado'],
   // Recusa sem corpo do app: abaixo de 500 não gravou.
   [404, null],
   [429, null],

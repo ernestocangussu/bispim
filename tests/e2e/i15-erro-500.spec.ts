@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import { CRIAR, EDITAR, EXCLUIR, LISTA } from './f03-tela-apoio';
 import { abrirMarcar, abrirDevendo, perguntar } from './f05-acertos-apoio';
 import {
@@ -402,6 +402,14 @@ for (const [c, nome, falha] of [
 // ---------------------------------------------------------------------------------------------------------------------
 // C5: a pessoa sai antes da resposta.
 
+/** O que a página recebeu em cada `pedido`: o status, ou "abortado" se ela desistiu antes da resposta. */
+function recebidos(page: Page, pedido: RegExp): (number | 'abortado')[] {
+  const r: (number | 'abortado')[] = [];
+  const casa = (q: Request) => pedido.test(`${q.method()} ${new URL(q.url()).pathname}`);
+  page.on('response', (x) => void (casa(x.request()) && r.push(x.status())));
+  page.on('requestfailed', (q) => void (casa(q) && r.push('abortado')));
+  return r;
+}
 /** Sai com o pedido preso e só então o solta, com a falha. Devolve o aviso. */
 async function sairEReceber(
   page: Page,
@@ -411,6 +419,7 @@ async function sairEReceber(
   agir: () => Promise<unknown>,
   sair: () => Promise<unknown>,
 ) {
+  const chegou = recebidos(page, pedido);
   const soltar = m.segurar(pedido);
   falhar(m, pedido, falha, false);
   await agir();
@@ -419,7 +428,9 @@ async function sairEReceber(
   await esperarLeitura(page);
   await expect(page.getByTestId('erro')).toHaveCount(0);
   soltar();
-  return dito(page);
+  const texto = await dito(page);
+  expect(chegou, 'a resposta chegou à página').toEqual([FALHAS[falha]?.status]);
+  return texto;
 }
 const naIphone = (page: Page) => page.viewportSize()!.width < 900;
 const aOutraSecao = (page: Page) => (naIphone(page) ? clicar('voltar-ao-iphone') : clicar('aba-grupo'))(page);
@@ -511,26 +522,33 @@ test(`C5: gasto novo, 500 erro_interno depois de fechar a folha e sair: pede par
   const { m, g } = await abrirGastos(page, { caminho: info.project.name === 'desktop' ? `/admin${GASTOS}` : GASTOS });
   await novoGasto(page);
   await preencher(page, '20', 'Museu inventado');
+  const chegou = recebidos(page, LANCAR);
   const soltar = m.segurar(LANCAR);
   const soltarLeitura = m.segurar(LER_GASTOS);
   falhar(m, LANCAR, '500 erro_interno', false);
+  const lidas = m.contar(LER_GASTOS);
   await salvar(page).click();
   await expect.poll(() => m.contar(LANCAR)).toBe(1);
-  // Aos 10 s sem resposta, a folha deixa fechar.
-  await page.clock.fastForward(10_500);
+  // O 500 chega aos 5 s: aos 10 s, o app desistiria do pedido, e o teste seria o da resposta perdida.
+  await page.clock.fastForward(5_000);
+  soltar();
+  await expect.poll(() => m.contar(LER_GASTOS), 'a releitura chegou ao servidor').toBe(lidas + 1);
+  expect(chegou, 'o 500 chegou à página').toEqual([500]);
+  // Aos 10 s, com a releitura presa, a folha deixa fechar.
+  await page.clock.fastForward(5_500);
   await expect(page.getByText('Sem resposta. Conferindo…').filter({ visible: true })).toHaveCount(1);
   await page.getByTestId('fechar-folha').click();
   await confirmar(page);
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await page.getByTestId('aba-reservas').click();
-  soltar();
   await page.waitForTimeout(300);
   await expect(page.getByTestId('erro'), 'ainda não se sabe').toHaveCount(0);
   soltarLeitura();
   const texto = await dito(page);
-  expect(texto).toContain('Museu inventado');
-  expect(texto).toMatch(/Confira/);
+  expect(texto).toContain('Confira se foi salvo: gasto Museu inventado, na viagem Praia.');
   expect(texto).not.toMatch(NAO_SALVO);
+  expect(texto).not.toContain('Tente de novo');
+  expect(chegou, 'um pedido só, não abortado').toEqual([500]);
   expect(g.lista).toHaveLength(0);
 });
 
