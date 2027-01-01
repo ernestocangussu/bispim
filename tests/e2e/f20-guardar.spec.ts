@@ -16,7 +16,6 @@ import {
   guardados,
   guardarTudo,
   LEITOR,
-  leitorGuardado,
   leitorInteiro,
   nadaNoBanco,
   nadaSemInternet,
@@ -576,7 +575,7 @@ test.describe('O leitor de PDF (P669 a P671)', () => {
       await expect(page.getByTestId('status')).toHaveText('Conectado como Ana Exemplo');
       x.c.rede();
       // Os pedidos presos nunca são respondidos: a tentativa antiga só acaba pelo prazo dela (uns 20 s).
-      await expect.poll(() => leitorGuardado(x.parada), { timeout: 50_000 }).toBeGreaterThan(190);
+      await leitorInteiro(x.parada, 50_000);
     });
   });
 

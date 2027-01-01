@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -257,17 +257,29 @@ export const banco = (page: Page): Promise<Banco> =>
     }
   });
 
-/** Quantos arquivos do leitor de PDF estão guardados. Mantém abertos os caches que achar (P688). */
+/** Os arquivos do leitor de PDF no build que o servidor dos testes entrega. */
+export function arquivosDoLeitor(): string[] {
+  const raiz = path.join(import.meta.dirname, '../../dist/client');
+  const arquivos = readdirSync(path.join(raiz, 'assets'), { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => `/${path.relative(raiz, path.join(f.parentPath, f.name))}`)
+    .filter((f) => LEITOR.test(`GET ${f}`))
+    .sort();
+  if (arquivos.length === 0) throw new Error('O build em dist/client não tem o leitor de PDF.');
+  return arquivos;
+}
+
+/** Os arquivos do leitor de PDF que estão guardados. Mantém abertos os caches que achar (P688). */
 export const leitorGuardado = (page: Page) =>
   page.evaluate(async () => {
-    let n = 0;
+    const saida: string[] = [];
     const w = window as unknown as { __caches?: Cache[] };
     for (const nome of (await caches.keys()).filter((n) => n.startsWith('bispim-leitor-'))) {
       const cache = await caches.open(nome);
       (w.__caches ??= []).push(cache);
-      n += (await cache.keys()).length;
+      for (const p of await cache.keys()) saida.push(new URL(p.url).pathname);
     }
-    return n;
+    return saida.sort();
   });
 
 const SP = 'America/Sao_Paulo';
@@ -458,8 +470,9 @@ export async function guardarTudo(x: Montagem, leitor = false): Promise<Page> {
   if (leitor) await leitorInteiro(x.parada);
   return page;
 }
-export const leitorInteiro = (page: Page) =>
-  expect.poll(() => leitorGuardado(page), { message: 'leitor guardado', timeout: 40_000 }).toBeGreaterThan(190);
+/** Espera todos os arquivos do leitor, e só eles: com um a menos, um PDF pode abrir sem letra ou sem imagem (P696). */
+export const leitorInteiro = (page: Page, timeout = 40_000) =>
+  expect.poll(() => leitorGuardado(page), { message: 'leitor guardado', timeout }).toEqual(arquivosDoLeitor());
 
 /** Abre a tela dos guardados pelo botão. */
 export async function verGuardados(page: Page): Promise<void> {
