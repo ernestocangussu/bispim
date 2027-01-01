@@ -9,6 +9,7 @@ import {
   type Envios,
   erro,
   faixa,
+  type Fim,
   fecharPainel,
   irA,
   irAViagem,
@@ -183,7 +184,7 @@ for (const gravou of [false, true])
     const atual = await envios.chegou('dois.pdf');
     await anexar(page, 'voo', 'quatro.pdf');
     await esperarLeitura(page);
-    if (gravou) envios.gravar(atual);
+    if (gravou) await envios.gravar(atual);
     const lidas = m.contarEnviados(LISTA);
     await cancelar(page);
     await semEnvio(page);
@@ -208,7 +209,7 @@ test('D31, D34: cancelar sem conseguir reler a lista: do arquivo em curso não s
 }) => {
   const { m, envios } = await abrir(page);
   await anexar(page, 'hotel', 'um.pdf', 'dois.pdf');
-  envios.gravar(await envios.chegou('um.pdf'));
+  await envios.gravar(await envios.chegou('um.pdf'));
   m.regra(LISTA, SEM_REDE, 'resposta', 9);
   await cancelar(page);
   await expect(faixa(page)).toHaveCount(0);
@@ -293,7 +294,7 @@ for (const quando of ['antes de cancelar', 'só depois da releitura'] as const)
     await anexar(page, 'hotel', 'um.pdf');
     const e = await envios.chegou('um.pdf');
     if (quando === 'antes de cancelar') {
-      envios.gravar(e);
+      await envios.gravar(e);
       // A pessoa cancela sem rede: o aviso pede para conferir.
       m.regra(LISTA, SEM_REDE, 'resposta', 9);
     }
@@ -301,7 +302,7 @@ for (const quando of ['antes de cancelar', 'só depois da releitura'] as const)
     await expect(erro(page)).toContainText('um.pdf');
     await semEnvio(page);
     m.religar();
-    if (quando === 'só depois da releitura') envios.gravar(e);
+    if (quando === 'só depois da releitura') await envios.gravar(e);
     await anexar(page, 'hotel', 'um.pdf');
     await page.waitForTimeout(600);
     for (const p of envios.presos()) await envios.terminar(p.nome);
@@ -355,7 +356,7 @@ test('D31: o arquivo em dúvida estava gravado, a pessoa o apaga e o anexa de no
   const e = await envios.chegou('um.pdf');
   await cancelar(page);
   await semEnvio(page);
-  envios.gravar(e);
+  await envios.gravar(e);
   await page.getByTestId('fechar-falhas').click();
   await fecharPainel(page);
   await page.getByTestId('atualizar').click();
@@ -428,7 +429,7 @@ test('D33 (P639): dois em dúvida, de mesmo nome e tamanho, e só um gravado, de
 }) => {
   const { m, envios } = await abrir(page);
   await emDuvida(page, m, envios, [A, 'rede'], [B, 'rede']);
-  envios.gravar(envios.todos[1]!);
+  await envios.gravar(envios.todos[1]!);
   await confereEDepoisEnvia(page, m, envios, A);
 });
 
@@ -480,7 +481,7 @@ for (const [segundo, relida] of [
     const { m, envios } = await abrir(page);
     await escolher(page, A);
     const e = await envios.chegou('um.pdf');
-    envios.gravar(e);
+    await envios.gravar(e);
     const lidas = m.contarEnviados(LISTA);
     if (relida === 'por Atualizar') {
       await fecharPainel(page);
@@ -519,6 +520,99 @@ test('D31, D33: com um igual em dúvida e não gravado, o segundo é gravado, a 
   await page.waitForTimeout(300);
   expect(nomesDe(m, 'hotel')).toEqual(['um.pdf']);
   await expect(page.locator('body')).not.toContainText(/Não (foi|foram) (salvo|enviado)s?:[^.]*um\.pdf/);
+});
+
+// A decisão inteira está em tests/unit/f16-envio.test.ts. Aqui, só que a tela distingue o arquivo que saiu inteiro do que saiu
+// pela metade, e o 500 do app, com a lista lida.
+const NAO = /Não foi (salvo|enviado): um\.pdf/;
+for (const [caso, fim, gravou, diz] of [
+  ['500 erro_interno, sem gravar', '500', false, 'confira'],
+  ['500 erro_interno, mas gravou', '500 que gravou', true, 'nada'],
+  ['resposta perdida com o arquivo inteiro, sem gravar', 'some', false, 'confira'],
+  ['conexão que cai com o arquivo pela metade', 'rede', false, 'não'],
+  ['cancelar com o arquivo inteiro, sem gravar', 'cancelar inteiro', false, 'confira'],
+  ['cancelar com o arquivo pela metade', 'cancelar metade', false, 'não'],
+] as [string, Fim | 'cancelar inteiro' | 'cancelar metade', boolean, 'confira' | 'nada' | 'não'][])
+  test(`D31, D33, D34: ${caso}: ${diz === 'confira' ? 'pede para conferir' : diz === 'nada' ? 'nenhum aviso' : 'diz que não foi'}`, async ({
+    page,
+  }) => {
+    const { m, envios } = await abrir(page);
+    await anexar(page, 'hotel', 'um.pdf');
+    const e = await envios.chegou('um.pdf');
+    if (fim === 'cancelar inteiro' || fim === 'cancelar metade') {
+      await envios.sair(e, fim === 'cancelar inteiro' ? 1 : 0.5);
+      await cancelar(page);
+    } else await envios.terminar('um.pdf', fim);
+    await semEnvio(page);
+    expect(nomesDe(m, 'hotel')).toEqual(gravou ? ['um.pdf'] : []);
+    if (diz === 'nada') {
+      await page.waitForTimeout(300);
+      await expect(erro(page)).toHaveCount(0);
+    } else if (diz === 'confira') {
+      await expect(erro(page)).toContainText(/Confira.*um\.pdf/);
+      await expect(erro(page)).not.toContainText(NAO);
+    } else {
+      await expect(erro(page)).toContainText(NAO);
+      await expect(erro(page)).not.toContainText(/Confira/);
+    }
+  });
+
+// Anexar de novo depois de cada aviso: nunca duplica calado. `tarde`: o servidor só grava depois do aviso.
+for (const [aviso, fim, lista, grava] of [
+  ['"Confira" com a lista que falhou, gravado', 'perde', 'falha', 'já'],
+  ['"Confira" com a lista que falhou, não gravado', 'some', 'falha', 'não'],
+  ['"Confira" de um 500, não gravado', '500', 'lê', 'não'],
+  ['"Confira" de um 500, gravado tarde', '500', 'lê', 'tarde'],
+  ['"Confira" de uma resposta perdida, gravado tarde', 'some', 'lê', 'tarde'],
+  ['"Confira" de um 502 de fora do app, gravado tarde', 'html', 'lê', 'tarde'],
+  ['"Não foi salvo" pela metade', 'rede', 'lê', 'não'],
+  ['"Não foi salvo" do app', FALHA, 'lê', 'não'],
+  ['"Não foi enviado" ao cancelar pela metade', 'cancelar metade', 'lê', 'não'],
+  ['"Confira" ao cancelar inteiro, gravado tarde', 'cancelar inteiro', 'lê', 'tarde'],
+] as [string, Fim | 'cancelar inteiro' | 'cancelar metade', 'falha' | 'lê', 'já' | 'não' | 'tarde'][])
+  test(`D31, D33: depois de ${aviso}: anexar o mesmo arquivo de novo ${grava === 'não' ? 'envia, e fica um só' : 'não envia, e diz por quê'}`, async ({
+    page,
+  }) => {
+    const { m, envios } = await abrir(page);
+    await anexar(page, 'hotel', 'um.pdf');
+    const e = await envios.chegou('um.pdf');
+    if (lista === 'falha') m.regra(LISTA, SEM_REDE, 'resposta', 99);
+    if (fim === 'cancelar inteiro' || fim === 'cancelar metade') {
+      await envios.sair(e, fim === 'cancelar inteiro' ? 1 : 0.5);
+      await cancelar(page);
+    } else await envios.terminar('um.pdf', fim);
+    await semEnvio(page);
+    await expect(erro(page)).toContainText('um.pdf');
+    m.religar();
+    if (grava === 'tarde') await envios.gravar(e);
+    await page.getByTestId('fechar-falhas').click();
+    await expect(erro(page)).toHaveCount(0);
+    await anexar(page, 'hotel', 'um.pdf');
+    if (grava === 'não') {
+      await envios.terminar('um.pdf');
+      await semEnvio(page);
+      await expect(erro(page)).toHaveCount(0);
+    } else {
+      await expect(erro(page)).toContainText(/Confira.*um\.pdf/);
+      await envios.nadaMais(1);
+    }
+    expect(nomesDe(m, 'hotel')).toEqual(['um.pdf']);
+  });
+
+test('D31, D33: a lista falha também ao anexar de novo: não envia, e continua pedindo para conferir', async ({
+  page,
+}) => {
+  const { m, envios } = await abrir(page);
+  await anexar(page, 'hotel', 'um.pdf');
+  await envios.chegou('um.pdf');
+  m.regra(LISTA, SEM_REDE, 'resposta', 99);
+  await envios.terminar('um.pdf', 'perde');
+  await expect(erro(page)).toContainText(/Confira.*um\.pdf/);
+  await page.getByTestId('fechar-falhas').click();
+  await anexar(page, 'hotel', 'um.pdf');
+  await expect(erro(page)).toContainText(/Confira.*um\.pdf/);
+  await envios.nadaMais(1);
+  expect(nomesDe(m, 'hotel')).toEqual(['um.pdf']);
 });
 
 test('D33: resposta perdida, mas gravou: a lista confirma, sem aviso, e a fila segue', async ({ page }) => {

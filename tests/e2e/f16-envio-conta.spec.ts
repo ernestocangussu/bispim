@@ -124,7 +124,7 @@ for (const [quem, nome] of [
       const { m, envios } = await abrir(page, { quem });
       await comTudo(page, envios);
       const emCurso = await envios.chegou('dois.pdf');
-      if (servidor === 'já gravou') envios.gravar(emCurso);
+      if (servidor === 'já gravou') await envios.gravar(emCurso);
       let abertosNoSair: number | null = null;
       page.on('request', (r) => {
         if (r.url().endsWith('/api/auth/sign-out')) abertosNoSair = envios.presos().length;
@@ -388,7 +388,7 @@ for (const [oque, fim] of [
       await comTudo(page, envios);
       const emCurso = envios.presos()[0]!;
       // O servidor recebeu o arquivo ainda com a sessão da Ana.
-      const gravou = fim === 'grava' ? envios.gravar(emCurso) : null;
+      const gravou = fim === 'grava' ? await envios.gravar(emCurso) : null;
       m.eu = null;
       await page.getByTestId('atualizar').click();
       await naEntrada(page);
@@ -430,7 +430,7 @@ for (const [oque, fim] of [
     const { m, envios } = await abrir(page);
     await comTudo(page, envios);
     const emCurso = envios.presos()[0]!;
-    const gravou = fim === 'grava' ? envios.gravar(emCurso) : null;
+    const gravou = fim === 'grava' ? await envios.gravar(emCurso) : null;
     await vigiarSegredos(page, 'Bia');
     m.entrarComo(m.pessoas.get('bia')!);
     if (gravou) {

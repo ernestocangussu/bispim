@@ -21,10 +21,11 @@ export const arquivo = (name: string) => ({
 });
 
 /**
- * Como um envio termina. `perde`: o servidor grava, e a resposta não chega. `rede`: o pedido não chega ao servidor. Um
- * status: recusado, sem gravar. `html`: um 502 que não veio do app.
+ * Como um envio termina. `perde`: o servidor grava, e a resposta não chega. `some`: o arquivo sai inteiro, a resposta não
+ * chega, e nada é gravado. `rede`: a conexão cai com o arquivo pela metade. Um status: recusado, sem gravar. `html`: um 502
+ * que não veio do app. `500` e `500 que gravou`: o erro interno do app, que não diz se gravou.
  */
-export type Fim = 'grava' | 'perde' | 'rede' | 'html' | Exclude<Resp, null>;
+export type Fim = 'grava' | 'perde' | 'some' | 'rede' | 'html' | '500' | '500 que gravou' | Exclude<Resp, null>;
 export interface Envio {
   nome: string;
   viagem: string;
@@ -82,8 +83,29 @@ export class Envios {
     await expect.poll(() => this.presos().map((e) => e.nome), `${nome} em envio, sozinho`).toEqual([nome]);
     return this.presos()[0]!;
   }
-  /** O servidor recebe o arquivo e decide, como o de verdade; ninguém é avisado ainda. */
-  gravar(e: Envio): Exclude<Resp, null> {
+  /**
+   * O progresso que a rede daria: com a API simulada, o navegador não o dispara antes da resposta. 1 é o arquivo inteiro.
+   * Não faz nada se o envio já acabou.
+   */
+  async sair(e: Envio, fracao: number): Promise<void> {
+    if (e.estado !== 'preso') return;
+    await this.page.evaluate(
+      ([i, fracao]) => {
+        const { __xhrs } = window as unknown as { __xhrs: { xhr: XMLHttpRequest; total: number }[] };
+        const { xhr, total } = __xhrs[i]!;
+        const avisar = (tipo: string) =>
+          xhr.upload.dispatchEvent(
+            new ProgressEvent(tipo, { lengthComputable: true, loaded: Math.floor(total * fracao), total }),
+          );
+        avisar('progress');
+        if (fracao === 1) for (const tipo of ['load', 'loadend']) avisar(tipo);
+      },
+      [this.todos.indexOf(e), fracao] as const,
+    );
+  }
+  /** O servidor recebe o arquivo inteiro e decide, como o de verdade; a resposta ainda não sai. */
+  async gravar(e: Envio): Promise<Exclude<Resp, null>> {
+    await this.sair(e, 1);
     const r = e.rota.request();
     const { pathname } = new URL(r.url());
     const resp = this.m.contaMudou(r) ?? this.m.responder('POST', pathname, null, r)!;
@@ -96,14 +118,14 @@ export class Envios {
   /** Responde ao envio preso de `nome`. */
   async terminar(nome: string, fim: Fim = 'grava'): Promise<void> {
     const e = await this.chegou(nome);
+    if (fim === 'rede') await this.sair(e, 0.5);
+    else await this.sair(e, 1);
+    const gravou = fim === 'grava' || fim === 'perde' || fim === '500 que gravou' ? await this.gravar(e) : null;
     e.estado = 'respondido';
-    if (fim === 'rede') return e.rota.abort('internetdisconnected');
+    if (fim === 'rede' || fim === 'some' || fim === 'perde') return e.rota.abort('internetdisconnected');
     if (fim === 'html') return e.rota.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
-    if (fim === 'perde') {
-      this.gravar(e);
-      return e.rota.abort('internetdisconnected');
-    }
-    const resp = fim === 'grava' ? this.gravar(e) : fim;
+    const erro500 = { status: 500, json: { erro: 'erro_interno' } };
+    const resp = fim === 'grava' ? gravou! : typeof fim === 'string' ? erro500 : fim;
     await e.rota.fulfill({ status: resp.status, json: resp.json });
   }
   /** Nenhum envio novo sai, nem depois de um tempo. */
@@ -135,6 +157,17 @@ export async function abrir(page: Page, { caminho = RESERVAS, quem = 'ana' } = {
   await recuperacaoSimulada(page, true);
   await passkeySimulado(page, m, () => m.pessoas.get(quem)!);
   const envios = await new Envios(page, m).instalar();
+  // Os envios da página, na ordem, para `sair`.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __xhrs: { xhr: XMLHttpRequest; total: number }[] };
+    w.__xhrs = [];
+    const P = XMLHttpRequest.prototype;
+    const original = Object.getOwnPropertyDescriptor(P, 'send')!.value as (c?: unknown) => void;
+    P.send = function (this: XMLHttpRequest & { __url?: string }, corpo) {
+      if (this.__url?.includes('/anexos?')) w.__xhrs.push({ xhr: this, total: corpo instanceof Blob ? corpo.size : 1 });
+      return original.call(this, corpo);
+    };
+  });
   await page.goto(caminho);
   if (caminho.endsWith('/reservas')) await expect(page.getByTestId('reserva-hotel')).toBeVisible();
   await esperarLeitura(page);
