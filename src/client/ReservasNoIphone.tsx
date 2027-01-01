@@ -3,13 +3,16 @@ import { textos } from '../shared/textos';
 import { lerOrdem, type OrdemDaViagem, type Reserva, type Viagem } from './api';
 import { DetalheReserva, nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { FILTROS, reservasPorTipo, type FiltroReservas } from './filtros';
-import { diaCurto } from './datas';
+import { diaCurto, hojeLocal } from './datas';
 import { horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { LugaresNoIphone } from './LugaresNoIphone';
 import { abrirReserva, fecharReserva, useLocal } from './rota';
 import { RoteiroNoIphone, type MemoriaDoRoteiro } from './RoteiroNoIphone';
+import { CartaoDoChecklist, SecaoChecklist } from './SecaoChecklist';
 import { Botao, seletorDe, useFoco, useTrava } from './ui';
+import { useAgora } from './useAgora';
+import { useChecklist } from './useChecklist';
 import { useLugares, useParteDaViagem, useReservas, type LeituraReservas } from './useReservas';
 import { useTempos } from './useTempos';
 
@@ -62,12 +65,14 @@ function Linha({ reserva: r }: { reserva: Reserva }) {
 
 interface Props extends LeituraReservas {
   /** A aba à vista. Em Gastos e no Grupo, nada daqui aparece, mas a lista e o que a pessoa escolheu continuam guardados. */
-  aba: 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
+  aba: 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo' | 'checklist';
   viagem: Viagem;
   /** O que é só da leitura dos lugares; o resto é igual ao das reservas. */
   leituraDosLugares: Pick<LeituraReservas, 'ref' | 'aoLer'>;
   /** Idem, da ordem de cada dia do Roteiro (F12). */
   leituraDaOrdem: Pick<LeituraReservas, 'ref' | 'aoLer'>;
+  /** Idem, do checklist (F19). */
+  leituraDoChecklist: Pick<LeituraReservas, 'ref' | 'aoLer'>;
   /** A viagem está sendo lida: a aba à vista também a mostra. */
   lendoViagem: boolean;
 }
@@ -77,7 +82,15 @@ interface Props extends LeituraReservas {
  * filtros, e Lugares. O detalhe da reserva abre pelo `?reserva=` do endereço. Só para ler: criar, editar, anexar e
  * excluir são do `/admin`.
  */
-export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, leituraDaOrdem, ...leitura }: Props) {
+export function ReservasNoIphone({
+  aba,
+  viagem,
+  lendoViagem,
+  leituraDosLugares,
+  leituraDaOrdem,
+  leituraDoChecklist,
+  ...leitura
+}: Props) {
   const raiz = useRef<HTMLElement>(null);
   const pedirFoco = useFoco(raiz);
   const { ocupado, rodar } = useTrava();
@@ -90,6 +103,9 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   // Na abertura, os lugares esperam a ordem: apareceriam no fim do dia e mudariam de posição debaixo do dedo.
   const lugaresNoRoteiro = ordem.lista || ordemVelha ? lugares.lista : null;
   const lugaresACaminho = !lugaresNoRoteiro && !lugares.falhou && lugares.lista?.length !== 0;
+  const checklist = useChecklist({ ...leitura, ...leituraDoChecklist }, viagem.nome);
+  // Até o fim do primeiro dia, logo abaixo da capa; depois, no fim, para o dia de hoje ficar no alto.
+  const checklistNoAlto = hojeLocal(useAgora()) <= viagem.dataInicio;
   const tempos = useTempos(leitura.conta, leitura.viagemId);
   const [filtro, setFiltro] = useState<FiltroReservas>('todas');
   const [anterioresAbertos, setAnterioresAbertos] = useState(false);
@@ -113,6 +129,14 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
     if (de !== null && aberta === null)
       pedirFoco([seletorDe(`abrir-reserva-${de}`), seletorDe('titulo-viagem'), 'main']);
   }, [aberta, pedirFoco]);
+
+  // Voltar do checklist tira da tela o botão que tinha o foco: ele vai ao cartão que o abre.
+  const abaAnterior = useRef(aba);
+  useEffect(() => {
+    const de = abaAnterior.current;
+    abaAnterior.current = aba;
+    if (de === 'checklist' && aba === 'roteiro') pedirFoco([seletorDe('cartao-checklist')]);
+  }, [aba, pedirFoco]);
 
   /** Só as leituras que falharam. */
   const carregarDeNovo = (reservas: boolean, osLugares: boolean) => (
@@ -148,6 +172,11 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
     ) : (
       <p className="leve">{t.carregando}</p>
     );
+
+  // Não depende das reservas: aparece também com a viagem vazia, e com elas carregando ou com erro.
+  const cartaoDoChecklist = aba === 'roteiro' && (
+    <CartaoDoChecklist viagemId={leitura.viagemId} conta={leitura.conta} checklist={checklist} />
+  );
 
   function conteudo() {
     if (aba === 'lugares') {
@@ -232,7 +261,7 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
   return (
     <>
       {/* Só a aba à vista existe na página: elas mostram as mesmas reservas e os mesmos lugares. */}
-      {aba !== 'grupo' && aba !== 'gastos' && (
+      {aba !== 'grupo' && aba !== 'gastos' && aba !== 'checklist' && (
         <section
           key={aba}
           ref={raiz}
@@ -247,8 +276,19 @@ export function ReservasNoIphone({ aba, viagem, lendoViagem, leituraDosLugares, 
           }
           className={aba === 'roteiro' ? 'roteiro' : 'pilha lista-reservas'}
         >
+          {checklistNoAlto && cartaoDoChecklist}
           {conteudo()}
+          {!checklistNoAlto && cartaoDoChecklist}
         </section>
+      )}
+      {aba === 'checklist' && (
+        <SecaoChecklist
+          noComputador={false}
+          viagem={viagem}
+          conta={leitura.conta}
+          lendoViagem={lendoViagem}
+          checklist={checklist}
+        />
       )}
       {/* Fora da seção: vale também com a aba Grupo à vista (`/grupo?reserva=`). */}
       {reserva && (

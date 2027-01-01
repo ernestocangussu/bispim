@@ -1,6 +1,7 @@
 // Chamadas à API de viagens, convites e pessoas (F14). Os erros chegam como `{"erro": codigo}`.
 import { normalizarToken } from '../shared/convite';
 import { textos } from '../shared/textos';
+import type { Alcance } from '../shared/checklist';
 import type { Cidade, DadosDaCapa, Enquadramento, TemaDaCapa } from '../shared/capa';
 import { ErroConta } from './conta';
 import { comPrazo, ESPERA_DA_LEITURA_MS, ESPERA_DO_TRECHO_MS, ESPERA_SEM_PROGRESSO_MS, PrazoVencido } from './prazo';
@@ -648,6 +649,39 @@ export const lerContasDoMembro = (conta: string, id: string, userId: string) =>
   );
 export const lerCotacao = (conta: string, id: string, dia: string) =>
   pedir<Cotacao>(conta, 'GET', `${rota(id)}/cotacao?dia=${encodeURIComponent(dia)}`, undefined, ESPERA_DO_GASTO_MS);
+
+// ---- Checklist da viagem (F19) ----
+
+export interface ItemDoChecklist {
+  id: string;
+  texto: string;
+  alcance: Alcance;
+  /** Ids dos membros ativos que marcaram. Em `grupo`, sempre vazia. */
+  marcas: string[];
+  /** Só em `grupo`. `ativo` false: a pessoa saiu da viagem, e o item continua feito. */
+  feitoPor: { id: string; nome: string; ativo: boolean } | null;
+  podeEditar: boolean;
+}
+
+/** Depois disto, vale a resposta perdida: uma rede travada não pode prender a fila das marcas nem o campo. */
+const ESPERA_DO_CHECKLIST_MS = 10_000;
+
+const rotaChecklist = (id: string) => `${rota(id)}/checklist`;
+const rotaDoItem = (id: string, itemId: string) => `${rotaChecklist(id)}/${encodeURIComponent(itemId)}`;
+
+/** Só os que a pessoa vê, na ordem em que entraram. */
+export const listarChecklist = (conta: string, id: string) => pedir<ItemDoChecklist[]>(conta, 'GET', rotaChecklist(id));
+/** Repetir o pedido com o mesmo `id` não duplica. */
+export const criarItem = (conta: string, id: string, item: Pick<ItemDoChecklist, 'id' | 'texto' | 'alcance'>) =>
+  pedir<{ id: string }>(conta, 'POST', rotaChecklist(id), item, ESPERA_DO_CHECKLIST_MS);
+/** `de`: ao desmarcar em `grupo`, quem a pessoa viu como autor; se a marca já é de outro, 409 `marca_mudou`. */
+export const marcarItem = (conta: string, id: string, itemId: string, marcada: boolean, de?: string) =>
+  pedir<{ ok: true }>(conta, 'PUT', `${rotaDoItem(id, itemId)}/marca`, { marcada, de }, ESPERA_DO_CHECKLIST_MS);
+/** `antes`: o texto que a pessoa viu; se já é outro, 409 `item_mudou`, com o de agora em `corpo.texto`. */
+export const editarItem = (conta: string, id: string, itemId: string, texto: string, antes: string) =>
+  pedir<{ ok: true }>(conta, 'PATCH', rotaDoItem(id, itemId), { texto, antes }, ESPERA_DO_CHECKLIST_MS);
+export const excluirItem = (conta: string, id: string, itemId: string) =>
+  pedir<void>(conta, 'DELETE', rotaDoItem(id, itemId), undefined, ESPERA_DO_CHECKLIST_MS);
 
 /** Link longo do link curto do botão Compartilhar do Google Maps (F08, PR 2). Não grava nada. */
 export const lerLinkLongo = (conta: string, link: string) =>

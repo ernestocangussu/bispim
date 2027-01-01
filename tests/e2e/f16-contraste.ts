@@ -28,6 +28,20 @@ async function lerItens(page: Page) {
     const fundos = (e: Element | null): string =>
       e ? `${getComputedStyle(e).backgroundColor} ${fundos(e.parentElement)}` : '';
     const desligado = (e: Element) => !!e.closest(':disabled, [aria-disabled="true"], [aria-hidden="true"]');
+    /**
+     * Recortado até não sobrar nada à vista, só para o leitor de tela. A caixa do texto continua inteira, e o que está
+     * por trás dela muda com a fonte: no Linux, o "feito por" do checklist caía sobre o círculo verde. Recorte parcial e
+     * caixa de 1 px que deixa o texto vazar continuam medidos.
+     */
+    const recortado = (e: Element | null): boolean => {
+      if (!e) return false;
+      const c = getComputedStyle(e);
+      const inset = /^inset\(([\d.]+)%\)$/.exec(c.clipPath);
+      if (inset && Number(inset[1]) >= 50) return true;
+      const r = e.getBoundingClientRect();
+      const corta = [c.overflowX, c.overflowY].every((o) => o === 'hidden' || o === 'clip');
+      return (corta && r.width <= 1 && r.height <= 1) || recortado(e.parentElement);
+    };
     const noTopo = (e: Element, x: number, y: number) => {
       const t = document.elementFromPoint(x, y);
       return (
@@ -64,7 +78,8 @@ async function lerItens(page: Page) {
     while (textos.nextNode()) {
       const n = textos.currentNode;
       const e = n.parentElement!;
-      if (!n.textContent?.trim() || desligado(e) || getComputedStyle(e).visibility === 'hidden') continue;
+      if (!n.textContent?.trim() || desligado(e) || getComputedStyle(e).visibility === 'hidden' || recortado(e))
+        continue;
       const faixa = document.createRange();
       faixa.selectNodeContents(n);
       for (const r of faixa.getClientRects())
@@ -122,8 +137,8 @@ async function fotografarFundo(page: Page): Promise<string> {
 
 /**
  * Contraste pelos pixels: lê a cor de cada texto e ícone, pinta tudo de transparente, fotografa o que está atrás (vidro,
- * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados e o que
- * outra camada cobre. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
+ * capas e camadas incluídos) e compara. Vale o ponto 10% pior do fundo. Ficam de fora os controles desligados, o que
+ * outra camada cobre e o texto recortado só para o leitor de tela. Mínimos da "Régua visual" da spec (19/12): texto 4,5:1; texto com peso 600 ou mais, ou de 24 px ou
  * mais, 3:1; ícones 3:1.
  *
  * A leitura e a foto são dois momentos: se a tela muda entre elas, a letra de um estado é comparada com o fundo do outro

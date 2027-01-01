@@ -4,18 +4,17 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
  * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
- * Visão geral; no iPhone, o Roteiro, que não tem outro endereço.
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `checklist` (F19), no iPhone, não é aba: abre pelo cartão no
+ * Roteiro.
  */
-export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
-/** As que existem no `/admin`. */
-export type SecaoDoComputador = Secao;
+export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo' | 'checklist';
 
 export type Rota =
   | { tipo: 'inicio' }
   | { tipo: 'viagem'; id: string; secao: Exclude<Secao, 'roteiro'> }
   | { tipo: 'admin' }
   | { tipo: 'admin-nova' }
-  | { tipo: 'admin-viagem'; id: string; secao: SecaoDoComputador };
+  | { tipo: 'admin-viagem'; id: string; secao: Secao };
 
 /** Onde a pessoa está, mais a mensagem que a navegação deixou para a tela nova. */
 export interface Local {
@@ -37,8 +36,8 @@ export const caminhoDaViagem = (id: string, admin: boolean) =>
 export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin: boolean) =>
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
-const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] satisfies SecaoDoComputador[];
-const ABAS: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo'] satisfies Secao[];
+const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'checklist', 'gastos', 'grupo'] satisfies Secao[];
+const NO_IPHONE: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo', 'checklist'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
 
@@ -51,7 +50,7 @@ export function interpretar(caminho: string): Rota {
   const partes = caminho.split('/').filter(Boolean);
   try {
     if (partes.length === 0) return { tipo: 'inicio' };
-    if (partes[0] === 'viagens' && (partes.length === 2 || (partes.length === 3 && ABAS.includes(partes[2]!)))) {
+    if (partes[0] === 'viagens' && (partes.length === 2 || (partes.length === 3 && NO_IPHONE.includes(partes[2]!)))) {
       return {
         tipo: 'viagem',
         id: decodeURIComponent(partes[1]!),
@@ -65,7 +64,7 @@ export function interpretar(caminho: string): Rota {
         return {
           tipo: 'admin-viagem',
           id: decodeURIComponent(partes[2]!),
-          secao: (partes[3] ?? 'geral') as SecaoDoComputador,
+          secao: (partes[3] ?? 'geral') as Secao,
         };
       }
     }
@@ -208,7 +207,11 @@ function empurrar(destino?: URL) {
 let desfazendo = false;
 let fechando = false;
 const pendentes: (() => void)[] = [];
+/** Quem só espera o endereço, sem navegar (`enderecoPronto`): não faz o app desistir de um desfazer. */
+const esperas: (() => void)[] = [];
 let prazo: number | undefined;
+/** O app desistiu de um desfazer: o endereço da tela, que não é o da entrada em que o navegador ficou. */
+let enderecoDaTela: string | null = null;
 /** Sem resposta do navegador neste tempo, o que espera segue mesmo assim. */
 const PRAZO_MS = 1000;
 
@@ -226,25 +229,49 @@ function contarPrazo() {
     // Várias voltas seguidas podem cancelar o desfazer (no Safari, com o aviso do navegador recusado): começa de novo.
     if (desfazendo && onde !== posicao && pendentes.length === 0) {
       desfazer(onde);
+      liberarEsperas();
       return;
     }
+    if (desfazendo && onde !== posicao) enderecoDaTela = enderecos.get(posicao) ?? null;
     // Parte de onde o navegador ficou, para a posição e a entrada não se desencontrarem.
     posicao = onde;
     terminarDeDesfazer();
   }, PRAZO_MS);
 }
 
+const liberarEsperas = () => esperas.splice(0).forEach((f) => f());
+
 function terminarDeDesfazer() {
   window.clearTimeout(prazo);
   desfazendo = false;
   // Um deles pode começar outro desfazer: os seguintes esperam de novo.
   while (!desfazendo && !fechando && pendentes.length > 0) pendentes.shift()!();
+  if (!desfazendo && !fechando) liberarEsperas();
 }
+
+const enderecoEmEspera = () => desfazendo || fechando || pendentes.length > 0;
 
 /** Roda `f` já ou, com um "voltar" sendo desfeito ou um detalhe fechando, quando o endereço for de novo o da tela. */
 export function comEnderecoCerto(f: () => void) {
-  if (desfazendo || fechando || pendentes.length > 0) pendentes.push(f);
+  if (enderecoEmEspera()) pendentes.push(f);
   else f();
+}
+
+/**
+ * Como `comEnderecoCerto`, para o que parte da tela (abrir ou fechar um detalhe, ir a outra seção). Se o app desistiu do
+ * desfazer, a tela ganha antes uma entrada depois daquela em que o navegador ficou: partir do endereço dele levaria a
+ * pessoa para lá, sem perguntar pelo texto (P633).
+ */
+function aPartirDaTela(f: () => void) {
+  comEnderecoCerto(() => {
+    if (enderecoDaTela !== null) {
+      empurrar(new URL(enderecoDaTela));
+      enderecoDaTela = null;
+      corrigirEndereco();
+      anotarEndereco();
+    }
+    f();
+  });
 }
 
 // ---- Detalhe da reserva (`?reserva=`) ----
@@ -270,11 +297,11 @@ function enderecoCom(reserva: string | null): string {
 
 /** Abre o detalhe na tela atual: cria uma entrada ou, com outro detalhe aberto, troca a dele. */
 export const abrirReserva = (id: string, mensagem?: MensagemDoDetalhe) =>
-  comEnderecoCerto(() => navegarJa(enderecoCom(id), { ...mensagem }));
+  aPartirDaTela(() => navegarJa(enderecoCom(id), { ...mensagem }));
 
 /** Abre a reserva nova no painel do computador, no lugar do detalhe que houver. O endereço fica sem `?reserva=`. */
 export const abrirReservaNova = () =>
-  comEnderecoCerto(() => {
+  aPartirDaTela(() => {
     if (local.nova) return;
     const limpo = enderecoCom(null);
     // Num link direto, voltar não pode levar de novo ao detalhe.
@@ -287,10 +314,14 @@ export const abrirReservaNova = () =>
   });
 
 /** Fecha o detalhe (ou a reserva nova) e deixa a mensagem na tela que fica. */
-export const fecharReserva = (mensagem?: MensagemDoDetalhe) => comEnderecoCerto(() => fecharJa(mensagem));
+export const fecharReserva = (mensagem?: MensagemDoDetalhe) => aPartirDaTela(() => fecharJa(mensagem));
 
-/** Termina quando o endereço for o da tela: depois de `fecharReserva`, com o detalhe já fechado. */
-export const enderecoPronto = () => new Promise<void>((pronto) => comEnderecoCerto(pronto));
+/** Termina quando o endereço for o da tela (ou no prazo): depois de `fecharReserva`, com o detalhe já fechado. */
+export const enderecoPronto = () =>
+  new Promise<void>((pronto) => {
+    if (enderecoEmEspera()) esperas.push(pronto);
+    else pronto();
+  });
 
 const detalheAberto = () => local.reserva !== null || local.nova;
 
@@ -308,6 +339,15 @@ function fecharJa(mensagem: MensagemDoDetalhe = {}) {
     window.history.back();
     contarPrazo();
   } else navegarJa(enderecoCom(null), { ...mensagem, substituir: true });
+}
+
+/**
+ * O voltar do app, que fechava o detalhe, e o da pessoa vieram numa volta só, e a dela fica segura. O detalhe fecha já na
+ * tela, sem esperar o endereço: a entrada de baixo, `embaixo`, é sempre a mesma tela sem ele.
+ */
+function fecharNaTela(embaixo: number, { erro, aviso }: MensagemDoDetalhe) {
+  posicao = embaixo;
+  mudar({ ...local, reserva: null, nova: false, erro: erro ?? null, aviso: aviso ?? null, foco: false });
 }
 
 /**
@@ -337,7 +377,7 @@ const travas: (() => void)[] = [];
  */
 export function segurarVoltar(aoVoltar: () => void): () => void {
   // Durante um desfazer, a posição já é a da entrada para onde ele leva.
-  if (posicao === 0) comEnderecoCerto(() => posicao === 0 && empurrar());
+  if (posicao === 0) aPartirDaTela(() => posicao === 0 && empurrar());
   travas.push(aoVoltar);
   return () => {
     const i = travas.lastIndexOf(aoVoltar);
@@ -357,12 +397,18 @@ export function ouvirVolta(f: () => void): () => void {
 
 // ---- Texto não salvo ----
 
+interface Volta {
+  mesmoCaminho: boolean;
+  /** Na mesma tela, só abre, troca ou fecha o detalhe da reserva. */
+  soDetalhe: boolean;
+}
+
 /** Quem cuida dos formulários com texto não salvo (guarda.ts). */
 interface Vigia {
   /** Há texto que se perderia ao sair? */
   temTexto: () => boolean;
   /** true: a volta a `destino` fica desfeita, e `seguir` a refaz se a pessoa descartar o texto. */
-  segurar: (destino: Rota, mesmoCaminho: boolean, seguir: () => void) => boolean;
+  segurar: (destino: Rota, volta: Volta, seguir: () => void) => boolean;
 }
 let vigia: Vigia | null = null;
 export const vigiarVolta = (v: Vigia) => void (vigia = v);
@@ -373,7 +419,7 @@ export const vigiarVolta = (v: Vigia) => void (vigia = v);
  */
 export function criarPiso() {
   if (posicao !== 0) return;
-  comEnderecoCerto(() => {
+  aPartirDaTela(() => {
     if (posicao !== 0) return;
     const adiante: string[] = [];
     for (let p = 1; enderecos.has(p); p++) adiante.push(enderecos.get(p)!);
@@ -386,9 +432,14 @@ export function criarPiso() {
   });
 }
 
-/** Refaz a volta que foi segurada, de onde a pessoa está até a entrada `alvo`. */
-function irAteEntrada(alvo: number) {
+/** Refaz a volta que foi segurada, de onde a pessoa está até a entrada `alvo`, que era a de `endereco`. */
+function irAteEntrada(alvo: number, endereco: string) {
   comEnderecoCerto(() => {
+    // Uma entrada criada enquanto isso tomou o lugar dela.
+    if (alvo >= 0 && enderecos.get(alvo) !== endereco) {
+      navegarJa(endereco, {});
+      return;
+    }
     // O desfazer não aconteceu, e o navegador já está lá: não virá outro evento.
     if (alvo === posicao) chegar();
     else window.history.go(alvo - posicao);
@@ -397,6 +448,7 @@ function irAteEntrada(alvo: number) {
 
 /** Mostra a tela da entrada em que o navegador está. */
 function chegar({ erro, aviso }: MensagemDoDetalhe = {}) {
+  enderecoDaTela = null;
   const entrada = lerEntrada();
   // Entrada que o app não criou (ex.: link com `#` aberto com o app na tela): é a seguinte à atual.
   posicao = entrada?.posicao ?? posicao + 1;
@@ -435,29 +487,29 @@ window.addEventListener('popstate', () => {
     return;
   }
   if (nova !== null && nova !== posicao) {
+    /** O voltar da pessoa veio junto com o do app. */
+    const juntos = doApp !== null && nova < doApp;
     const trava = travas.at(-1);
     // A trava é para o voltar da pessoa. O do app fecha o detalhe por baixo da camada, que continua aberta (P413).
-    if (trava && doApp !== null && nova < doApp) {
-      // Os dois vieram numa volta só: o detalhe fecha, e a trava responde ao da pessoa.
-      posicao = doApp;
-      pendentes.unshift(() => {
-        chegar(mensagem);
-        trava();
-      });
-      desfazer(nova);
-      return;
-    }
     if (trava && nova !== doApp) {
+      if (juntos) fecharNaTela(doApp, mensagem);
       desfazer(nova);
       trava();
       return;
     }
     // Voltar à primeira entrada a partir da cópia dela é querer sair do app: descartado o texto, a volta passa das duas.
     // A partir da reserva nova, que tem o mesmo endereço, é só fechá-la.
-    const daCopia = nova === 0 && enderecos.get(posicao) === window.location.href && !detalhesCriados.has(posicao);
+    const de = doApp ?? posicao;
+    const daCopia = nova === 0 && enderecos.get(de) === window.location.href && !detalhesCriados.has(de);
     const alvo = daCopia ? -1 : nova;
     const mesmoCaminho = window.location.pathname === local.caminho;
-    if (vigia?.segurar(interpretar(window.location.pathname), mesmoCaminho, () => irAteEntrada(alvo))) {
+    const soDetalhe = !juntos && mesmoCaminho && (local.nova || enderecoAtual().reserva !== local.reserva);
+    const endereco = window.location.href;
+    const seguir = () => irAteEntrada(alvo, endereco);
+    if (vigia?.segurar(interpretar(window.location.pathname), { mesmoCaminho, soDetalhe }, seguir)) {
+      enderecos.set(nova, endereco);
+      // Como na trava. Sem nada a perguntar, a volta segue, e `chegar` leva a mensagem do detalhe (P417).
+      if (juntos) fecharNaTela(doApp, mensagem);
       desfazer(nova);
       return;
     }
@@ -479,11 +531,24 @@ export interface OpcoesNavegacao {
   outroUso?: boolean;
 }
 
+/**
+ * O botão que volta a `caminho`. Se a pessoa veio de lá, é o mesmo voltar do gesto, com a mesma pergunta sobre texto não
+ * salvo, e o histórico não cresce; false: a entrada anterior é de outro lugar (ex.: link direto), e quem chama navega.
+ */
+export function voltarSeVeioDe(caminho: string): boolean {
+  const anterior = enderecos.get(posicao - 1);
+  if (anterior === undefined || new URL(anterior).pathname !== caminho) return false;
+  comEnderecoCerto(() => window.history.back());
+  return true;
+}
+
 /** `endereco`: caminho, com ou sem `?busca`. */
 export const navegar = (endereco: string, opcoes: OpcoesNavegacao = {}) =>
-  comEnderecoCerto(() => navegarJa(endereco, opcoes));
+  // Quem substitui a tela toma a entrada em que o navegador estiver.
+  (opcoes.substituir ? comEnderecoCerto : aPartirDaTela)(() => navegarJa(endereco, opcoes));
 
 function navegarJa(endereco: string, opcoes: OpcoesNavegacao) {
+  enderecoDaTela = null;
   const destino = new URL(endereco, window.location.href);
   const mesmaTela = destino.pathname === window.location.pathname;
   const reserva = destino.searchParams.get(PARAMETRO_RESERVA);

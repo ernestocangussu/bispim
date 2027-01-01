@@ -604,7 +604,7 @@ test.describe('C38, C37: releitura com as telas novas', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas, lugares, a ordem dos dias e os tempos de transporte gravados, uma vez cada; convites, só no Grupo', async ({
+test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reservas, lugares, a ordem dos dias, os tempos de transporte gravados e o checklist, uma vez cada; convites, só no Grupo', async ({
   page,
 }) => {
   const pedidos: string[] = [];
@@ -622,6 +622,7 @@ test('Restrições: ao abrir, o iPhone pede conta, código, lista, viagem, reser
       '/api/recuperacao',
       '/api/viagens',
       '/api/viagens/praia',
+      '/api/viagens/praia/checklist',
       '/api/viagens/praia/lugares',
       '/api/viagens/praia/ordem',
       '/api/viagens/praia/reservas',

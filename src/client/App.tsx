@@ -5,6 +5,7 @@ import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
 import { cancelarOQueEraDaSessao, conviteEhDeViagem, ouvirSessao } from './api';
 import { ComCamadas } from './camadas';
+import { esquecerMarcas } from './marcas-do-checklist';
 import { esquecerCapas } from './imagens-da-capa';
 import { Casca } from './Casca';
 import {
@@ -231,6 +232,7 @@ export function App() {
       ouvirSessao(null);
       esquecerDeixados();
       esquecerCapas();
+      esquecerMarcas();
     };
   }, [usuarioId, mensagens, lerSessao]);
 

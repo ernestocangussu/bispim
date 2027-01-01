@@ -430,6 +430,8 @@ test.describe('Viagem com mais de 60 dias', () => {
     await expect(page.getByTestId(`dia-escolhido-${dia(3)}`)).toBeVisible();
     expect(await m.contarEnviadosDepois(ADICIONAR)).toBe(0);
     await page.getByTestId('cancelar-lugar').click();
+    // F16, PR 3c (D15): fechar com texto pergunta antes.
+    await confirmar(page);
     // No diálogo, o mesmo.
     await abrirDias(page, 'farol', VISITAR);
     await campoDia(page).fill(dia(4));
@@ -752,14 +754,22 @@ test.describe('C11: resposta perdida ou sem rede', () => {
 });
 
 test.describe('A seção no app', () => {
-  test('Interface: a seção fica entre Reservas e Gastos; ver outra e voltar não apaga o que está sendo digitado', async ({
+  test('Interface: a seção fica entre Reservas e Checklist; ver outra e voltar não apaga o que está sendo digitado', async ({
     page,
   }) => {
     await abrirLugares(page);
     const abas = await page
       .locator('[data-testid^="aba-"]')
       .evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.testid));
-    expect(abas).toEqual(['aba-geral', 'aba-roteiro', 'aba-reservas', 'aba-lugares', 'aba-gastos', 'aba-grupo']);
+    expect(abas).toEqual([
+      'aba-geral',
+      'aba-roteiro',
+      'aba-reservas',
+      'aba-lugares',
+      'aba-checklist',
+      'aba-gastos',
+      'aba-grupo',
+    ]);
     await expect(page.getByTestId('aba-lugares')).toHaveAttribute('aria-current', /./);
     await novo(page);
     await campoLink(page).fill(barra('0xe1:0x1', 'Mirante'));
@@ -832,6 +842,8 @@ test.describe('A seção no app', () => {
     await campoLink(page).fill(barra('0xe4:0x1', 'Mirante'));
     await expect(page.getByTestId('lugar-link-lido')).toBeVisible();
     await page.getByTestId('cancelar-lugar').click();
+    // F16, PR 3c (D15): fechar com texto pergunta antes.
+    await confirmar(page);
     await page.waitForTimeout(300);
     expect(fora).toEqual([]);
     for (const [id, b] of [

@@ -44,9 +44,11 @@ const ICONE_DA_ABA = {
   grupo: 'users',
 } as const;
 type Aba = keyof typeof ICONE_DA_ABA;
+type SecaoNoIphone = Aba | 'checklist';
 
-/** Barra inferior do iPhone. O Roteiro é o endereço da viagem, sem aba. */
-function Abas({ viagem, atual }: { viagem: string; atual: Aba }) {
+/** Barra inferior do iPhone. O Roteiro é o endereço da viagem, sem aba. O checklist abre dentro dele, e a aba dele fica marcada. */
+function Abas({ viagem, secao }: { viagem: string; secao: SecaoNoIphone }) {
+  const atual: Aba = secao === 'checklist' ? 'roteiro' : secao;
   return (
     <nav aria-label={textos.viagem.abas} className="abas">
       <div className="vidro">
@@ -56,7 +58,7 @@ function Abas({ viagem, atual }: { viagem: string; atual: Aba }) {
             para={a === 'roteiro' ? caminhoDaViagem(viagem, false) : caminhoDaSecao(viagem, a, false)}
             atual={a === atual ? 'page' : undefined}
             // Tocar na aba já aberta não é trocar de aba: voltar cairia na mesma tela.
-            substituir={a === atual}
+            substituir={a === secao}
             data-testid={`aba-${a}`}
           >
             <Icone nome={ICONE_DA_ABA[a]} />
@@ -82,7 +84,7 @@ export function Casca(props: Props) {
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
 
   const viagem = rota.tipo === 'viagem' && !convite ? rota.id : null;
-  const aba: Aba = rota.tipo !== 'viagem' || rota.secao === 'geral' ? 'roteiro' : rota.secao;
+  const secao: SecaoNoIphone = rota.tipo !== 'viagem' || rota.secao === 'geral' ? 'roteiro' : rota.secao;
   // O nome no topo: o da viagem lida ou, enquanto ela carrega, o da lista.
   const [lida, setLida] = useState<{ id: string; nome: string } | null>(null);
   const nomeDaViagem =
@@ -98,14 +100,18 @@ export function Casca(props: Props) {
   useLayoutEffect(
     () =>
       antesDeMudar(() => {
-        if (viagem !== null) rolagens.current.abas[aba] = principal.current?.closest('.k-page')?.scrollTop;
+        // O checklist abre sempre do alto, e a rolagem do Roteiro continua guardada.
+        if (viagem === null || secao === 'checklist') return;
+        rolagens.current.abas[secao] = principal.current?.closest('.k-page')?.scrollTop;
       }),
-    [viagem, aba, principal],
+    [viagem, secao, principal],
   );
   useLayoutEffect(() => {
     if (viagem === null || rolagens.current.viagem !== viagem) rolagens.current = { viagem, abas: {} };
-    principal.current?.closest('.k-page, .meio')?.scrollTo(0, rolagens.current.abas[aba] ?? 0);
-  }, [caminho, viagem, aba, principal]);
+    principal.current
+      ?.closest('.k-page, .meio')
+      ?.scrollTo(0, (secao !== 'checklist' && rolagens.current.abas[secao]) || 0);
+  }, [caminho, viagem, secao, principal]);
 
   const [trocando, setTrocando] = useState(false);
   // Uma navegação por outro caminho (ex.: a pessoa foi removida da viagem) também fecha "Suas viagens".
@@ -197,7 +203,7 @@ export function Casca(props: Props) {
               key={rota.id}
               id={rota.id}
               admin={false}
-              secao={aba}
+              secao={secao}
               avisos={avisos}
               usuario={usuario}
               aoMudar={noop}
@@ -213,7 +219,7 @@ export function Casca(props: Props) {
           )}
         </main>
       </Page>
-      {viagem !== null && <Abas viagem={viagem} atual={aba} />}
+      {viagem !== null && <Abas viagem={viagem} secao={secao} />}
       {viagem !== null && trocando && (
         <SuasViagens conta={usuario.id} aberta={{ id: viagem, caminho }} aoFechar={() => setTrocando(false)} />
       )}

@@ -13,8 +13,8 @@ interface Onde {
   conta: string;
   viagemId: string;
   nomeDaViagem: string;
-  /** A leitura da lista que as escritas mudam. */
-  listar: (conta: string, viagemId: string) => Promise<unknown>;
+  /** A leitura da lista que as escritas mudam. Sem ela, quem salva cuida de reler. */
+  listar?: (conta: string, viagemId: string) => Promise<unknown>;
   /** O que mais dizer junto da falha, a quem saiu. */
   complemento?: () => string[];
 }
@@ -88,7 +88,7 @@ export function useSalvamento(
       if (oQue !== undefined && !telaSemConta(e)) seSair(oQue, semCerteza(e) ? null : motivoDe(e));
       throw e;
     } finally {
-      if (!vivo.current) relerListas(listar, conta, viagemId);
+      if (listar && !vivo.current) relerListas(listar, conta, viagemId);
     }
   }
 

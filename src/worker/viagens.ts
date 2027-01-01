@@ -179,7 +179,7 @@ export async function excluirViagem(
          UNION ALL SELECT chave_escuro FROM capa WHERE viagem_id = ?1 AND EXISTS (SELECT 1 FROM pode)`,
       )
       .bind(viagemId, userId),
-    // Membros, convites, reservas, anexos, capa, gastos e pagamentos saem junto (FK em cascata).
+    // Membros, convites, reservas, anexos, capa, gastos, pagamentos e checklist saem junto (FK em cascata).
     db.prepare(`DELETE FROM viagem WHERE id = ?1 AND ${pode}`).bind(viagemId, userId),
   ]);
   const acesso = primeira<Acesso & { ativos: number }>(leitura);

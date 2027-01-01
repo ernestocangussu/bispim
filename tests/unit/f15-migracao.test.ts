@@ -32,6 +32,9 @@ it('migrações 0002 a 0004: preservam usuários, passkeys, sessões e convites;
 
   // Volta ao esquema da 0001.
   for (const c of [
+    // F19 (0020): as marcas e os itens do checklist, que apontam para a viagem.
+    'DROP TABLE checklist_marca',
+    'DROP TABLE checklist_item',
     // F16, PR 4b (0019): a capa, que aponta para a viagem.
     'DROP TABLE capa',
     // F05, PR 3 (0018): as versões, que apontam para o gasto.

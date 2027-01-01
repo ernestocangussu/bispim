@@ -1,6 +1,6 @@
 // O que foi digitado num formulário e ainda não foi salvo não some sem perguntar (F16, PR 3b). Cada formulário aberto se
 // registra aqui; a pergunta é uma só para todos, e quem a mostra é PerguntaDeDescarte.tsx.
-import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { sinalDaSessao } from './api';
 import { criarPiso, interpretar, navegar, vigiarVolta, type Rota } from './rota';
@@ -20,6 +20,8 @@ export interface TextoAberto {
   fase: RefObject<FaseDoTexto>;
   /** O formulário continua montado nesta rota: ir até ela não perde nada. */
   continuaEm: (destino: Rota) => boolean;
+  /** Fica no painel do detalhe da reserva: fechar o painel o perde, mesmo sem trocar de tela. */
+  noPainel?: boolean;
   /** Fecha o formulário sem perguntar. */
   descartar: () => void;
 }
@@ -62,6 +64,9 @@ const emRisco = (t: RefObject<Registrado>) => t.current.fase.current === 'aberto
 
 /** Fechar o formulário `parte` agora perderia algum texto? */
 export const temTextoNaoSalvo = (parte: string) => [...abertos].some((t) => t.current.parte === parte && emRisco(t));
+
+/** Onde está cada texto que se perderia agora, como a pergunta o chama. */
+export const textosNaoSalvos = (): string[] => [...abertos].filter(emRisco).map((t) => t.current.onde);
 
 /** Roda `acao` já ou, se algum destes textos se perderia, só depois de "Descartar". */
 function perguntarAntes(textos: RefObject<Registrado>[], acao: () => void, aoContinuar?: () => void) {
@@ -122,9 +127,12 @@ export function abrirNoLugar(parte: string, acao: () => void, aoContinuar: () =>
 
 vigiarVolta({
   temTexto: () => [...abertos].some(emRisco),
-  segurar: (destino, mesmoCaminho, seguir) => {
+  segurar: (destino, { mesmoCaminho, soDetalhe }, seguir) => {
     // O mesmo caminho é a cópia da primeira entrada, ou um `#`: a volta seguinte já sairia da página.
-    const perdidos = [...abertos].filter((t) => emRisco(t) && (mesmoCaminho || !t.current.continuaEm(destino)));
+    // Abrir ou fechar só o detalhe da reserva não tira da tela o que está fora do painel dele.
+    const sePerde = ({ noPainel, continuaEm }: TextoAberto) =>
+      soDetalhe ? noPainel === true : mesmoCaminho || !continuaEm(destino);
+    const perdidos = [...abertos].filter((t) => emRisco(t) && sePerde(t.current));
     if (perdidos.length === 0) return false;
     perguntarAntes(perdidos, () => {
       // Antes de sair: a volta pode deixar a página, ou não ter para onde ir.
@@ -157,7 +165,8 @@ export function continuarEditando() {
     if (p.textos.length > 0) ouvintesDeContinuar.forEach((f) => f());
   });
   if (p.aoContinuar) flushSync(p.aoContinuar);
-  p.textos[0]?.current.focar();
+  // Com mais de um, vale o que está à vista: num campo de uma seção escondida, o foco não entra.
+  p.textos.forEach((t) => t.current.focar());
 }
 
 /** O texto só sai com a ação: se ela falhar (ex.: Sair sem internet), ele continua no formulário. */
@@ -220,6 +229,25 @@ const CAMPOS = 'input, select, textarea';
 /** Uma data ou hora digitada pela metade: o valor do campo é vazio, e o que a pessoa digitou está à vista. */
 const pelaMetade = (form: HTMLElement | null) =>
   [...(form?.querySelectorAll('input') ?? [])].some((campo) => campo.validity.badInput);
+
+/**
+ * A fase de um formulário que se salva com a trava da tela em volta (`ocupado`). `comecar`: chame ao enviar. `salvando`: os
+ * campos não aceitam digitação. Se a ação terminar com o formulário ainda aberto, o texto volta a ser só da tela.
+ */
+export function useFaseDoTexto(ocupado: boolean) {
+  const fase = useRef<FaseDoTexto>('aberto');
+  const [salvando, setSalvando] = useState(false);
+  useLayoutEffect(() => {
+    if (ocupado) return;
+    if (fase.current === 'salvando') fase.current = 'aberto';
+    setSalvando(false);
+  }, [ocupado]);
+  function comecar() {
+    fase.current = 'salvando';
+    setSalvando(true);
+  }
+  return { fase, salvando, comecar };
+}
 
 /**
  * Registra o formulário enquanto ele está na tela. `form`: onde estão os campos; `salvando`: a `fase`, para redesenhar.

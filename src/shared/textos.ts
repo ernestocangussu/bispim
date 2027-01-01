@@ -227,6 +227,11 @@ export const textos = {
     tamanho_errado: 'O arquivo não chegou inteiro. Tente de novo.',
     falha_ao_guardar: 'Não deu para guardar o arquivo agora. Tente mais tarde.',
     anexo_indisponivel: 'Arquivo ainda chegando. Tente em um minuto.',
+    texto_invalido: 'O texto do item não é aceito. Use até 120 caracteres.',
+    item_ja_salvo: 'Este item já foi salvo com outro texto.',
+    limite_de_itens: 'O checklist já tem o máximo de 100 itens. Exclua algum para adicionar outro.',
+    marca_mudou: 'Outra pessoa mudou esta marca antes.',
+    item_mudou: 'Outra pessoa mudou este item antes.',
   },
   nomeViagem: {
     vazio: 'Digite o nome da viagem.',
@@ -358,6 +363,7 @@ export const textos = {
       lugares: 'Lugares',
       gastos: 'Gastos',
       grupo: 'Grupo',
+      checklist: 'Checklist',
     },
     abas: 'Seções da viagem',
     voltarAoIphone: 'Voltar',
@@ -486,6 +492,13 @@ export const textos = {
     salvar: 'Salvar',
     datasInvalidas: 'Escolha as datas de início e de fim.',
     fimAntes: 'O fim não pode ser antes do início.',
+    // Onde está o texto que ainda não foi salvo.
+    onde: 'nos dados da viagem',
+    ondeNova: 'na viagem nova',
+    semEdicao: 'Você não pode mais editar esta viagem.',
+    // A quem saiu da tela antes da resposta.
+    naoCriou: (nome: string, motivo: string) => `A viagem ${nome} não foi criada. ${motivo}`,
+    confiraSeCriou: (nome: string) => `Sem resposta do servidor. Confira se a viagem ${nome} foi criada.`,
   },
   convites: {
     convidar: 'Convidar pessoa',
@@ -757,6 +770,8 @@ export const textos = {
     gravouSemAtualizar: (feito: string) =>
       `${feito} Não foi possível atualizar os lugares: toque em Carregar lugares de novo.`,
     form: {
+      // Onde está o texto que ainda não foi salvo.
+      onde: 'no lugar',
       semLink: 'Cole o link do lugar no Google Maps.',
       titulo: 'Novo lugar',
       nome: 'Nome',
@@ -809,6 +824,76 @@ export const textos = {
       tambemApagada: 'A nota dele também será apagada.',
       mudouAntesDeExcluir: 'A nota deste lugar mudou, e nada foi excluído. Confira e confirme de novo.',
     },
+  },
+  // Checklist da viagem (F19).
+  checklist: {
+    semItens: 'Documentos, mala e o que falta resolver',
+    tudoPronto: 'Tudo pronto',
+    faltam: (voce: number, grupo: number) => {
+      const partes = [voce > 0 && `${voce} para você`, grupo > 0 && `${grupo} do grupo`].filter((p) => p !== false);
+      return `${(voce || grupo) === 1 ? 'Falta' : 'Faltam'} ${partes.join(' e ')}`;
+    },
+    secoes: { cada: 'Cada um faz o seu', grupo: 'Basta um fazer', eu: 'Só você vê' },
+    oGrupoVe: 'O grupo vê quem já fez.',
+    prontos: (n: number, total: number) => `${n} de ${total} ${total === 1 ? 'pronto' : 'prontos'}`,
+    nenhumItem: 'Nenhum item ainda.',
+    carregando: 'Carregando o checklist…',
+    naoCarregou: 'Não foi possível carregar o checklist.',
+    carregarDeNovo: 'Carregar o checklist de novo',
+    falta: 'falta',
+    todos: 'todos',
+    fez: 'feito por',
+    pessoas: (nomes: string[]) => emLista(nomes),
+    desmarcarDe: (nome: string) => `${nome} marcou como feito. Desmarcar?`,
+    efeitoDesmarcar: (texto: string) => `“${texto}” volta a faltar para o grupo.`,
+    desmarcar: 'Desmarcar',
+    opcoesDe: (texto: string) => `Opções de ${texto}`,
+    adicionar: 'Adicionar',
+    adicionarEm: (secao: string) => `Adicionar em ${secao}`,
+    novo: (secao: string) => `Novo item em ${secao}`,
+    salvarNovo: 'Salvar',
+    fecharNovo: 'Fechar o item novo',
+    dialogo: 'Item do checklist',
+    campo: 'Texto do item',
+    salvar: 'Salvar',
+    excluir: 'Excluir item',
+    marcasContinuam: 'Este item já foi marcado. Se você mudar o texto, as marcas continuam.',
+    vazio: 'Escreva o item.',
+    longoDemais: (max: number) => `O item pode ter no máximo ${max} caracteres.`,
+    naoAceito: 'O texto tem caracteres que não são aceitos.',
+    limite: {
+      cada: '“Cada um faz o seu” e “Basta um fazer” já têm 100 itens juntos, o máximo. Exclua algum para adicionar outro.',
+      grupo:
+        '“Cada um faz o seu” e “Basta um fazer” já têm 100 itens juntos, o máximo. Exclua algum para adicionar outro.',
+      eu: '“Só você vê” já tem 100 itens, o máximo. Exclua algum para adicionar outro.',
+    },
+    jaSalvoComOutro:
+      'Este item já tinha sido salvo com outro texto, e está na lista. Salve de novo para adicionar mais um.',
+    mudaram: 'Outra pessoa mudou este item. Este é o texto de agora:',
+    sumiu: 'Este item não existe mais. Copie o seu texto, se quiser guardá-lo.',
+    confirmarExcluir: (texto: string) => `Excluir “${texto}”?`,
+    efeitoExcluir: {
+      cada: 'O item sai da lista de todos.',
+      grupo: 'O item sai da lista de todos.',
+      eu: 'O item sai da sua lista.',
+    },
+    jaMarcaram: (n: number) => (n === 1 ? '1 pessoa já marcou.' : `${n} pessoas já marcaram.`),
+    excluido: 'Item excluído.',
+    // O que não foi salvo, no aviso a quem já saiu da tela.
+    oItem: (texto: string) => `“${texto}”, no checklist`,
+    aExclusao: (texto: string) => `exclusão de “${texto}”, no checklist`,
+    // Junto da falha ao excluir, se a pessoa tinha mudado o texto e já saiu da folha.
+    textoPerdido: (texto: string) => `O texto que você tinha escrito: “${texto}”.`,
+    // Onde está o texto que ainda não foi salvo.
+    ondeNovo: 'no item novo do checklist',
+    ondeEdicao: 'no item do checklist',
+    // Falhas ao marcar. `viagem`: só para quem já está fora dela.
+    naoMarcou: (texto: string, marcar: boolean, viagem: string | null, motivo: string) =>
+      `“${texto}” não foi ${marcar ? 'marcado' : 'desmarcado'}${viagem === null ? '' : `, na viagem ${viagem}`}. ${motivo}`,
+    semResposta: 'O servidor não respondeu. Tente de novo.',
+    marcaMudou: (texto: string) => `Outra pessoa mudou a marca de “${texto}” antes, e nada foi desmarcado.`,
+    itemSumiu: (texto: string) => `“${texto}” não está mais no checklist.`,
+    aMarca: (texto: string) => `marca de “${texto}”, no checklist`,
   },
   // Gastos do grupo (F05).
   gastos: {

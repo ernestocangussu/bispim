@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { textos } from '../shared/textos';
-import { criarViagem, ErroRespostaPerdida, mensagemDe, type ResumoViagem } from './api';
+import { criarViagem, ErroRespostaPerdida, guardarSessaoNaTela, mensagemDe, type ResumoViagem } from './api';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { caminhoDaViagem, navegar } from './rota';
 import { useMensagens, useTrava } from './ui';
+import { telaSemConta } from './useReservas';
+import { semCerteza } from './useSalvamento';
 
 interface Props {
   /** A conta que a tela mostra (P64). */
@@ -16,11 +19,14 @@ const VAZIO: DadosDoForm = { nome: '', dataInicio: '', dataFim: '', membrosConvi
 export function NovaViagem({ conta, recarregar }: Props) {
   const { erro, aviso } = useMensagens();
   const { ocupado, rodar, vivo } = useTrava();
+  // Muda quando o texto é descartado e não há para onde ir: o formulário recomeça vazio.
+  const [geracao, setGeracao] = useState(0);
 
-  function salvar({ nome, dataInicio, dataFim }: DadosDoForm) {
+  function salvar({ nome, dataInicio, dataFim }: DadosDoForm, gravou: () => void) {
     void rodar(async () => {
       erro(null);
       aviso(null);
+      const sessao = guardarSessaoNaTela();
       let id: string;
       try {
         ({ id } = await criarViagem(conta, { nome, dataInicio, dataFim }));
@@ -32,8 +38,14 @@ export function NovaViagem({ conta, recarregar }: Props) {
         } else if (vivo.current) {
           erro(mensagemDe(e));
         }
+        // Saiu antes da resposta: a falha aparece na tela em que a pessoa estiver. Outra conta não a recebe.
+        if (!vivo.current && !telaSemConta(e) && sessao.vale()) {
+          const { confiraSeCriou, naoCriou } = textos.formViagem;
+          erro(semCerteza(e) ? confiraSeCriou(nome) : naoCriou(nome, mensagemDe(e)));
+        }
         return;
       }
+      gravou();
       // A lista ganha a viagem mesmo que a pessoa já esteja em outra tela.
       await recarregar();
       // Saiu do formulário antes da resposta: não a leva para a viagem nova.
@@ -47,10 +59,17 @@ export function NovaViagem({ conta, recarregar }: Props) {
     <section aria-label={textos.viagens.novaViagem} className="pilha estreito">
       <h1 className="titulo-grande">{textos.viagens.novaViagem}</h1>
       <FormViagem
+        key={geracao}
         inicial={VAZIO}
         comOpcao={false}
         rotuloSalvar={textos.formViagem.criar}
         ocupado={ocupado}
+        texto={{
+          parte: 'viagem-nova',
+          onde: textos.formViagem.ondeNova,
+          continuaEm: (destino) => destino.tipo === 'admin-nova',
+          descartar: () => setGeracao((g) => g + 1),
+        }}
         aoSalvar={salvar}
       />
     </section>
