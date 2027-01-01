@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { textos } from '../shared/textos';
 import { Camada } from './camadas';
+import { aoContinuarEditando } from './guarda';
 import { ListaViagens } from './ListaViagens';
 import { Link, useMensagens } from './ui';
 import { useViagens } from './useViagens';
@@ -15,17 +17,21 @@ interface Props {
 export function SuasViagens({ conta, aberta, aoFechar }: Props) {
   const { erro } = useMensagens();
   const { estado, recarregar } = useViagens(conta, { comAnterior: true });
+
+  function fechar() {
+    // Uma falha ao ler a lista não é assunto da viagem que fica na tela.
+    erro(null);
+    aoFechar();
+  }
+  useEffect(() => aoContinuarEditando(fechar));
+
   return (
     <Camada
       tipo="folha"
       titulo={textos.viagens.suas}
       testid="folha"
       alca
-      aoFechar={() => {
-        // Uma falha ao ler a lista não é assunto da viagem que fica na tela.
-        erro(null);
-        aoFechar();
-      }}
+      aoFechar={fechar}
       pe={
         <Link para="/" data-testid="ver-todas" className="bt bt-suave bt-largo" aoNavegar={aoFechar}>
           {textos.viagens.verTodas}

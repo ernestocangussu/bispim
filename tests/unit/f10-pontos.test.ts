@@ -1622,6 +1622,8 @@ describe('C17 (F12): migração 0012', () => {
     // A 0013 (PR 3b) vem junto e cria tabelas: saem antes, para ela poder rodar de novo.
     // A 0019 (F16, PR 4b) também: a capa, que nenhum teste daqui preenche.
     await env.DB.prepare('DROP TABLE capa').run();
+    // E a 0020 (F19): o checklist, que nenhum teste daqui preenche.
+    for (const t of ['checklist_marca', 'checklist_item']) await env.DB.prepare(`DROP TABLE ${t}`).run();
     for (const t of ['trecho', 'uso_transitous']) await env.DB.prepare(`DROP TABLE ${t}`).run();
     // A 0016, a 0017 e a 0018 (F05) também: os gastos, as versões, os acertos, a cotação e a moeda do grupo, que volta vazia; nenhum teste daqui a preenche.
     for (const t of ['gasto_versao', 'acerto', 'gasto_parte', 'gasto', 'cotacao'])

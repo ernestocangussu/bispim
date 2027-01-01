@@ -352,7 +352,7 @@ function ignorarRepeticoes() {
 }
 
 /** Para o `aoTeclar` de um campo de texto: Enter faz `acao`, uma vez por toque. */
-export const comEnter = (acao: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+export const comEnter = (acao: () => void) => (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
   // Sem isto, a mesma tecla apertaria o botão que recebe o foco (ex.: o de cancelar, numa pergunta).
   e.preventDefault();

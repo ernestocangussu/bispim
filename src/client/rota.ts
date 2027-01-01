@@ -4,11 +4,11 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 
 /**
  * Seção da viagem: no computador, na barra lateral; no iPhone, as abas. `geral` é o endereço sem seção: no computador, a
- * Visão geral; no iPhone, o Roteiro, que não tem outro endereço.
+ * Visão geral; no iPhone, o Roteiro, que não tem outro endereço. `checklist` (F19) não é aba: abre pelo cartão no Roteiro.
  */
-export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo';
+export type Secao = 'geral' | 'roteiro' | 'reservas' | 'lugares' | 'gastos' | 'grupo' | 'checklist';
 /** As que existem no `/admin`. */
-export type SecaoDoComputador = Secao;
+export type SecaoDoComputador = Exclude<Secao, 'checklist'>;
 
 export type Rota =
   | { tipo: 'inicio' }
@@ -38,7 +38,7 @@ export const caminhoDaSecao = (id: string, secao: Exclude<Secao, 'geral'>, admin
   `${caminhoDaViagem(id, admin)}/${secao}`;
 
 const SECOES: readonly string[] = ['roteiro', 'reservas', 'lugares', 'gastos', 'grupo'] satisfies SecaoDoComputador[];
-const ABAS: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo'] satisfies Secao[];
+const NO_IPHONE: readonly string[] = ['reservas', 'lugares', 'gastos', 'grupo', 'checklist'] satisfies Secao[];
 
 const PARAMETRO_RESERVA = 'reserva';
 
@@ -51,7 +51,7 @@ export function interpretar(caminho: string): Rota {
   const partes = caminho.split('/').filter(Boolean);
   try {
     if (partes.length === 0) return { tipo: 'inicio' };
-    if (partes[0] === 'viagens' && (partes.length === 2 || (partes.length === 3 && ABAS.includes(partes[2]!)))) {
+    if (partes[0] === 'viagens' && (partes.length === 2 || (partes.length === 3 && NO_IPHONE.includes(partes[2]!)))) {
       return {
         tipo: 'viagem',
         id: decodeURIComponent(partes[1]!),
@@ -477,6 +477,17 @@ export interface OpcoesNavegacao {
   foco?: boolean;
   /** A pessoa saiu da conta: as entradas de antes passam a levar ao início. */
   outroUso?: boolean;
+}
+
+/**
+ * O botão que volta a `caminho`. Se a pessoa veio de lá, é o mesmo voltar do gesto, com a mesma pergunta sobre texto não
+ * salvo, e o histórico não cresce; false: a entrada anterior é de outro lugar (ex.: link direto), e quem chama navega.
+ */
+export function voltarSeVeioDe(caminho: string): boolean {
+  const anterior = enderecos.get(posicao - 1);
+  if (anterior === undefined || new URL(anterior).pathname !== caminho) return false;
+  comEnderecoCerto(() => window.history.back());
+  return true;
 }
 
 /** `endereco`: caminho, com ou sem `?busca`. */

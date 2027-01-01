@@ -318,6 +318,8 @@ export class Mundo {
     if (sub === 'lugares' && !alvo && metodo === 'GET') return { status: 200, json: [] };
     // E para a ordem dos dias (F12), também em f10-apoio: o computador a lê ao abrir o Roteiro.
     if (sub === 'ordem' && !alvo && metodo === 'GET') return { status: 200, json: {} };
+    // E para o checklist (F19): o iPhone o lê ao abrir a viagem.
+    if (sub === 'checklist' && !alvo && metodo === 'GET') return { status: 200, json: [] };
     // E para os gastos (F05), em f05-apoio: o iPhone lê a lista ao abrir a aba.
     if (sub === 'gastos' && !alvo && metodo === 'GET') {
       const pessoas = v.ativos.map((id) => ({ id, nome: this.nomeDe(id), ativo: true }));
