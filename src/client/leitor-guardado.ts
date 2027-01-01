@@ -74,20 +74,32 @@ export async function leitorPronto(): Promise<boolean> {
 
 /**
  * Guarda o leitor sem ninguém pedir, depois da primeira tela. Se não der, tenta de novo quando a pessoa volta ao app: o
- * instalado pode ficar dias sem recarregar. Devolve como parar de tentar.
+ * instalado pode ficar dias sem recarregar. Uma tentativa por vez; as voltas durante uma delas valem, juntas, por mais uma
+ * só, se ela falhar. Devolve como parar de tentar.
  */
 export function guardarLeitorSozinho(): () => void {
   if (!temSuporte()) return () => {};
   let parado = false;
+  let tentando = false;
+  let voltou = false;
   const parar = () => {
     parado = true;
     clearTimeout(relogio);
     document.removeEventListener('visibilitychange', aoVoltar);
   };
   const tentar = async () => {
+    if (tentando) {
+      // A tentativa em curso pode estar presa numa rede que já caiu: a volta fica anotada para quando ela falhar.
+      voltou = true;
+      return;
+    }
+    tentando = true;
     // Sem o service worker ativo, nada do que se guardasse seria usado.
     await navigator.serviceWorker.ready;
+    voltou = false;
     if (!parado && (await guardarLeitor())) parar();
+    tentando = false;
+    if (voltou && !parado) void tentar();
   };
   const aoVoltar = () => {
     if (document.visibilityState === 'visible') void tentar();
