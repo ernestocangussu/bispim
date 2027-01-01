@@ -33,6 +33,7 @@ import {
   simularViagemLugar,
   type Qual,
 } from './f16-viagem-lugar-apoio';
+import { digitarNovo, novoTexto } from './f19-apoio';
 import { digitarData, expect, test } from './helpers';
 
 // F16, PR 3c (D15 a D17; P381, P397, P402, P403, P417): o texto da viagem nova, dos dados da viagem e do lugar não some
@@ -623,6 +624,53 @@ test('D17: fechar só a reserva pergunta só por ela, e o texto do lugar continu
   await expect(page.getByTestId('form-reserva')).toHaveCount(0);
   await semPergunta(page);
   await comTexto(page, 'lugar');
+});
+
+// P631: o item novo do checklist (F19) entra na mesma pergunta.
+const NO_ITEM = 'no item novo do checklist';
+async function osTres(page: Page) {
+  await page.route('**/api/viagens/v1/checklist', (r) => r.fulfill({ json: [] }));
+  await osDois(page);
+  await page.getByTestId('aba-checklist').click();
+  await noCaminho(page, `${GERAL}/checklist`);
+  await digitarNovo(page, 'cada', TEXTO);
+}
+async function continuamOsTres(page: Page) {
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(novoTexto(page, 'cada')).toHaveValue(TEXTO);
+  await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
+  await comTexto(page, 'lugar');
+}
+for (const chave of ['viagem', 'sair'] as const)
+  test(`P631: reserva, lugar e item do checklist alterados, ${SAIDAS[chave].nome}: uma pergunta só, que cita os três; continuar mantém os três`, async ({
+    page,
+  }) => {
+    await abrir(page, 'lugar');
+    await osTres(page);
+    await SAIDAS[chave].sair(page);
+    await perguntouOsDois(page);
+    await expect(pergunta(page)).toContainText(NO_ITEM);
+    await page.getByTestId('cancelar').click();
+    await continuamOsTres(page);
+    await expect(novoTexto(page, 'cada')).toBeFocused();
+    await SAIDAS[chave].sair(page);
+    await perguntouOsDois(page);
+    await page.getByTestId('confirmar').click();
+    await SAIDAS[chave].depois(page, 'lugar');
+    await semPergunta(page);
+  });
+
+test('P631: excluir a viagem com os três alterados: a confirmação cita os três, e cancelar os mantém', async ({
+  page,
+}) => {
+  await abrir(page, 'lugar', { papel: 'sozinha' });
+  await osTres(page);
+  await abrirOpcoes(page);
+  await page.getByTestId('excluir-viagem').click();
+  const aviso = page.locator('dialog[open]').getByTestId('texto-nao-salvo');
+  for (const onde of ['em Voo', 'no lugar', NO_ITEM]) await expect(aviso).toContainText(onde);
+  await page.getByTestId('cancelar').click();
+  await continuamOsTres(page);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
