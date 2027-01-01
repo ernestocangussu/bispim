@@ -29,6 +29,7 @@ import {
   type Reserva,
 } from './api';
 import { Confirmacao, useErroNaTela } from './camadas';
+import { criacaoNova, foiCriado, jaSalvo } from './criacao';
 import { enviarArquivos, ouvirFimDoEnvio, useEnvio } from './envios';
 import { diferencas, FormReserva, reservaTem, type DadosCompletos, type RecusarNoCampo } from './FormReserva';
 import { agruparPorDia, fusoDoComputador, tituloDoDia } from './horarioReserva';
@@ -61,6 +62,9 @@ type Pedido =
   | { tipo: 'apagar'; reserva: Reserva; anexo: AnexoReserva }
   | { tipo: 'versaoNova'; reservaId: string }
   | null;
+
+/** A lista relida depois da falha `e` mostra o que se queria? true: já está feito; um texto: não, e é isto que se diz. */
+type Conferir = (lista: Reserva[], e: unknown) => boolean | string;
 
 /** Uma ação da seção. Os arquivos que chegam durante ela não vão, e a tela diz. O envio é à parte (envios.ts). */
 interface EmCurso {
@@ -186,6 +190,8 @@ export function Reservas(props: Props) {
   // Muda quando "Ver a versão nova" põe os dados salvos no formulário: o formulário começa de novo com eles.
   const [geracaoDoForm, setGeracaoDoForm] = useState(0);
   const fase = useRef<FaseDoTexto>('aberto');
+  /** A da reserva nova no formulário. */
+  const criacao = useRef(criacaoNova());
   const [salvando, setSalvando] = useState(false);
   const [pedido, setPedido] = useState<Pedido>(null);
   const envio = useEnvio();
@@ -315,16 +321,16 @@ export function Reservas(props: Props) {
   }
 
   /**
-   * Roda uma escrita. Com a resposta perdida, 404 ou 409 `reserva_mudou`, a lista é relida antes de mostrar erro:
-   * `conferir` diz se o que se queria já está feito (no 409, é o reenvio de uma edição que já tinha sido gravada,
-   * C19). Senão, o 409 deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o
+   * Roda uma escrita. Com a resposta perdida, 404 ou 409 `reserva_mudou` ou `ja_salvo`, a lista é relida antes do erro:
+   * `conferir` diz se o que se queria já está feito (no 409, é o reenvio do que já tinha sido gravado, C19). Senão, o
+   * `reserva_mudou` deixa o texto no formulário e mostra "Ver a versão nova". Com 403, a tela estava velha: mostra o
    * erro, fecha a confirmação e relê. No formulário, 403 e 404 tiram o Salvar, e o texto fica (F16, D12).
    * `noCampo`, que só o formulário passa, mostra nele a recusa que é de um campo; com true, o erro geral não aparece.
    * `oQue`: o nome da escrita, se der para sair da tela antes do fim dela. true: a escrita valeu (ou a releitura mostrou que valeu).
    */
   async function escrever(
     acao: () => Promise<unknown>,
-    conferir: ((l: Reserva[]) => boolean) | null,
+    conferir: Conferir | null,
     semResposta: string = textos.viagem.semResposta,
     noCampo?: RecusarNoCampo,
     oQue?: string,
@@ -337,11 +343,12 @@ export function Reservas(props: Props) {
       // Conta trocada em outra aba: nada foi gravado, e o App refaz a tela. Sem repetir nada.
       if (telaSemConta(e)) return false;
       const mudouAntes = e instanceof ErroApi && e.codigo === 'reserva_mudou';
+      const repetida = jaSalvo(e);
       if (!vivo.current) {
-        if (mudouAntes && oQue !== undefined && sessao.vale()) await conferirDeFora(conferir, oQue);
+        if ((mudouAntes || repetida) && oQue !== undefined && sessao.vale()) await conferirDeFora(conferir, oQue, e);
         return false;
       }
-      if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404) || mudouAntes) {
+      if (e instanceof ErroRespostaPerdida || (e instanceof ErroApi && e.status === 404) || mudouAntes || repetida) {
         let lida: Reserva[];
         try {
           lida = await carregar();
@@ -359,19 +366,22 @@ export function Reservas(props: Props) {
             if (oQue !== undefined) seSair(oQue);
             return false;
           }
-          if (e instanceof ErroRespostaPerdida) {
+          if (e instanceof ErroRespostaPerdida || repetida) {
             setDesatualizada(true);
             erro(textos.viagem.semRespostaSemAtualizar);
+            if (oQue !== undefined) seSair(oQue);
             return false;
           }
           if (noCampo) impedir(e);
           else erro(mensagemDe(e));
           return false;
         }
-        if (conferir?.(lida)) {
+        const feito = conferir?.(lida, e) ?? false;
+        if (feito === true) {
           seSair(null);
           return true;
         }
+        if (feito !== false && oQue !== undefined) seSair(oQue, feito);
         if (!vivo.current) return false;
         if (mudouAntes) {
           // Excluída por outra pessoa depois do 409: não há versão nova para ver; o texto continua no formulário.
@@ -380,6 +390,11 @@ export function Reservas(props: Props) {
             marcarConflito();
             erro(mensagemDe(e));
           } else impedir(e);
+          return false;
+        }
+        if (feito !== false || repetida) {
+          // `ja_salvo` e fora da lista (ex.: excluída logo depois): só dá para dizer que não foi concluído.
+          erro(feito || mensagemDe(e));
           return false;
         }
         if (noCampo && !(e instanceof ErroRespostaPerdida)) {
@@ -412,14 +427,16 @@ export function Reservas(props: Props) {
   }
 
   /**
-   * 409 `reserva_mudou` a quem já saiu da viagem. Pode ser o reenvio de uma edição já gravada (P379): se a lista a mostra,
-   * nada é dito; sem a lista, o aviso pede para conferir.
+   * 409 `reserva_mudou` ou `ja_salvo` a quem já saiu da viagem. Pode ser o reenvio do que já foi gravado (P379): se a lista o
+   * mostra, nada é dito; sem a lista, o aviso pede para conferir.
    */
-  async function conferirDeFora(conferir: ((l: Reserva[]) => boolean) | null, oQue: string) {
+  async function conferirDeFora(conferir: Conferir | null, oQue: string, e: unknown) {
     try {
-      if (conferir?.(await listarReservas(conta, viagemId))) seSair(null);
-    } catch (e) {
-      if (!telaSemConta(e) && !(e instanceof ErroApi && e.status === 404)) seSair(oQue);
+      const feito = conferir?.(await listarReservas(conta, viagemId), e) ?? false;
+      if (feito === true) seSair(null);
+      else if (feito !== false) seSair(oQue, feito);
+    } catch (e2) {
+      if (!telaSemConta(e2) && !(e2 instanceof ErroApi && e2.status === 404)) seSair(oQue);
     }
   }
 
@@ -489,7 +506,10 @@ export function Reservas(props: Props) {
       setPedido(null);
       fase.current = 'aberto';
       setModo(novo);
-      if (novo.tipo === 'nova') abrirReservaNova();
+      if (novo.tipo === 'nova') {
+        criacao.current = criacaoNova();
+        abrirReservaNova();
+      }
     }, FORMULARIO_DA_RESERVA);
   }
 
@@ -567,16 +587,24 @@ export function Reservas(props: Props) {
         if (!ok) return;
       }
     } else {
+      const nova = criacao.current;
+      const corpo = corpoDeCriar(dados);
+      nova.enviados.add(JSON.stringify(corpo));
+      id = nova.id;
       const ok = await escrever(
         async () => {
-          id = (await criarReserva(conta, viagemId, corpoDeCriar(dados))).id;
+          id = (await criarReserva(conta, viagemId, { id: nova.id, ...corpo })).id;
         },
-        null,
+        (l, e) => {
+          const lida = l.find((r) => r.id === nova.id);
+          return lida !== undefined && (foiCriado(nova, e, reservaTem(lida, dados)) || tr.jaSalva);
+        },
         tr.semRespostaCriar,
         recusarNoCampo,
         tr.aReserva(dados.titulo),
       );
       if (!ok) return;
+      criacao.current = criacaoNova();
     }
     fase.current = 'resolvido';
     ultimosFusos.set(`${conta} ${viagemId}`, (dados.fim ?? dados.inicio).fuso);

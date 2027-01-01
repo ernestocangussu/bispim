@@ -420,6 +420,7 @@ for (const [qual, fim] of [
   ['voo', 'certo'],
   ['nova', 'certo'],
   ['voo', 'com a resposta perdida, e a releitura boa'],
+  ['nova', 'com a resposta perdida, e a releitura boa'],
 ] as const)
   test(`D7: ${qual === 'nova' ? 'reserva nova' : 'edição'} salva (${fim}): o formulário fecha, e sair da viagem em seguida não pergunta`, async ({
     page,
@@ -431,10 +432,10 @@ for (const [qual, fim] of [
     await sairSemPergunta(page);
   });
 
-test('D7: reserva nova com a resposta perdida: o formulário fica aberto, como na F03, e sair pergunta', async ({
+test('D7: reserva nova sem resposta e sem gravar: o formulário fica aberto, como na F03, e sair pergunta', async ({
   page,
 }) => {
-  const { soltar } = await salvarPreso(page, 'nova', 'perde');
+  const { soltar } = await salvarPreso(page, 'nova', { resp: null });
   soltar();
   await expect(page.getByTestId('erro')).toContainText('confira se a reserva aparece');
   await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);

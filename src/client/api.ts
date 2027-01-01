@@ -300,7 +300,8 @@ async function pedir<T>(
 const rota = (id: string) => `/api/viagens/${encodeURIComponent(id)}`;
 
 export const listarViagens = (conta: string) => pedir<ResumoViagem[]>(conta, 'GET', '/api/viagens');
-export const criarViagem = (conta: string, dados: DadosViagem) =>
+/** `id`: criado no aparelho. Já usado, a API responde 409 `ja_salvo`, sem gravar nada: repetir o pedido não duplica. */
+export const criarViagem = (conta: string, dados: DadosViagem & { id: string }) =>
   pedir<{ id: string }>(conta, 'POST', '/api/viagens', dados);
 export const abrirViagem = (conta: string, id: string) => pedir<Viagem>(conta, 'GET', rota(id));
 export const editarViagem = (conta: string, id: string, dados: DadosViagem & { membrosConvidam: boolean }) =>
@@ -335,14 +336,11 @@ export async function buscarCidades(conta: string, id: string, texto: string): P
   }
 }
 
-/** A tela da capa trata a falha do servidor de um jeito, e a resposta perdida de outro. */
-const daCapa = <T>(pedido: Promise<T>): Promise<T> =>
-  pedido.catch((e: unknown) => {
-    throw erroDaResposta(e);
-  });
-
-/** `dados.anterior`: a capa que a pessoa viu; se a de agora é outra, 409 `capa_mudou`. Repetir o `capaId` não muda nada. */
-export function gravarCapa(
+/**
+ * `dados.anterior`: a capa que a pessoa viu; se a de agora é outra, 409 `capa_mudou`. Repetir o `capaId` não muda nada.
+ * Quem envia trata a falha do servidor de um jeito, e a resposta perdida de outro.
+ */
+export async function gravarCapa(
   conta: string,
   id: string,
   capaId: string,
@@ -353,11 +351,15 @@ export function gravarCapa(
   corpo.set('dados', JSON.stringify(dados));
   corpo.set('claro', imagens.claro, 'claro.webp');
   corpo.set('escuro', imagens.escuro, 'escuro.webp');
-  return daCapa(pedir<{ ok: true }>(conta, 'PUT', rotaCapa(id, capaId), corpo, ESPERA_DO_ENVIO_MS));
+  try {
+    return await pedir<{ ok: true }>(conta, 'PUT', rotaCapa(id, capaId), corpo, ESPERA_DO_ENVIO_MS);
+  } catch (e) {
+    throw erroDaResposta(e);
+  }
 }
 
 export const tirarCapa = (conta: string, id: string, capaId: string) =>
-  daCapa(pedir<void>(conta, 'DELETE', rotaCapa(id, capaId)));
+  pedir<void>(conta, 'DELETE', rotaCapa(id, capaId));
 
 export const baixarCapa = (conta: string, id: string, capaId: string, tema: TemaDaCapa) =>
   baixar(conta, `${rotaCapa(id, capaId)}/${tema}`, ESPERA_DO_ENVIO_MS);
@@ -495,7 +497,8 @@ const rotaAnexo = (id: string, reservaId: string, anexoId: string) =>
   `${rotaReserva(id, reservaId)}/anexos/${encodeURIComponent(anexoId)}`;
 
 export const listarReservas = (conta: string, id: string) => pedir<Reserva[]>(conta, 'GET', rotaReservas(id));
-export const criarReserva = (conta: string, id: string, dados: DadosReserva) =>
+/** `dados.id`: como em `criarViagem`. */
+export const criarReserva = (conta: string, id: string, dados: DadosReserva & { id: string }) =>
   pedir<{ id: string }>(conta, 'POST', rotaReservas(id), dados);
 /** `versao`: a da reserva lida pela tela. Se outra gravação veio antes, a API responde 409 `reserva_mudou`. */
 export const editarReserva = (conta: string, id: string, reservaId: string, versao: number, dados: DadosReserva) =>

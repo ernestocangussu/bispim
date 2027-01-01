@@ -14,7 +14,9 @@ export type Recusa =
   | 'criador_precisa_transferir'
   | 'limite_de_convites'
   | 'nao_e_membro_ativo'
-  | 'limite_de_viagens';
+  | 'limite_de_viagens'
+  /** O id da viagem nova já é de uma que existe. Não diz de quem. */
+  | 'ja_salvo';
 
 /** `eu` é a pessoa ?2, membro ativo da viagem `v`. */
 export const EU = `viagem v JOIN membro eu ON eu.viagem_id = v.id AND eu.user_id = ?2 AND eu.saiu_em IS NULL`;
@@ -58,28 +60,35 @@ export async function listarViagens(db: D1Database, userId: string) {
   return results.map(({ criador, membros, ...viagem }) => ({ ...viagem, papel: papelDe(criador), membros }));
 }
 
-/** Id da viagem nova, com a pessoa como criador e membro; null se ela já tem o máximo. */
+/**
+ * Id da viagem nova, com a pessoa como criador e membro, ou a recusa. `id`: o criado no aparelho; repetir o pedido não muda
+ * nada.
+ */
 export async function criarViagem(
   db: D1Database,
   userId: string,
-  dados: { nome: string; dataInicio: string; dataFim: string },
-): Promise<string | null> {
-  const id = crypto.randomUUID();
-  const [criada] = await db.batch([
+  { id = crypto.randomUUID(), ...dados }: { id?: string; nome: string; dataInicio: string; dataFim: string },
+): Promise<{ id: string } | Recusa> {
+  const [leitura, criada] = await db.batch([
+    db.prepare(`SELECT EXISTS (SELECT 1 FROM viagem WHERE id = ?1) AS usado`).bind(id),
     db
       .prepare(
         `INSERT INTO viagem (id, nome, data_inicio, data_fim, criador_id, criado_em, atualizado_em)
          SELECT ?1, ?3, ?4, ?5, ?2, ${AGORA}, ${AGORA}
-         WHERE (SELECT count(*) FROM viagem WHERE criador_id = ?2) < ${VIAGENS_MAX}`,
+         WHERE (SELECT count(*) FROM viagem WHERE criador_id = ?2) < ${VIAGENS_MAX}
+         ON CONFLICT (id) DO NOTHING`,
       )
       .bind(id, userId, dados.nome, dados.dataInicio, dados.dataFim),
+    // Logo depois da viagem: `changes()` diz se ela acabou de entrar. Os membros de uma que já existia não mudam.
     db
       .prepare(
-        `INSERT INTO membro (viagem_id, user_id, entrou_em) SELECT id, criador_id, criado_em FROM viagem WHERE id = ?1`,
+        `INSERT INTO membro (viagem_id, user_id, entrou_em)
+         SELECT id, criador_id, criado_em FROM viagem WHERE id = ?1 AND changes() > 0`,
       )
       .bind(id),
   ]);
-  return mudou(criada) ? id : null;
+  if (mudou(criada)) return { id };
+  return primeira<{ usado: number }>(leitura)?.usado ? 'ja_salvo' : 'limite_de_viagens';
 }
 
 export async function abrirViagem(db: D1Database, viagemId: string, userId: string) {
@@ -121,6 +130,8 @@ export async function abrirViagem(db: D1Database, viagemId: string, userId: stri
 }
 
 export interface Edicao {
+  /** Só ao criar: o id criado no aparelho. */
+  id?: string;
   nome?: string;
   dataInicio?: string;
   dataFim?: string;

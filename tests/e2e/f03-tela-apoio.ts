@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Page, Request } from '@playwright/test';
-import { ERRO_404, Mundo, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
+import { ERRO_404, idRuim, Mundo, type Pessoa, type Resp, type ViagemSim } from './f14-tela-apoio';
 
 // F03, telas: a API de reservas e anexos simulada com estado, por cima da API simulada da F14 (o WebKit do Playwright
 // não simula passkey). Segue a seção "API" da spec da F03 (e, nos campos de transporte, a da F17). O servidor de verdade está em f03-anexos.passkey.spec.ts e,
@@ -302,7 +302,9 @@ export class MundoF03 extends Mundo {
    */
   private corpoRuim(c: Record<string, unknown>, novo: boolean): Resp | null {
     if (typeof c !== 'object' || c === null || Array.isArray(c)) return erro(400, 'corpo_invalido');
-    for (const k of Object.keys(c)) if (!CAMPOS.has(k)) return erro(400, 'corpo_invalido');
+    // I15, PR 2: `id` só no POST.
+    for (const k of Object.keys(c)) if (!CAMPOS.has(k) && !(novo && k === 'id')) return erro(400, 'corpo_invalido');
+    if (novo && idRuim(c)) return erro(400, 'corpo_invalido');
     const tipo = novo || 'tipo' in c ? (c.tipo as string) : null;
     if (tipo !== null && !TIPOS_RESERVA.includes(tipo as never)) return erro(400, 'tipo_invalido');
     if (novo || 'titulo' in c) {
@@ -418,8 +420,10 @@ export class MundoF03 extends Mundo {
     if (!reservaId) {
       if (metodo === 'GET') return { status: 200, json: this.ordenadas(v).map((r) => this.item(v, r, eu.id)) };
       if (metodo !== 'POST') return ERRO_404;
+      // I15, D1 e D2: id repetido, de qualquer viagem, não muda nada. Antes do limite: repetir depois da última vaga.
+      if (this.porId(c.id as string)) return erro(409, 'ja_salvo');
       const r: ReservaSim = {
-        id: randomUUID(),
+        id: (c.id as string | undefined) ?? randomUUID(),
         viagemId: v.id,
         criadoPor: eu.id,
         tipo: '',

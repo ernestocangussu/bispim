@@ -27,6 +27,8 @@ export type RecusaReserva =
   | 'link_nao_usado'
   | 'campo_nao_usado'
   | 'reserva_mudou'
+  /** O id da reserva nova já é de uma que existe. Não diz de quem nem de que viagem. */
+  | 'ja_salvo'
   | 'limite_de_reservas'
   | 'limite_de_anexos'
   | 'espaco_da_viagem'
@@ -100,6 +102,8 @@ export interface Lugar {
 }
 
 export interface DadosReserva {
+  /** Só ao criar: o id criado no aparelho. */
+  id?: string;
   tipo?: TipoReserva;
   titulo?: string;
   inicio?: Ponta;
@@ -236,15 +240,17 @@ export async function listarReservas(db: D1Database, viagemId: string, userId: s
   }));
 }
 
-/** Id da reserva nova, ou a recusa. `dados` já vem conferido, com tipo, título e início. */
+/**
+ * Id da reserva nova, ou a recusa. `dados` já vem conferido, com tipo, título e início. Repetir o pedido com o mesmo `id` não
+ * muda nada.
+ */
 export async function criarReserva(
   db: D1Database,
   viagemId: string,
   userId: string,
   dados: DadosReserva & Required<Pick<DadosReserva, 'tipo' | 'titulo' | 'inicio'>>,
 ): Promise<{ id: string } | RecusaReserva> {
-  const id = crypto.randomUUID();
-  const { inicio, fim, lugar } = dados;
+  const { id = crypto.randomUUID(), inicio, fim, lugar } = dados;
   const valores = [
     viagemId,
     userId,
@@ -276,8 +282,8 @@ export async function criarReserva(
   const [leitura, criada] = await db.batch([
     comando(
       db,
-      `SELECT ${RESERVAS} AS reservas, ${INICIO_FORA} AS inicioFora, ${FIM_FORA} AS fimFora, ${PESSOAS_OK} AS pessoasOk
-       FROM ${ACESSO}`,
+      `SELECT EXISTS (SELECT 1 FROM reserva WHERE id = ?3) AS usado, ${RESERVAS} AS reservas,
+         ${INICIO_FORA} AS inicioFora, ${FIM_FORA} AS fimFora FROM ${ACESSO}`,
       valores,
     ),
     comando(
@@ -288,20 +294,24 @@ export async function criarReserva(
        SELECT ?3, ?1, ?2, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
          ${AGORA}, ${AGORA}
        WHERE EXISTS (SELECT 1 FROM ${ACESSO}) AND ${RESERVAS} < ${RESERVAS_POR_VIAGEM_MAX}
-         AND NOT ${INICIO_FORA} AND NOT ${FIM_FORA} AND ${PESSOAS_OK}`,
+         AND NOT ${INICIO_FORA} AND NOT ${FIM_FORA} AND ${PESSOAS_OK}
+       ON CONFLICT (id) DO NOTHING`,
       valores,
     ),
-    // Só se a reserva acabou de ser criada neste batch.
+    // Logo depois da reserva: `changes()` diz se ela acabou de entrar. As pessoas de uma que já existia não mudam.
     comando(
       db,
       `INSERT INTO reserva_pessoa (reserva_id, user_id)
-       SELECT r.id, j.value FROM reserva r, json_each(?4) j WHERE r.id = ?3 AND r.viagem_id = ?1`,
+       SELECT r.id, j.value FROM reserva r, json_each(?4) j
+       WHERE r.id = ?3 AND r.viagem_id = ?1 AND changes() > 0`,
       valores,
     ),
   ]);
-  const d = primeira<{ reservas: number; inicioFora: number; fimFora: number; pessoasOk: number }>(leitura);
+  const d = primeira<{ usado: number; reservas: number; inicioFora: number; fimFora: number }>(leitura);
   if (!d) return 'nao_encontrado';
   if (mudou(criada)) return { id };
+  // Antes das outras: o que já foi salvo não vira limite atingido, nem data fora se a viagem mudou depois.
+  if (d.usado) return 'ja_salvo';
   if (d.reservas >= RESERVAS_POR_VIAGEM_MAX) return 'limite_de_reservas';
   if (d.inicioFora) return 'inicio_fora_da_viagem';
   if (d.fimFora) return 'fim_fora_da_viagem';

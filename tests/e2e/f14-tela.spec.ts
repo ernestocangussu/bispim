@@ -10,6 +10,7 @@ import {
   SEM_REDE,
   semCompartilhar,
   simularF14,
+  UUID,
   VIAGENS,
   viagemGet,
   type Pessoa,
@@ -269,7 +270,7 @@ test.describe('Telas: lista de viagens', () => {
         await expect(page).toHaveURL(/\/admin\/viagens\//);
         await abrirEdicao(page);
         expect(m.corpos(/^POST \/api\/viagens$/)).toEqual([
-          { nome: 'Um dia', dataInicio: '2027-03-01', dataFim: '2027-03-01' },
+          { id: expect.stringMatching(UUID), nome: 'Um dia', dataInicio: '2027-03-01', dataFim: '2027-03-01' },
         ]);
         expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/), 'nenhum pedido a mais').toBe(1);
         await expect(page.getByTestId('campo-inicio')).toHaveValue('2027-03-01');
@@ -972,7 +973,7 @@ test.describe('Remover, sair, transferir e excluir: confirmação na própria te
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('Resposta perdida', () => {
-  test('Criar: a tela relê a lista antes de liberar o botão, e a viagem criada aparece (sem criar de novo)', async ({
+  test('Criar: a tela relê a lista, acha a viagem criada e a abre, como se a resposta tivesse chegado (I15, D3)', async ({
     page,
   }) => {
     const m = await simularF14(page, (m) => m.entrarComo(m.pessoa('Ana')));
@@ -983,7 +984,10 @@ test.describe('Resposta perdida', () => {
     await preencherViagem(page, 'Lisboa', '2027-02-01', '2027-02-10');
     await page.getByTestId('salvar-viagem').click();
     await expect.poll(() => m.contar(VIAGENS)).toBeGreaterThan(antes);
-    await expect(page.getByTestId('salvar-viagem')).toBeEnabled();
+    await expect(page.getByTestId('titulo-viagem')).toHaveText('Lisboa');
+    expect(new URL(page.url()).pathname).toBe(`/admin/viagens/${m.viagens[0]!.id}`);
+    await expect(page.getByTestId('salvar-viagem')).toHaveCount(0);
+    await expect(page.getByTestId('erro')).toHaveCount(0);
     expect(m.viagens).toHaveLength(1);
     expect(await m.contarEnviadosDepois(/^POST \/api\/viagens$/)).toBe(1);
     await abrirBarra(page);

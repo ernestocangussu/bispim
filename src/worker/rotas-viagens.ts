@@ -4,7 +4,7 @@ import { PARAMETRO_CONVITE } from '../shared/convite';
 import { dataValida, validarNomeViagem } from '../shared/viagem';
 import type { Auth } from './auth';
 import { aceitarConvite, consultarConvite } from './convite';
-import { exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
+import { ehUuid, exigirOrigem, exigirSessao, lerCampos, lerTexto, semCache, type ComSessao } from './pedido';
 import { registrarRotasCapa } from './rotas-capa';
 import { registrarRotasChecklist } from './rotas-checklist';
 import { registrarRotasGastos } from './rotas-gastos';
@@ -39,6 +39,7 @@ const STATUS = {
   limite_de_convites: 409,
   nao_e_membro_ativo: 409,
   limite_de_viagens: 409,
+  ja_salvo: 409,
 } as const satisfies Record<Recusa, number>;
 
 const recusar = (c: Context, erro: Recusa) => c.json({ erro }, STATUS[erro]);
@@ -47,12 +48,20 @@ const semConteudo = (c: Context, recusa: Recusa | null) => (recusa ? recusar(c, 
 
 type ErroDeDados = 'corpo_invalido' | 'nome_invalido' | 'datas_invalidas';
 
-/** Confere os campos presentes. A ordem das datas, aqui, só quando vêm as duas. */
-async function lerEdicao(req: Request, editaOpcao: boolean): Promise<Edicao | ErroDeDados> {
-  const campos = ['nome', 'dataInicio', 'dataFim', 'membrosConvidam'] as const;
-  const corpo = await lerCampos(req, editaOpcao ? campos : campos.slice(0, 3));
+/** Confere os campos presentes. A ordem das datas, aqui, só quando vêm as duas. `id` só ao criar; a opção, só ao editar. */
+async function lerEdicao(req: Request, criando: boolean): Promise<Edicao | ErroDeDados> {
+  const corpo: Partial<Record<keyof Edicao, unknown>> | null = await lerCampos(req, [
+    'nome',
+    'dataInicio',
+    'dataFim',
+    criando ? 'id' : 'membrosConvidam',
+  ]);
   if (!corpo) return 'corpo_invalido';
   const edicao: Edicao = {};
+  if (corpo.id !== undefined) {
+    if (!ehUuid(corpo.id)) return 'corpo_invalido';
+    edicao.id = corpo.id;
+  }
   const { dataInicio, dataFim, membrosConvidam } = corpo;
   if (corpo.nome !== undefined) {
     const nome = validarNomeViagem(corpo.nome);
@@ -82,13 +91,13 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   rotas.get('/', async (c) => c.json(await listarViagens(c.env.DB, c.get('userId'))));
 
   rotas.post('/', async (c) => {
-    const dados = await lerEdicao(c.req.raw, false);
+    const dados = await lerEdicao(c.req.raw, true);
     if (typeof dados === 'string') return c.json({ erro: dados }, 400);
-    const { nome, dataInicio, dataFim } = dados;
+    const { id, nome, dataInicio, dataFim } = dados;
     if (!nome) return c.json({ erro: 'nome_invalido' }, 400);
     if (!dataInicio || !dataFim) return c.json({ erro: 'datas_invalidas' }, 400);
-    const id = await criarViagem(c.env.DB, c.get('userId'), { nome, dataInicio, dataFim });
-    return id ? c.json({ id }, 201) : recusar(c, 'limite_de_viagens');
+    const criada = await criarViagem(c.env.DB, c.get('userId'), { id, nome, dataInicio, dataFim });
+    return typeof criada === 'string' ? recusar(c, criada) : c.json(criada, 201);
   });
 
   rotas.get('/:id', async (c) => {
@@ -97,7 +106,7 @@ export function criarRotasViagens(obterAuth: () => Auth) {
   });
 
   rotas.patch('/:id', async (c) => {
-    const edicao = await lerEdicao(c.req.raw, true);
+    const edicao = await lerEdicao(c.req.raw, false);
     if (typeof edicao === 'string') return c.json({ erro: edicao }, 400);
     const recusa = await editarViagem(c.env.DB, c.req.param('id'), c.get('userId'), edicao);
     return recusa ? recusar(c, recusa) : c.json({ ok: true });
