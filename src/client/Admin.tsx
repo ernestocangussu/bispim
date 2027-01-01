@@ -4,6 +4,7 @@ import { ErroApi, listarPessoas, type Pessoa } from './api';
 import { Camada, Mensagens } from './camadas';
 import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
+import { EnvioEmCurso, useSoltarFora } from './EnvioEmCurso';
 import { aoContinuarEditando, irPara } from './guarda';
 import { Icone } from './icones';
 import { ListaViagens } from './ListaViagens';
@@ -61,6 +62,8 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
     setPessoas((lista) => lista && lista.map((p) => (p.id === usuario.id ? { ...p, nome: usuario.nome } : p)));
   }, [usuario.id, usuario.nome]);
 
+  useSoltarFora();
+
   const navegacao = (
     <nav aria-label={textos.viagens.titulo} className="navegacao">
       <Link para="/admin" className="lado-item" atual={rota.tipo === 'admin' ? 'page' : undefined}>
@@ -85,6 +88,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
         <div className="lado vidro">
           <p className="marca">{textos.app.titulo}</p>
           {navegacao}
+          <EnvioEmCurso />
           <button
             type="button"
             tabIndex={0}
@@ -153,6 +157,7 @@ export function Admin({ rota, usuario, principal, conta }: Props) {
           )}
         </div>
       </main>
+      {!largo && <EnvioEmCurso />}
       {!largo && gavetaAberta && (
         <Camada tipo="lateral" titulo={textos.app.titulo} testid="folha" aoFechar={() => setGavetaAberta(false)}>
           {navegacao}

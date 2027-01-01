@@ -20,6 +20,7 @@ import {
   type Usuario,
 } from './conta';
 import { Entrada } from './Entrada';
+import { cancelarEnvios } from './envios';
 import { ParticiparViagem } from './ParticiparViagem';
 import { PerguntaDeDescarte } from './PerguntaDeDescarte';
 import { codigoInicial, tirarCodigoDaUrl } from './recuperacao';
@@ -465,6 +466,8 @@ export function App() {
       navegar(inicioComConvite(), { substituir: true, outroUso: true });
     };
     const encerrar = async () => {
+      // Com a sessão ainda aberta: a lista diz o que já tinha entrado. Se a saída falhar, a pessoa vê os que não foram.
+      await cancelarEnvios();
       let lida: SessaoLida | undefined;
       try {
         await sair();

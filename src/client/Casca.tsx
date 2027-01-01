@@ -6,7 +6,8 @@ import { AvisoDoCodigo, useCodigo } from './CodigoDaConta';
 import { Mensagens } from './camadas';
 import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
-import { antesDeDescartar, aoContinuarEditando } from './guarda';
+import { quantosFaltam } from './envios';
+import { antesDeSair, aoContinuarEditando } from './guarda';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
 import { antesDeMudar, caminhoDaSecao, caminhoDaViagem, useLocal, type Rota } from './rota';
@@ -139,7 +140,7 @@ export function Casca(props: Props) {
       relendo={props.relendo}
       executar={executar}
       noComputador={admin}
-      aoSair={() => antesDeDescartar(props.aoSair)}
+      aoSair={() => antesDeSair(props.aoSair, quantosFaltam())}
       aoTrocarNome={props.aoTrocarNome}
       aoFechar={() => setContaAberta(false)}
     />

@@ -1306,8 +1306,24 @@
       0 6px 20px #0000001f;
     font-weight: 500;
   }
-  .mensagem > p {
+  .mensagem > p,
+  .falhas {
     min-width: 0;
+  }
+  /* Ficam até a pessoa fechar: uma lista longa não pode tomar a tela. */
+  .falhas {
+    flex: 1;
+    max-height: 40vh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  .falhas p + p,
+  .falhas p + div {
+    margin-top: 0.5rem;
+  }
+  .falhas + .redondo {
+    margin: -0.5rem -0.625rem -0.5rem 0;
+    background: transparent;
   }
   .mensagem > .icone {
     margin-top: 0.1rem;
@@ -2067,10 +2083,53 @@
   .lado-conta {
     flex: none;
   }
+  /* O envio de anexos, acima da conta. */
+  .envio {
+    flex: none;
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-radius: 0.875rem;
+    background: var(--card2);
+  }
+  .envio-nome {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .envio-texto {
+    min-width: 0;
+  }
+  .envio > progress {
+    width: 100%;
+    height: 0.375rem;
+    accent-color: var(--azul);
+  }
+  /* Na tela estreita, no pé: a tela e o painel da reserva terminam acima dele. */
+  .mesa:has(> .envio) {
+    --envio: calc(max(44px, 2.75rem) + 1.75rem + env(safe-area-inset-bottom));
+  }
+  .mesa > .envio {
+    position: absolute;
+    inset: auto 0 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    column-gap: 0.75rem;
+    height: var(--envio);
+    padding: 0.5rem calc(1rem + env(safe-area-inset-right)) 0 calc(1rem + env(safe-area-inset-left));
+    border-radius: 0;
+    border-top: 0.5px solid var(--lin);
+  }
+  .mesa > .envio > progress {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
   .meio {
     --alto: 0.75rem;
     flex: 1;
     min-width: 0;
+    margin-bottom: var(--envio, 0px);
     overflow-y: auto;
     scroll-padding: 5rem 0 1rem;
   }
@@ -2277,7 +2336,7 @@
   }
   /* A tela toda, com os botões do topo por cima. */
   [data-painel='cobre'] .painel {
-    inset: 0 0 var(--faixa);
+    inset: 0 0 calc(var(--faixa) + var(--envio, 0px));
     padding-top: var(--alto);
   }
   @media (min-width: 900px) {

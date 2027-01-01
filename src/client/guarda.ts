@@ -2,6 +2,7 @@
 // registra aqui; a pergunta é uma só para todos, e quem a mostra é PerguntaDeDescarte.tsx.
 import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { sinalDaSessao } from './api';
 import { criarPiso, interpretar, navegar, vigiarVolta, type Rota } from './rota';
 
 /**
@@ -37,6 +38,8 @@ interface Pergunta {
   aoDescartar: () => void;
   /** Antes de o foco voltar ao campo: leva à seção do formulário, se ela não está à vista. */
   aoContinuar?: () => void;
+  /** Sair da conta com arquivos ainda por enviar. */
+  comEnvios?: boolean;
 }
 
 const abertos = new Set<RefObject<Registrado>>();
@@ -75,6 +78,23 @@ export const antesDeDescartar = (acao: () => void, parte?: string) =>
     [...abertos].filter((t) => parte === undefined || t.current.parte === parte),
     acao,
   );
+
+/** Sair da conta. Com texto não salvo e arquivos por enviar (`faltam`), a pergunta é uma só. */
+export function antesDeSair(acao: () => void, faltam: number) {
+  if (faltam === 0) {
+    antesDeDescartar(acao);
+    return;
+  }
+  if (pergunta) return;
+  const textos = [...abertos].filter(emRisco);
+  const nova: Pergunta = { textos, onde: textos.map((t) => t.current.onde), aoDescartar: acao, comEnvios: true };
+  mostrar(nova);
+  // A sessão acabou antes da resposta: a pergunta não fica para quem entrar.
+  const fechar = () => {
+    if (pergunta === nova) mostrar(null);
+  };
+  sinalDaSessao().addEventListener('abort', fechar, { once: true });
+}
 
 /** A pessoa pediu para ir a `endereco`. O que o app faz sozinho usa `navegar`, que nunca pergunta. */
 export function irPara(endereco: string, acao: () => void = () => navegar(endereco)) {
@@ -133,7 +153,8 @@ export function continuarEditando() {
   if (!p) return;
   flushSync(() => {
     mostrar(null);
-    ouvintesDeContinuar.forEach((f) => f());
+    // Só com arquivos por enviar, não há formulário a que voltar.
+    if (p.textos.length > 0) ouvintesDeContinuar.forEach((f) => f());
   });
   if (p.aoContinuar) flushSync(p.aoContinuar);
   p.textos[0]?.current.focar();
@@ -165,9 +186,33 @@ function aoDescarregar(e: BeforeUnloadEvent) {
     ligando = false;
     return;
   }
-  if (![...abertos].some((t) => t.current.fase.current !== 'resolvido' && t.current.alterado())) return;
+  const comTexto = [...abertos].some((t) => t.current.fase.current !== 'resolvido' && t.current.alterado());
+  if (!comTexto && !enviando) return;
   e.preventDefault();
   e.returnValue = true;
+}
+
+let enviando = false;
+let vigiandoAba = false;
+
+/** O navegador só pergunta ao fechar a aba enquanto há algo a perder: um formulário aberto ou um envio. */
+function vigiarAba() {
+  const precisa = abertos.size > 0 || enviando;
+  if (precisa === vigiandoAba) return;
+  vigiandoAba = precisa;
+  if (precisa) {
+    window.addEventListener('beforeunload', aoDescarregar);
+    window.addEventListener('click', aoTocar);
+  } else {
+    window.removeEventListener('beforeunload', aoDescarregar);
+    window.removeEventListener('click', aoTocar);
+  }
+}
+
+/** Com arquivos sendo enviados, fechar a aba também pergunta. */
+export function perguntarAoFecharAba(sim: boolean) {
+  enviando = sim;
+  vigiarAba();
 }
 
 const CAMPOS = 'input, select, textarea';
@@ -206,21 +251,15 @@ export function useTextoAberto(
     if (raiz?.contains(document.activeElement) && document.activeElement?.matches(CAMPOS)) {
       campo.current = document.activeElement as HTMLElement;
     }
-    if (abertos.size === 0) {
-      window.addEventListener('beforeunload', aoDescarregar);
-      window.addEventListener('click', aoTocar);
-    }
     abertos.add(atual);
+    vigiarAba();
     return () => {
       raiz?.removeEventListener('focusin', aoFocar);
       raiz?.removeEventListener('keyup', aoTeclar);
       abertos.delete(atual);
-      if (abertos.size === 0) {
-        window.removeEventListener('beforeunload', aoDescarregar);
-        window.removeEventListener('click', aoTocar);
-      }
+      vigiarAba();
       // O formulário saiu por outro motivo (ex.: a sessão venceu): não há mais o que perguntar.
-      if (pergunta?.textos.every((t) => !abertos.has(t))) mostrar(null);
+      if (!pergunta?.comEnvios && pergunta?.textos.every((t) => !abertos.has(t))) mostrar(null);
     };
   }, [form]);
   const emPerigo = texto.alterado && !salvando;
