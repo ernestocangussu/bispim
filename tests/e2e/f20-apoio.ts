@@ -27,17 +27,22 @@ export const VIAGEM = /^GET \/api\/viagens\/[^/]+$/;
 export const RESERVAS = /^GET \/api\/viagens\/[^/]+\/reservas$/;
 export const ANEXO = /^GET \/api\/viagens\/[^/]+\/reservas\/[^/]+\/anexos\/[^/]+$/;
 export const SAIR = /^POST \/api\/auth\/sign-out$/;
+/** O servidor confere o passkey novo: criar conta e recuperar conta. */
+export const CADASTRO = /^POST \/api\/auth\/passkey\/verify-registration$/;
 export const API = /^[A-Z]+ \/api\//;
 export const LEITOR = /^GET \/assets\/pdfjs-[^/]+\//;
 /** Navegação: pedido de página. */
 export const PAGINA = /^PAGINA /;
+
+/** Convite que só cria conta, sem viagem. */
+export const CONVITE = 'convite-inventado'.padEnd(43, 'A');
 
 const PARADA = '/__parada';
 
 export class Casa {
   m = new MundoF03();
   pedidos: Pedido[] = [];
-  /** Quem entra pela passkey simulada. */
+  /** Quem entra pela passkey simulada, também ao criar e ao recuperar conta. */
   quemEntra: () => Pessoa = () => this.m.eu!;
   /** Regra da rede: a primeira que casa vale; sem nenhuma, boa. */
   regras: [RegExp, Rede][] = [];
@@ -116,10 +121,26 @@ export class Casa {
   private api(req: http.IncomingMessage, u: URL, corpo: Buffer): Resp {
     const { pathname } = u;
     if (pathname === '/api/health') return { status: 200, json: { ok: true } };
+    if (pathname === '/api/recuperacao/consultar') return { status: 200, json: { nome: this.quemEntra().nome } };
     if (pathname.startsWith('/api/recuperacao'))
       return { status: 200, json: { temCodigo: true, criadoEm: 1, recuperadaEm: null } };
     if (pathname.endsWith('/generate-authenticate-options'))
       return { status: 200, json: { challenge: 'A'.repeat(43), rpId: 'localhost', allowCredentials: [] } };
+    if (pathname.endsWith('/generate-register-options'))
+      return {
+        status: 200,
+        json: {
+          challenge: 'A'.repeat(43),
+          rp: { name: 'Bispim', id: 'localhost' },
+          user: { id: 'AAAA', name: 'x', displayName: 'x' },
+          pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+          excludeCredentials: [],
+        },
+      };
+    if (pathname.endsWith('/verify-registration')) {
+      this.m.entrarComo(this.quemEntra());
+      return { status: 200, json: { id: 'passkey' } };
+    }
     if (pathname.endsWith('/verify-authentication')) {
       const p = this.quemEntra();
       this.m.entrarComo(p);
@@ -146,7 +167,13 @@ export class Casa {
       url: () => u.href,
       headers: () => req.headers,
     } as unknown as Request;
-    return this.m.contaMudou(pedido) ?? this.m.responder(req.method!, pathname, json, pedido);
+    const mudou = this.m.contaMudou(pedido);
+    if (mudou) return mudou;
+    if (pathname === '/api/convites/consultar')
+      return (json as { token?: string } | null)?.token === CONVITE
+        ? { status: 200, json: { deViagem: false } }
+        : { status: 404, json: { erro: 'convite_invalido' } };
+    return this.m.responder(req.method!, pathname, json, pedido);
   }
 }
 
@@ -162,11 +189,18 @@ async function credencialFalsa(ctx: BrowserContext): Promise<void> {
       type: 'public-key',
       authenticatorAttachment: 'platform',
       getClientExtensionResults: () => ({}),
-      response: { clientDataJSON: bytes(), authenticatorData: bytes(), signature: bytes(), userHandle: bytes() },
+      response: {
+        clientDataJSON: bytes(),
+        attestationObject: bytes(),
+        authenticatorData: bytes(),
+        signature: bytes(),
+        userHandle: bytes(),
+        getTransports: () => ['internal'],
+      },
     };
     Object.defineProperty(navigator, 'credentials', {
       configurable: true,
-      value: { get: () => Promise.resolve(credencial) },
+      value: { create: () => Promise.resolve(credencial), get: () => Promise.resolve(credencial) },
     });
   });
 }
@@ -394,6 +428,27 @@ export const nadaNoBanco = async (page: Page, mensagem = 'nada no banco') =>
       { message: mensagem, timeout: 10_000 },
     )
     .toEqual({ viagens: 0, anexos: 0 });
+
+/** Numa página nova, sem internet: o app abre e não oferece nem mostra nada guardado. */
+export async function nadaSemInternet(x: Montagem, onde: string): Promise<void> {
+  await semInternet(x);
+  const page = await abrirApp(x);
+  await expect(page.getByText('Sem conexão').first(), onde).toBeVisible();
+  // O botão viria em até 5 s.
+  await passou(5000);
+  await expect(page.getByTestId('abrir-guardados'), onde).toHaveCount(0);
+  await expect(page.locator('body'), onde).not.toContainText(DE_ANA);
+  await page.close();
+}
+/** Numa página nova, sem internet: tudo à vista de novo. */
+export async function tudoSemInternet(x: Montagem, onde: string): Promise<void> {
+  await semInternet(x);
+  const page = await abrirApp(x);
+  await verGuardados(page);
+  for (const id of ['farol', 'pousada', 'voo'])
+    await expect(page.getByTestId(`guardado-reserva-${id}`), onde).toBeVisible();
+  await page.close();
+}
 
 /**
  * Vigia instalado antes de a página carregar: anota cada texto proibido e cada pedaço da tela dos guardados que apareça, a cada

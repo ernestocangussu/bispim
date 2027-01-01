@@ -9,6 +9,7 @@ import {
   comCasa,
   comInternet,
   conteudo,
+  DE_ANA,
   em,
   errosDoApp,
   EU,
@@ -18,11 +19,14 @@ import {
   leitorGuardado,
   leitorInteiro,
   nadaNoBanco,
+  nadaSemInternet,
   PAGINA,
   passou,
   RESERVAS,
+  SAIR,
   semInternet,
   sha256,
+  tudoSemInternet,
   verGuardados,
   VIAGENS,
   type Montagem,
@@ -624,3 +628,57 @@ test('C21: o /admin não baixa nem guarda anexos, nem o leitor; a mesma conta, n
     await guardarTudo(x);
   });
 });
+
+for (const [nome, saida] of [
+  ['a saída normal', 'boa'],
+  ['a resposta de Sair se perde', 'perdida'],
+  ['Sair falha (500) e a sessão continua', 500],
+] as const)
+  test(`C11 e C21: sair pelo /admin, com guardados no mesmo navegador: ${nome}`, async ({ context, baseURL }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      await (await guardarTudo(x)).close();
+      const antes = await conteudo(x.parada);
+      const de = x.c.pedidos.length;
+      const page = await abrirApp(x, '/admin/viagens/serra/reservas');
+      await expect(page.getByTestId('reserva-farol')).toBeVisible();
+      await abrirConta(page);
+
+      if (saida === 'boa') {
+        // Com a saída a caminho, outra abertura do app no mesmo navegador já não mostra nada.
+        x.c.rede([SAIR, 'presa'], [/./, 'cai']);
+        await page.getByTestId('sair').click();
+        await expect.poll(() => x.c.contar(SAIR, de)).toBe(1);
+        const iphone = await abrirApp(x);
+        await expect(iphone.getByText('Sem conexão').first()).toBeVisible();
+        await passou(5000);
+        await expect(iphone.getByTestId('abrir-guardados')).toHaveCount(0);
+        await expect(iphone.locator('body')).not.toContainText(DE_ANA);
+        await iphone.close();
+        x.c.rede();
+        x.c.soltar();
+      } else {
+        x.c.rede([SAIR, saida]);
+        await page.getByTestId('sair').click();
+        // O Chromium repete sozinho o pedido cuja conexão caiu: o app pede uma vez, e o servidor vê mais.
+        await expect.poll(() => x.c.contar(SAIR, de)).toBeGreaterThan(0);
+      }
+
+      if (saida === 500) {
+        await expect(page.getByTestId('erro')).toBeVisible();
+        await expect
+          .poll(async () => (await banco(x.parada)).dono, 'sem a marca de saída')
+          .toMatchObject({ conta: 'ana', saida: null });
+        expect(await conteudo(x.parada)).toEqual(antes);
+        await page.close();
+        await tudoSemInternet(x, nome);
+      } else {
+        await expect(page.getByTestId('entrar')).toBeVisible();
+        await expect(page.getByTestId('abrir-guardados')).toHaveCount(0);
+        await nadaNoBanco(x.parada);
+        expect(JSON.stringify((await banco(x.parada)).dono ?? {})).not.toContain('Ana');
+        await page.close();
+        await nadaSemInternet(x, nome);
+      }
+      expect(x.c.contar(ANEXO, de), 'nada é baixado').toBe(0);
+    });
+  });

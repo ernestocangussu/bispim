@@ -16,15 +16,21 @@ export const aumentar = (page: Page, letra: number) =>
 const problemas = (page: Page, partes: string) =>
   page.evaluate((partes) => {
     const ruins = new Set<string>();
-    /** O pedaço que se vê: o que está rolado para trás do pé da folha não cobre nada. */
+    /**
+     * O pedaço que se vê: o que está rolado para trás do pé da folha, ou que uma caixa corta (`hidden`, `clip`), não cobre nada.
+     * `cortado`: quanto da altura a caixa cortou, sem contar o que se alcança rolando.
+     */
     const visto = (r: DOMRect, e: Element) => {
-      let [topo, base] = [r.top, r.bottom];
+      let [topo, base, cortado] = [r.top, r.bottom, 0];
       for (let p: Element | null = e; p && p !== document.body; p = p.parentElement) {
-        if (!/auto|scroll/.test(getComputedStyle(p).overflowY) || p.scrollHeight <= p.clientHeight) continue;
+        const rolagem = getComputedStyle(p).overflowY;
+        if (rolagem === 'visible' || p.scrollHeight <= p.clientHeight) continue;
         const c = p.getBoundingClientRect();
+        const antes = Math.max(0, base - topo);
         [topo, base] = [Math.max(topo, c.top), Math.min(base, c.bottom)];
+        if (/hidden|clip/.test(rolagem)) cortado += antes - Math.max(0, base - topo);
       }
-      return new DOMRect(r.left, topo, r.width, Math.max(0, base - topo));
+      return { r: new DOMRect(r.left, topo, r.width, Math.max(0, base - topo)), cortado };
     };
     for (const parte of document.querySelectorAll<HTMLElement>(partes)) {
       if (parte.getClientRects().length === 0) continue;
@@ -38,7 +44,13 @@ const problemas = (page: Page, partes: string) =>
         if (!o || e.closest('.so-leitor, svg, option')) continue;
         const f = document.createRange();
         f.selectNodeContents(no);
-        for (const r of f.getClientRects()) if (r.width > 1) textos.push({ o, r: visto(r, e), no });
+        for (const [linha, caixa] of [...f.getClientRects()].filter((r) => r.width > 1).entries()) {
+          const { r, cortado } = visto(caixa, e);
+          textos.push({ o, r, no });
+          // Única exceção a "nada é cortado" (F16, B6): em `trocar-viagem`, o nome encurta depois de 2 linhas.
+          const podeEncurtar = linha >= 2 && e.closest('[data-testid="trocar-viagem"]');
+          if (cortado > 1 && !podeEncurtar) ruins.add(`${onde}: "${o}" cortado na vertical`);
+        }
         for (let p: Element | null = e; p && parte.contains(p); p = p.parentElement)
           if (/hidden|clip/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1)
             ruins.add(`${onde}: "${o}" cortado`);
