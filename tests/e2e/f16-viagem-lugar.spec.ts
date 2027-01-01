@@ -857,3 +857,29 @@ test('D15: o link colado que já preencheu o nome conta como texto; salvo o luga
   await fechou(page, 'lugar');
   await semPergunta(page);
 });
+
+test('P629 (P396): lugar alterado: tocar no telefone do traslado não mostra o aviso do navegador; recarregar depois ainda mostra', async ({
+  page,
+}) => {
+  const avisos = recusarAvisos(page);
+  const m = await simularViagemLugar(page);
+  m.reserva(m.viagemPorId('v1')!, m.pessoas.get('ana')!, {
+    id: 'carro',
+    tipo: 'traslado',
+    titulo: 'Carro',
+    inicio: { local: `${D(9)}T10:00`, fuso: 'Europe/London' },
+    telefone: '+44 20 0000 0000',
+  });
+  await FORMULARIOS.lugar.entrar(page);
+  await digitarNo(page, 'lugar');
+  await page.getByTestId('aba-reservas').click();
+  await (await abrirReserva(page, 'carro')).getByTestId('ligar').click();
+  await page.waitForTimeout(500);
+  expect(avisos.vistos, 'depois do telefone').toBe(0);
+  await comTexto(page, 'lugar');
+  await marcar(page);
+  await recarregar(page);
+  await expect.poll(() => avisos.vistos, 'ao recarregar').toBe(1);
+  expect(await marcada(page), 'não recarregou').toBe(true);
+  await comTexto(page, 'lugar');
+});

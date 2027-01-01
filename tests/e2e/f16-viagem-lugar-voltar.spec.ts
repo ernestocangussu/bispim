@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test';
-import { esperarLeitura, abrirBarra, abrirReserva } from './f16-navegar';
+import { LISTA } from './f03-tela-apoio';
+import type { MundoF10 } from './f10-apoio';
+import { descoberto } from './f16-apoio';
+import { abrirBarra, abrirConta, abrirReserva, esperarLeitura } from './f16-navegar';
 import { naViagem, noCaminho, pergunta, recusarAvisos, RESERVAS, semPergunta, TEXTO } from './f16-texto-apoio';
 import {
   comTexto,
@@ -205,3 +208,157 @@ for (const vezes of [3, 6])
     // Três voltas podem parar na Visão geral, dentro da viagem; seis, não.
     if (vezes === 6) expect(avisos.vistos + (await pergunta(page).count())).toBeGreaterThan(0);
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// P627, P628: as voltas da pessoa se juntam com o voltar que o app faz para fechar o detalhe, e o navegador ignora o
+// primeiro pedido do app para desfazer. Com voltas de verdade isso depende do instante; aqui é forçado, nos dois motores.
+
+interface Junta {
+  __juntas: { armada: boolean; voltas: number; engolidos: number };
+}
+/** O próximo voltar do app anda `voltas` entradas de uma vez; com `engolir`, o pedido de histórico seguinte se perde. */
+const juntarAoFechar = (page: Page, voltas: number, engolir: boolean) =>
+  page.evaluate(
+    ({ voltas, engolir }) => {
+      const h = History.prototype;
+      const { go, back, forward } = h;
+      const x: Junta['__juntas'] = { armada: true, voltas: 0, engolidos: 0 };
+      (window as unknown as Junta).__juntas = x;
+      const passar = (n: number, original: () => void) => {
+        if (x.armada && n < 0) {
+          x.armada = false;
+          x.voltas++;
+          go.call(history, -voltas);
+        } else if (engolir && x.voltas === 1 && x.engolidos === 0) x.engolidos++;
+        else original();
+      };
+      h.go = (n = 0) => passar(n, () => go.call(history, n));
+      h.back = () => passar(-1, () => back.call(history));
+      h.forward = () => passar(1, () => forward.call(history));
+    },
+    { voltas, engolir },
+  );
+const juntas = (page: Page) =>
+  page.evaluate(() => {
+    const { voltas, engolidos } = (window as unknown as Junta).__juntas;
+    return { voltas, engolidos };
+  });
+
+/** Lugar alterado e, em Reservas, o detalhe aberto. Entradas: lista, Visão geral, Lugares, Reservas e o detalhe. */
+async function comDetalheELugar(page: Page) {
+  // Atualizar fica na lista: precisa dela ao lado do painel, também no WebKit.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const avisos = recusarAvisos(page);
+  const m = await simularViagemLugar(page);
+  await FORMULARIOS.lugar.entrar(page);
+  await digitarNo(page, 'lugar');
+  await page.getByTestId('aba-reservas').click();
+  await noCaminho(page, RESERVAS);
+  await abrirReserva(page, 'voo');
+  await esperarLeitura(page);
+  return { m, avisos };
+}
+async function excluirPorOutra(page: Page, m: MundoF10) {
+  m.reservas = [];
+  await page.getByTestId('atualizar').click();
+}
+async function excluirPelaPropria(page: Page) {
+  await page.getByTestId('excluir-reserva-voo').click();
+  await page.getByTestId('confirmar').click();
+}
+const EXCLUIDA = 'Esta reserva foi excluída.';
+const emReservas = async (page: Page) => {
+  await noCaminho(page, RESERVAS);
+  expect(new URL(page.url()).search, 'o detalhe não reabre').toBe('');
+  await naViagem(page, 'Praia');
+  await expect(page.getByTestId('fechar-detalhe')).toHaveCount(0);
+  await comTexto(page, 'lugar');
+};
+
+for (const [quem, excluir, aviso] of [
+  ['outra pessoa', excluirPorOutra, EXCLUIDA],
+  ['a própria pessoa', excluirPelaPropria, 'Reserva excluída.'],
+] as const)
+  test(`P627: lugar alterado, e o detalhe excluído por ${quem} fecha junto com voltas até a lista, com o primeiro desfazer ignorado: o texto fica, com uma pergunta só, o aviso e o endereço de Reservas ${NOS_DOIS}`, async ({
+    page,
+  }) => {
+    const { m, avisos } = await comDetalheELugar(page);
+    await juntarAoFechar(page, 4, true);
+    await excluir(page, m);
+    await expect.poll(() => juntas(page), 'a cena aconteceu').toEqual({ voltas: 1, engolidos: 1 });
+    // O app espera até 1 s pelo navegador antes de tentar de novo.
+    await page.waitForTimeout(2500);
+    await expect(pergunta(page)).toHaveCount(1);
+    await expect(pergunta(page)).toContainText('no lugar');
+    await emReservas(page);
+    await page.getByTestId('cancelar').click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await descoberto(page.getByText(aviso, { exact: true }).filter({ visible: true }), 'aviso');
+    await emReservas(page);
+    await page.getByTestId('aba-lugares').click();
+    await expect(page.getByTestId('lugar-nome')).toBeVisible();
+    await comTexto(page, 'lugar');
+    expect(avisos.vistos).toBe(0);
+  });
+
+test(`P628: lugar alterado, e o detalhe excluído por outra pessoa fecha junto com uma volta: chega a Lugares com o texto, sem pergunta e com a mensagem à vista ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  const { m, avisos } = await comDetalheELugar(page);
+  await juntarAoFechar(page, 2, false);
+  await excluirPorOutra(page, m);
+  await expect.poll(async () => (await juntas(page)).voltas, 'a cena aconteceu').toBe(1);
+  await page.waitForTimeout(1500);
+  await noCaminho(page, FORMULARIOS.lugar.caminho);
+  await descoberto(page.getByText(EXCLUIDA).filter({ visible: true }), 'mensagem');
+  await expect(page.getByTestId('lugar-nome')).toBeVisible();
+  await comTexto(page, 'lugar');
+  await semPergunta(page);
+  expect(avisos.vistos).toBe(0);
+});
+
+test(`P627: o mesmo com "Sua conta" aberta por cima: a volta só fecha a conta, e ficam o texto, a mensagem e o endereço de Reservas, sem pergunta ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  const { m, avisos } = await comDetalheELugar(page);
+  // A releitura sai antes de a conta abrir e só responde com ela aberta.
+  const lidas = m.contar(LISTA);
+  const soltar = m.segurar(LISTA);
+  await page.getByTestId('atualizar').click();
+  await expect.poll(() => m.contar(LISTA)).toBeGreaterThan(lidas);
+  await abrirConta(page);
+  await juntarAoFechar(page, 4, true);
+  m.reservas = [];
+  soltar();
+  await expect.poll(() => juntas(page), 'a cena aconteceu').toEqual({ voltas: 1, engolidos: 1 });
+  await page.waitForTimeout(2500);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await semPergunta(page);
+  await emReservas(page);
+  await descoberto(page.getByText(EXCLUIDA).filter({ visible: true }), 'mensagem');
+  expect(avisos.vistos).toBe(0);
+});
+
+// P629.
+test('P629: viagem nova como única página da aba: voltar pergunta, e "Descartar" esvazia o formulário', async ({
+  page,
+}) => {
+  const avisos = recusarAvisos(page);
+  await simularViagemLugar(page);
+  // Troca a página em branco da aba nova, que contaria como anterior.
+  await page.evaluate((url) => location.replace(url), new URL('/admin/nova', test.info().project.use.baseURL).href);
+  await noCaminho(page, '/admin/nova');
+  expect(await page.evaluate(() => history.length), 'controle: sem página anterior').toBe(1);
+  await digitarNo(page, 'nova');
+  await page.getByTestId('campo-inicio').fill('2027-02-12');
+  await page.evaluate(() => history.back());
+  await expect(pergunta(page)).toContainText('na viagem nova');
+  await page.getByTestId('confirmar').click();
+  await expect(pergunta(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await noCaminho(page, '/admin/nova');
+  await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('');
+  await expect(page.getByTestId('campo-inicio')).toHaveValue('');
+  await semPergunta(page);
+  expect(avisos.vistos).toBe(0);
+});
