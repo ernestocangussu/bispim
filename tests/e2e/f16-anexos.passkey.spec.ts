@@ -28,6 +28,20 @@ const guardados = (page: Page) =>
 test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e imagem abrem; nada do anexo fica em cache, e o leitor não vem na instalação', async ({
   browser,
 }) => {
+  // Antes de haver conta: o que o service worker guarda na instalação. Com a conta aberta, o leitor é baixado à parte (F20, C3).
+  const semConta = await browser.newContext();
+  const entrada = await semConta.newPage();
+  await entrada.goto('/');
+  await expect(entrada.getByTestId('entrar')).toBeVisible();
+  await controlada(entrada);
+  const instalados = await guardados(entrada);
+  expect(instalados, 'controle: o service worker guardou o app').toContain('/');
+  expect(
+    instalados.filter((u) => u.includes('pdfjs')),
+    'o leitor não vem na instalação',
+  ).toEqual([]);
+  await semConta.close();
+
   const ana = await pessoaNova(browser, 'Ana');
   const { page } = ana;
   // A viagem cobre a data da reserva (I09).
@@ -67,12 +81,7 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
   await page.reload();
   await page.getByTestId(`abrir-reserva-${reserva}`).click();
   await expect(detalhe(page)).toBeVisible();
-  const antes = await guardados(page);
-  expect(antes, 'controle: o service worker guardou o app').toContain('/');
-  expect(
-    antes.filter((u) => u.includes('pdfjs')),
-    'o leitor não vem na instalação',
-  ).toEqual([]);
+  expect(await guardados(page), 'controle: o service worker guardou o app').toContain('/');
 
   const respostas: (string | undefined)[] = [];
   page.on('response', (x) => {
