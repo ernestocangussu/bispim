@@ -93,7 +93,11 @@ export default defineConfig(({ mode }) => {
     root: 'src/client',
     publicDir: '../../public',
     plugins: [react(), tailwindcss(), leitorDePdf(), teste && nomeDoAmbienteTeste()],
-    define: { __AMBIENTE_TESTE__: JSON.stringify(teste), __PASTA_PDFJS__: JSON.stringify(`/${PASTA_PDFJS}`) },
+    define: {
+      __AMBIENTE_TESTE__: JSON.stringify(teste),
+      __PASTA_PDFJS__: JSON.stringify(`/${PASTA_PDFJS}`),
+      __ARQUIVOS_PDFJS__: JSON.stringify([...arquivosDoPdfjs().keys()]),
+    },
     build: {
       outDir: teste ? '../../dist/client-teste' : '../../dist/client',
       emptyOutDir: true,

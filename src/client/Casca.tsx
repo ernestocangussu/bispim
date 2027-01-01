@@ -10,6 +10,7 @@ import { quantosFaltam } from './envios';
 import { antesDeSair, aoContinuarEditando } from './guarda';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
+import { guardarLeitorSozinho } from './leitor-guardado';
 import { antesDeMudar, caminhoDaSecao, caminhoDaViagem, useLocal, type Rota } from './rota';
 import { SuaConta } from './SuaConta';
 import { SuasViagens } from './SuasViagens';
@@ -82,6 +83,8 @@ export function Casca(props: Props) {
   useEffect(() => aoContinuarEditando(() => setContaAberta(false)), []);
 
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
+  // Só o iPhone mostra PDF no app.
+  useEffect(() => (admin ? undefined : guardarLeitorSozinho()), [admin]);
 
   const viagem = rota.tipo === 'viagem' && !convite ? rota.id : null;
   const secao: SecaoNoIphone = rota.tipo !== 'viagem' || rota.secao === 'geral' ? 'roteiro' : rota.secao;
