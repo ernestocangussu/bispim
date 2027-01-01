@@ -357,12 +357,18 @@ export function ouvirVolta(f: () => void): () => void {
 
 // ---- Texto não salvo ----
 
+interface Volta {
+  mesmoCaminho: boolean;
+  /** Na mesma tela, só abre, troca ou fecha o detalhe da reserva. */
+  soDetalhe: boolean;
+}
+
 /** Quem cuida dos formulários com texto não salvo (guarda.ts). */
 interface Vigia {
   /** Há texto que se perderia ao sair? */
   temTexto: () => boolean;
   /** true: a volta a `destino` fica desfeita, e `seguir` a refaz se a pessoa descartar o texto. */
-  segurar: (destino: Rota, mesmoCaminho: boolean, seguir: () => void) => boolean;
+  segurar: (destino: Rota, volta: Volta, seguir: () => void) => boolean;
 }
 let vigia: Vigia | null = null;
 export const vigiarVolta = (v: Vigia) => void (vigia = v);
@@ -454,10 +460,24 @@ window.addEventListener('popstate', () => {
     }
     // Voltar à primeira entrada a partir da cópia dela é querer sair do app: descartado o texto, a volta passa das duas.
     // A partir da reserva nova, que tem o mesmo endereço, é só fechá-la.
-    const daCopia = nova === 0 && enderecos.get(posicao) === window.location.href && !detalhesCriados.has(posicao);
+    const de = doApp ?? posicao;
+    const daCopia = nova === 0 && enderecos.get(de) === window.location.href && !detalhesCriados.has(de);
     const alvo = daCopia ? -1 : nova;
+    const seguir = () => irAteEntrada(alvo);
+    const destino = interpretar(window.location.pathname);
     const mesmoCaminho = window.location.pathname === local.caminho;
-    if (vigia?.segurar(interpretar(window.location.pathname), mesmoCaminho, () => irAteEntrada(alvo))) {
+    if (doApp !== null && nova < doApp && vigia?.temTexto()) {
+      // Como na trava: o detalhe fecha, com a mensagem dele (P417), e só a volta da pessoa pergunta.
+      posicao = doApp;
+      pendentes.unshift(() => {
+        chegar(mensagem);
+        if (!vigia?.segurar(destino, { mesmoCaminho, soDetalhe: false }, seguir)) seguir();
+      });
+      desfazer(nova);
+      return;
+    }
+    const soDetalhe = mesmoCaminho && (local.nova || enderecoAtual().reserva !== local.reserva);
+    if (vigia?.segurar(destino, { mesmoCaminho, soDetalhe }, seguir)) {
       desfazer(nova);
       return;
     }

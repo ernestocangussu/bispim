@@ -503,6 +503,9 @@
     justify-content: space-between;
     gap: 0.25rem 0.75rem;
   }
+  .dia-escolhido + .dia-escolhido {
+    margin-top: 0.5rem;
+  }
 
   /* ---- Cartões e listas ---- */
 

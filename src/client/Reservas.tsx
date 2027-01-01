@@ -939,6 +939,7 @@ export function Reservas(props: Props) {
             fase,
             // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
             continuaEm: (destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId,
+            noPainel: true,
             descartar: descartarForm,
           }}
           aoSalvar={salvar}

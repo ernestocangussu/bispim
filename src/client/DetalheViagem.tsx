@@ -31,7 +31,9 @@ import type { Usuario } from './conta';
 import { formatarData, periodoPorExtenso } from './datas';
 import { DialogoCapa, type CapaEscolhida } from './DialogoCapa';
 import { FormViagem, type DadosDoForm } from './FormViagem';
+import { antesDeDescartar } from './guarda';
 import { Icone } from './icones';
+import { TextoNaoSalvo } from './PerguntaDeDescarte';
 import { ReservasNoIphone } from './ReservasNoIphone';
 import { SecaoGastos } from './SecaoGastos';
 import { SecoesNoComputador } from './SecoesNoComputador';
@@ -75,6 +77,9 @@ interface Atual {
   /** Os convites vieram na mesma leitura da viagem. */
   convitesEmDia: boolean;
 }
+
+/** Os dados da viagem, entre os textos que a guarda conhece. */
+const DADOS_DA_VIAGEM = 'dados-da-viagem';
 
 type Pedido =
   | { tipo: 'remover'; membro: Membro }
@@ -185,13 +190,14 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
   // O menu aberto: o da viagem, ou o de um membro (o id).
   const [menu, setMenu] = useState<{ tipo: 'viagem' } | { tipo: 'membro'; id: string } | null>(null);
   const [editando, setEditando] = useState(false);
+  // Salvar os dados foi recusado de vez (403): o formulário fica, com o texto e sem Salvar (D16).
+  const [semEdicao, setSemEdicao] = useState(false);
   // O diálogo da capa, com a que a pessoa viu ao abrir: se outra tela a trocar no meio, salvar é recusado.
   const [trocandoCapa, setTrocandoCapa] = useState<{ capa: CapaDaViagem | null } | null>(null);
   // As capas já enviadas desde a última troca confirmada: sem a resposta, qualquer uma pode ser a que vale no servidor.
   const enviadas = useRef<{ capa: CapaDaViagem; anterior: string | null }[]>([]);
   const noIphone = useTelaDeIphone();
   const [convite, setConvite] = useState<ConviteNovo | null>(null);
-  const [versao, setVersao] = useState(0);
   // O botão que abriu a confirmação: cancelar devolve o foco a ele.
   const abridor = useRef<string | null>(null);
   const ultima = useRef(0);
@@ -328,7 +334,8 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
    * Falha numa escrita. Com a resposta perdida, ou 404, a viagem é relida antes de mostrar erro: a escrita
    * pode ter valido. `conferir` diz se o que se queria já está feito; `aoSumir` é o aviso se a viagem
    * deixou de existir para a pessoa e isso é o resultado esperado (sair, excluir). Com 403 ou 409, a tela
-   * estava velha: mostra o erro e relê, para os botões que não valem mais saírem.
+   * estava velha: mostra o erro e relê, para os botões que não valem mais saírem. A folha dos dados da viagem fica aberta,
+   * com o que a pessoa digitou (P381).
    */
   async function aoFalhar(
     e: unknown,
@@ -345,7 +352,6 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         // Com os convites: a pessoa pode ter trocado de aba no meio da ação.
         const lido = await carregar(true);
         if (!vivo.current) return;
-        setVersao((v) => v + 1);
         if (conferir?.(lido)) {
           await concluir();
           return;
@@ -364,12 +370,14 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         }
       }
     }
-    erro(mensagemDe(e));
+    const edicaoRecusada = editando && e instanceof ErroApi && e.status === 403;
+    // O formulário já diz por quê.
+    if (edicaoRecusada) setSemEdicao(true);
+    else erro(mensagemDe(e));
     if (e instanceof ErroApi && (e.status === 403 || e.status === 409)) {
       setPedido(null);
-      setEditando(false);
       setTrocandoCapa(null);
-      pedirFoco([titulo, 'main']);
+      pedirFoco([seletorDe('cancelar'), titulo, 'main']);
       const relida = await reler();
       // Só com a viagem relida a capa na tela é a de agora.
       if (e.codigo === 'capa_mudou' && relida === 'ok' && vivo.current) erro(textos.capa.mudouEsta);
@@ -688,6 +696,11 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
     abridor.current = botao;
   }
 
+  function fecharEdicao() {
+    erro(null);
+    setEditando(false);
+  }
+
   // ---- Confirmações ----
 
   function confirmacaoDe(p: Pedido): ReactNode {
@@ -742,7 +755,12 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         <Confirmacao
           titulo={textos.viagem.confirmarSair}
           texto={textos.viagem.efeitoSair}
-          extra={<ContasAoSair conta={conta} viagemId={id} alvo={null} />}
+          extra={
+            <>
+              <TextoNaoSalvo />
+              <ContasAoSair conta={conta} viagemId={id} alvo={null} />
+            </>
+          }
           rotulo={textos.viagem.botaoSair}
           ocupado={ocupado}
           aoConfirmar={sair}
@@ -766,6 +784,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       <Confirmacao
         titulo={textos.viagem.confirmarExcluir}
         texto={textos.viagem.efeitoExcluir}
+        extra={<TextoNaoSalvo />}
         rotulo={textos.viagem.botaoExcluir}
         ocupado={ocupado}
         aoConfirmar={excluir}
@@ -1093,6 +1112,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
                   doMenu('opcoes-viagem', () => {
                     erro(null);
                     aviso(null);
+                    setSemEdicao(false);
                     setEditando(true);
                   })
                 }
@@ -1152,13 +1172,9 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
           testid="folha"
           travada={ocupado}
           foraFecha={false}
-          aoFechar={() => {
-            erro(null);
-            setEditando(false);
-          }}
+          aoFechar={() => antesDeDescartar(fecharEdicao, DADOS_DA_VIAGEM)}
         >
           <FormViagem
-            key={versao}
             inicial={{
               nome: v.nome,
               dataInicio: v.dataInicio,
@@ -1168,6 +1184,13 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
             comOpcao
             rotuloSalvar={textos.formViagem.salvar}
             ocupado={ocupado}
+            texto={{
+              parte: DADOS_DA_VIAGEM,
+              onde: textos.formViagem.onde,
+              continuaEm: (destino) => destino.tipo === 'admin-viagem' && destino.id === id,
+              descartar: fecharEdicao,
+            }}
+            impedimento={semEdicao || !souCriador ? textos.formViagem.semEdicao : null}
             aoSalvar={salvar}
           />
         </Camada>

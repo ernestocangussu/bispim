@@ -19,7 +19,7 @@ interface Onde {
 }
 
 /** O servidor pode ter gravado: a resposta se perdeu, ou o erro não veio do app (ex.: tempo limite no caminho). */
-const semCerteza = (e: unknown) =>
+export const semCerteza = (e: unknown) =>
   !(e instanceof ErroApi) || e instanceof ErroRespostaPerdida || (e.status >= 500 && e.codigo === null);
 
 const motivoDe = (e: unknown) =>
