@@ -172,6 +172,12 @@ export async function conferirDepois(
   const status = abaA.getByTestId('status');
   if (await status.count()) await expect(status, rotulo).toHaveText(`Conectado como ${bia.nome}`);
 
+  // A tela pode virar Bia pelo 409 de um pedido com outro da Ana ainda a caminho: só se julga com a resposta.
+  await expect
+    .poll(() => a.pedidos.lista.filter((r) => r.aba === 'A' && r.conta === ana.id && r.status === -1).length, {
+      message: `${rotulo}: pedidos com a conta da Ana sem resposta`,
+    })
+    .toBe(0);
   await a.pedidos.pronto();
   const todos = a.pedidos.lista.filter(comConta);
   expect(
@@ -247,11 +253,50 @@ async function tocar(page: Page, testId: string): Promise<void> {
   if (ha) await alvo.click({ timeout: 5000 }).catch(() => undefined);
 }
 
-/** Troca na outra aba; devolve de onde contar os pedidos da aba A. */
-async function trocar(a: Ambiente): Promise<number> {
-  await a.trocar();
-  return a.pedidos.lista.length;
+/**
+ * Troca na outra aba e faz `agir` na aba A, que com certeza ainda mostra a Ana; devolve de onde contar os pedidos dela.
+ * As leituras de viagens da aba A ficam presas até `agir` acabar: 3 s depois da primeira lista, o app as relê sozinho para
+ * guardar no iPhone (F20). Solta, essa leitura levaria a aba à Bia antes do toque (409), e a Bia gravaria na conta dela,
+ * o que é certo; ou ao login (401), se caísse entre o Sair e o Entrar da outra aba (P698).
+ */
+async function trocar(a: Ambiente, agir: () => Promise<void>): Promise<number> {
+  let soltar = () => {};
+  let presas: Promise<void> | null = new Promise((ok) => {
+    soltar = ok;
+  });
+  await a.abaA.route(/\/api\/viagens([/?]|$)/, async (rota) => {
+    if (presas && rota.request().method() === 'GET') await presas;
+    return rota.fallback();
+  });
+  let desde: number;
+  try {
+    await a.trocar();
+    desde = a.pedidos.lista.length;
+    const status = a.abaA.getByTestId('status');
+    await expect(status, 'a aba A ainda é da Ana').toHaveText(`Conectado como ${a.ana.nome}`);
+    await agir();
+  } finally {
+    presas = null;
+    soltar();
+  }
+  return desde;
 }
+
+/** Faz `acao` na aba A e confere que o pedido que ela dispara saiu com a conta da Ana e foi recusado. */
+async function recusadoComoAna(a: Ambiente, metodo: string, caminho: string, acao: () => Promise<void>): Promise<void> {
+  const [resposta] = await Promise.all([
+    a.abaA.waitForResponse((r) => r.request().method() === metodo && new URL(r.url()).pathname === caminho, {
+      timeout: 10_000,
+    }),
+    acao(),
+  ]);
+  expect([resposta.request().headers()['x-conta'], resposta.status()], `${metodo} ${caminho} como Ana`).toEqual([
+    a.ana.id,
+    409,
+  ]);
+}
+
+const saidaDaAna = (a: Ambiente) => `/api/viagens/${a.juntas.id}/membros/${a.ana.id}`;
 
 export type Percurso = [rotulo: string, (a: Ambiente) => Promise<void>, precisaDeConvite?: boolean];
 
@@ -263,8 +308,9 @@ export const PERCURSOS: Percurso[] = [
       await juntasDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await irNoApp(a.abaA, '/');
+      const desde = await trocar(a, async () => {
+        await irNoApp(a.abaA, '/');
+      });
       await conferirDepois(a, { desde, antes, rotulo: 'listar' });
     },
   ],
@@ -275,8 +321,9 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, `viagem-${a.juntas.id}`);
+      const desde = await trocar(a, async () => {
+        await tocar(a.abaA, `viagem-${a.juntas.id}`);
+      });
       await conferirDepois(a, { desde, antes, rotulo: 'abrir (tela aberta antes do toque)' });
     },
   ],
@@ -287,8 +334,9 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await irNoApp(a.abaA, `/viagens/${a.praia.id}`);
+      const desde = await trocar(a, async () => {
+        await irNoApp(a.abaA, `/viagens/${a.praia.id}`);
+      });
       await conferirDepois(a, { desde, antes, rotulo: 'abrir (troca antes de abrir)' });
     },
   ],
@@ -302,8 +350,9 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, `viagem-${aberta === a.juntas.id ? a.praia.id : a.juntas.id}`);
+      const desde = await trocar(a, async () => {
+        await tocar(a.abaA, `viagem-${aberta === a.juntas.id ? a.praia.id : a.juntas.id}`);
+      });
       await conferirDepois(a, { desde, antes, rotulo: 'abrir (da viagem aberta sozinha)' });
     },
   ],
@@ -314,9 +363,10 @@ export const PERCURSOS: Percurso[] = [
       await juntasDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, 'sair-viagem');
-      await tocar(a.abaA, 'confirmar');
+      const desde = await trocar(a, async () => {
+        await tocar(a.abaA, 'sair-viagem');
+        await recusadoComoAna(a, 'DELETE', saidaDaAna(a), () => a.abaA.getByTestId('confirmar').click());
+      });
       await conferirDepois(a, { desde, antes, acao: /^DELETE \/api\/viagens\/[^/]+\/membros\//, rotulo: 'sair' });
     },
   ],
@@ -330,8 +380,9 @@ export const PERCURSOS: Percurso[] = [
       await a.abaA.getByTestId('sair-viagem').click();
       await expect(a.abaA.getByTestId('confirmar')).toBeVisible();
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, 'confirmar');
+      const desde = await trocar(a, async () => {
+        await recusadoComoAna(a, 'DELETE', saidaDaAna(a), () => a.abaA.getByTestId('confirmar').click());
+      });
       await conferirDepois(a, {
         desde,
         antes,
@@ -350,8 +401,9 @@ export const PERCURSOS: Percurso[] = [
       await a.abaA.getByTestId('campo-meu-nome').fill('Nome Novo Da Aba A');
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, 'salvar-meu-nome');
+      const desde = await trocar(a, async () => {
+        await recusadoComoAna(a, 'PATCH', '/api/me', () => a.abaA.getByTestId('salvar-meu-nome').click());
+      });
       await conferirDepois(a, { desde, antes, acao: /^PATCH \/api\/me$/, rotulo: 'trocar o próprio nome' });
     },
   ],
@@ -362,12 +414,14 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, 'abrir-conta');
-      await tocar(a.abaA, 'editar-meu-nome');
-      const campo = a.abaA.getByTestId('campo-meu-nome');
-      if (await campo.isVisible()) await campo.fill('Nome Novo Da Aba A', { timeout: 5000 }).catch(() => undefined);
-      await tocar(a.abaA, 'salvar-meu-nome');
+      const desde = await trocar(a, async () => {
+        await abrirConta(a.abaA);
+        await a.abaA.getByTestId('editar-meu-nome').click();
+        const campo = a.abaA.getByTestId('campo-meu-nome');
+        await expect(campo, 'o editor é o da Ana').toHaveValue(a.ana.nome);
+        await campo.fill('Nome Novo Da Aba A');
+        await recusadoComoAna(a, 'PATCH', '/api/me', () => a.abaA.getByTestId('salvar-meu-nome').click());
+      });
       await conferirDepois(a, {
         desde,
         antes,
@@ -387,8 +441,9 @@ export const PERCURSOS: Percurso[] = [
       });
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await tocar(a.abaA, 'participar');
+      const desde = await trocar(a, async () => {
+        await tocar(a.abaA, 'participar');
+      });
       await conferirDepois(a, { desde, antes, acao: /^POST \/api\/convites\/aceitar$/, rotulo: 'participar' });
     },
     true,
@@ -401,10 +456,11 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await irNoApp(a.abaA, f.caminho);
-      // A tela pode descobrir a troca antes (e não oferecer Participar como Ana): as duas leituras valem.
-      await tocar(a.abaA, 'participar');
+      const desde = await trocar(a, async () => {
+        await recusadoComoAna(a, 'POST', '/api/convites/consultar', () => irNoApp(a.abaA, f.caminho));
+        // Com o 409, o convite sai da tela: Participar não pode ser oferecido à Bia sem ela abrir o link (P69).
+        await tocar(a.abaA, 'participar');
+      });
       await conferirDepois(a, {
         desde,
         antes,
@@ -421,9 +477,10 @@ export const PERCURSOS: Percurso[] = [
       await antesDaTroca(a, () => expect(a.abaA.getByTestId('titulo-viagem')).toBeVisible());
       await vigiarMistura(a);
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await irNoApp(a.abaA, a.festa!.caminho);
-      await tocar(a.abaA, 'participar');
+      const desde = await trocar(a, async () => {
+        await recusadoComoAna(a, 'POST', '/api/convites/consultar', () => irNoApp(a.abaA, a.festa!.caminho));
+        await tocar(a.abaA, 'participar');
+      });
       await conferirDepois(a, {
         desde,
         antes,
@@ -441,9 +498,10 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a, { semNomeDaSerra: true });
       const antes = await a.estado();
-      const desde = await trocar(a);
-      await irNoApp(a.abaA, c.caminho);
-      await tocar(a.abaA, 'participar');
+      const desde = await trocar(a, async () => {
+        await recusadoComoAna(a, 'POST', '/api/convites/consultar', () => irNoApp(a.abaA, c.caminho));
+        await tocar(a.abaA, 'participar');
+      });
       await conferirDepois(a, {
         desde,
         antes,
@@ -467,18 +525,19 @@ export const PERCURSOS: Percurso[] = [
       await listaDaAna(a);
       await vigiarMistura(a, { semNomeDaSerra: true });
       const antes = await a.estado();
-      const desde = await trocar(a);
-      // O app pode limpar o endereço logo depois de voltar (409, P69): vale cada endereço por onde a aba passou, não a
-      // leitura de url() depois do goBack.
-      const passou: string[] = [];
-      a.abaA.on('framenavigated', (f) => {
-        if (f === a.abaA.mainFrame()) passou.push(new URL(f.url()).search);
+      const desde = await trocar(a, async () => {
+        // O app pode limpar o endereço logo depois de voltar (409, P69): vale cada endereço por onde a aba passou, não a
+        // leitura de url() depois do goBack.
+        const passou: string[] = [];
+        a.abaA.on('framenavigated', (f) => {
+          if (f === a.abaA.mainFrame()) passou.push(new URL(f.url()).search);
+        });
+        await a.abaA.goBack();
+        await expect
+          .poll(() => passou, { message: 'voltou ao endereço do convite' })
+          .toContainEqual(expect.stringContaining('convite='));
+        await tocar(a.abaA, 'participar');
       });
-      await a.abaA.goBack();
-      await expect
-        .poll(() => passou, { message: 'voltou ao endereço do convite' })
-        .toContainEqual(expect.stringContaining('convite='));
-      await tocar(a.abaA, 'participar');
       await conferirDepois(a, {
         desde,
         antes,
