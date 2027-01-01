@@ -682,3 +682,58 @@ for (const [nome, saida] of [
       expect(x.c.contar(ANEXO, de), 'nada é baixado').toBe(0);
     });
   });
+
+for (const [nome, falha, confere] of [
+  ['429) e a sessão continua: tudo volta', 429, true],
+  ['500) e a conferência da conta também: fica escondido, e tudo volta ao abrir com internet', 500, false],
+] as const)
+  test(`C11 e C21: sair pelo /admin, com guardados no mesmo navegador: Sair falha (${nome}`, async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      // Falta o leitor inteiro e um anexo novo: se o /admin guardasse algo, teria o que pedir.
+      x.c.rede([LEITOR, 500]);
+      await (await guardarTudo(x)).close();
+      await passou(500);
+      const antes = await conteudo(x.parada);
+      const novo = x.m.anexo(x.pousada, x.ana, 'voucher.pdf', BYTES).id;
+      x.c.rede();
+      const de = x.c.pedidos.length;
+      const page = await abrirApp(x, '/admin/viagens/serra/reservas');
+      await expect(page.getByTestId('reserva-farol')).toBeVisible();
+      await abrirConta(page);
+
+      x.c.rede([SAIR, falha], ...(confere ? [] : [[API, 'cai'] as [RegExp, Rede]]));
+      const toque = x.c.pedidos.length;
+      await page.getByTestId('sair').click();
+      await expect(page.getByTestId('erro')).toBeVisible();
+      expect(x.m.eu?.id, 'premissa: a sessão continua').toBe('ana');
+      if (confere)
+        await expect
+          .poll(async () => (await banco(x.parada)).dono, 'sem a marca de saída')
+          .toMatchObject({ conta: 'ana', saida: null });
+      // Tempo para o /admin pedir o que não deve ou apagar o que não pode.
+      await passou(5000);
+      const conferencias = x.c.contar(/^GET \/api\//, toque);
+      expect(x.c.contar(ANEXO, de) + x.c.contar(LEITOR, de), 'o /admin não pede anexo nem leitor').toBe(0);
+      expect(await conteudo(x.parada), 'nada apagado nem acrescentado').toEqual(antes);
+      await page.close();
+
+      if (!confere) {
+        expect((await banco(x.parada)).dono?.saida, 'a marca de saída fica').toBeTruthy();
+        await nadaSemInternet(x, 'sem saber da sessão');
+        expect(await conteudo(x.parada), 'escondido, e não apagado').toEqual(antes);
+        await comInternet(x);
+        const volta = x.c.pedidos.length;
+        const iphone = await abrirApp(x);
+        await guardados(x.parada, [...todos(x), novo]);
+        expect((await banco(x.parada)).dono, 'sem a marca de saída').toMatchObject({ conta: 'ana', saida: null });
+        expect((await conteudo(x.parada)).anexos, 'os de antes, com os mesmos bytes').toMatchObject(antes.anexos);
+        expect(x.c.contar(ANEXO, volta), 'só o anexo novo é baixado').toBe(1);
+        await iphone.close();
+      }
+      await tudoSemInternet(x, nome);
+      if (!confere) expect(conferencias, 'premissa: o /admin tentou conferir a conta').toBeGreaterThan(0);
+    });
+  });
