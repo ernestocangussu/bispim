@@ -2363,8 +2363,11 @@
   }
   .painel > .mensagens {
     flex: none;
-    max-height: 40%;
     margin-inline: 1rem;
+  }
+  /* As falhas que ficam já têm o próprio limite: dois cortariam o pé do cartão. */
+  .painel > .mensagens:not(:has(.falhas)) {
+    max-height: 40%;
     overflow-y: auto;
   }
   .painel .mensagem {

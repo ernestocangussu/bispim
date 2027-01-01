@@ -4,6 +4,12 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { sinalDaSessao } from './api';
 import { useLocal } from './rota';
 
+/**
+ * O que começa agora continua a avisar depois de a pessoa sair da tela? Só o que começa no `/admin`, mesmo que ela volte ao
+ * iPhone antes do fim. Para valer também no iPhone, basta devolver `true`.
+ */
+export const avisaDepoisDeSair = () => window.location.pathname.startsWith('/admin');
+
 const ouvintes = new Set<() => void>();
 const avisarTelas = () => ouvintes.forEach((f) => f());
 function assinar(f: () => void) {

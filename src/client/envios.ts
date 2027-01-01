@@ -38,8 +38,8 @@ interface Item {
 interface Duvida {
   reservaId: string;
   arquivo: File;
-  /** Os `conhecidos` de antes do envio. */
-  antes: ReadonlySet<string>;
+  /** Os anexos que não são este arquivo: os `conhecidos` de antes do envio e os que se soube depois que são outros. */
+  antes: Set<string>;
 }
 
 interface Fila {
@@ -160,7 +160,12 @@ function problemaDoArquivo(arquivo: File): string | null {
   return null;
 }
 
-type Fim = { tipo: 'nao-salvo'; motivo: string } | { tipo: 'cancelado' } | { tipo: 'duvida'; motivo?: string };
+type Fim =
+  | { tipo: 'nao-salvo'; motivo: string }
+  | { tipo: 'cancelado' }
+  | { tipo: 'duvida'; motivo?: string }
+  /** Estava em dúvida, e a reserva tem um com o mesmo nome e tamanho: pode ser ele ou outro. */
+  | { tipo: 'igual' };
 
 function dizerFalha({ destino, arquivo }: Item, fim: Fim) {
   const { viagemId, nomeDaViagem, reserva } = destino;
@@ -171,6 +176,7 @@ function dizerFalha({ destino, arquivo }: Item, fim: Fim) {
       const quais = ta.daReserva(nomes, reserva.titulo);
       if (fim.tipo === 'nao-salvo') return te.naoSalvo(nomes.length, quais, nomeDaViagem, fim.motivo);
       if (fim.tipo === 'cancelado') return te.naoEnviado(nomes.length, quais, nomeDaViagem);
+      if (fim.tipo === 'igual') return te.jaHaIgual(quais, nomeDaViagem);
       return [textos.viagem.confiraSeSalvou(quais, nomeDaViagem), ...(fim.motivo ? [fim.motivo] : [])].join(' ');
     },
     arquivo.name,
@@ -242,15 +248,18 @@ function tirar(f: Fila, quais: Item[], fim?: Fim) {
     else f.entraram.set(viagemId, (f.entraram.get(viagemId) ?? 0) + 1);
   }
   publicar();
-  // A lista é relida uma vez por grupo de arquivos da mesma reserva.
-  const { conta, viagemId, reserva } = quais[0]!.destino;
-  if (f.itens[0]?.destino.reserva.id !== reserva.id && f.relerDepois.delete(viagemId)) {
-    relerListas(listarReservas, conta, viagemId);
+  const { conta } = quais[0]!.destino;
+  const seguinte = f.itens[0]?.destino.reserva.id;
+  const mesmaReserva = quais.some((x) => x.destino.reserva.id === seguinte);
+  // Cancelar tira arquivos de várias viagens de uma vez.
+  for (const viagemId of new Set(quais.map(viagemDe))) {
+    // A lista é relida uma vez por grupo de arquivos da mesma reserva.
+    if (!mesmaReserva && f.relerDepois.delete(viagemId)) relerListas(listarReservas, conta, viagemId);
+    if (f.itens.some((x) => viagemDe(x) === viagemId)) continue;
+    const entraram = f.entraram.get(viagemId) ?? 0;
+    f.entraram.delete(viagemId);
+    if (entraram > 0) ouvintesDoFim.forEach((ouvinte) => ouvinte(viagemId, entraram));
   }
-  if (f.itens.some((x) => x.destino.viagemId === viagemId)) return;
-  const entraram = f.entraram.get(viagemId) ?? 0;
-  f.entraram.delete(viagemId);
-  if (entraram > 0) ouvintesDoFim.forEach((ouvinte) => ouvinte(viagemId, entraram));
 }
 
 /** Os mesmos bytes? Um arquivo que mudou no disco não dá mais para ler: é outro. */
@@ -278,7 +287,7 @@ async function enviarUm(f: Fila, item: Item): Promise<void> {
   const { arquivo } = item;
   const duvida = await duvidaSobre(f, item);
   // Um envio de antes pode ter gravado: só vai de novo se a lista disser que não.
-  if (duvida && (await conferir(f, item, duvida)) !== 'nao-entrou') return;
+  if (duvida && (await conferir(f, item, duvida, { deNovo: true })) !== 'nao-entrou') return;
   // A sessão pode ter acabado, ou a pessoa ter cancelado, durante a espera: nada sai depois disso.
   if (f.sessao.aborted || f.cancelados.has(item)) return;
   f.interromper = new AbortController();
@@ -296,8 +305,7 @@ async function enviarUm(f: Fila, item: Item): Promise<void> {
       f.interromper.signal,
     );
     if (f.sessao.aborted) return;
-    f.conhecidos.get(reserva.id)?.add(anexo.id);
-    esquecerDuvida(f, duvida);
+    confirmar(f, reserva.id, anexo.id, duvida);
     f.relerDepois.add(viagemId);
     tirar(f, [item]);
   } catch (e) {
@@ -313,8 +321,11 @@ async function enviarUm(f: Fila, item: Item): Promise<void> {
   }
 }
 
-function esquecerDuvida(f: Fila, duvida: Duvida | null) {
+/** O anexo `id` é o arquivo que acabou de entrar. As outras dúvidas da reserva são sobre outros arquivos: não é nenhum deles. */
+function confirmar(f: Fila, reservaId: string, id: string, duvida: Duvida | null) {
+  f.conhecidos.get(reservaId)?.add(id);
   f.duvidas = f.duvidas.filter((d) => d !== duvida);
+  for (const d of f.duvidas) if (d.reservaId === reservaId) d.antes.add(id);
 }
 
 const daReserva = (f: Fila, { destino }: Item) =>
@@ -334,7 +345,7 @@ async function tratarFalha(f: Fila, item: Item, e: unknown, deAntes: Duvida | nu
     f.duvidas.push(duvida);
   }
   if (incerto || (e instanceof ErroApi && e.status === 404)) {
-    const resultado = await conferir(f, item, duvida, incerto ? undefined : motivo);
+    const resultado = await conferir(f, item, duvida, { recusa: incerto ? undefined : motivo });
     if (resultado !== 'nao-entrou' || f.cancelados.has(item)) return;
     // A lista chegou sem ele. Com um erro que não veio do app, o servidor ainda pode estar gravando.
     if (e instanceof ErroRespostaPerdida) tirar(f, [item], { tipo: 'nao-salvo', motivo: textos.erros.semConexao });
@@ -352,13 +363,13 @@ const viagemDe = (item: Item) => item.destino.viagemId;
 /**
  * Lê a lista para saber se o arquivo entrou. 'nao-entrou': a reserva existe, sem ele, e quem chamou decide. 'resolvido': já
  * saiu da fila (entrou, não deu para saber, ou a reserva ou a viagem sumiu, e com ela os outros arquivos dela).
- * `recusa`: o servidor já disse que não gravou, e por quê.
+ * `recusa`: o servidor já disse que não gravou, e por quê. `deNovo`: a pessoa anexou outra vez um arquivo em dúvida.
  */
 async function conferir(
   f: Fila,
   item: Item,
   duvida: Duvida | null,
-  recusa?: string,
+  { recusa, deNovo = false }: { recusa?: string; deNovo?: boolean },
 ): Promise<'nao-entrou' | 'resolvido'> {
   const { conta, viagemId, reserva } = item.destino;
   const { arquivo } = item;
@@ -391,10 +402,25 @@ async function conferir(
     return 'resolvido';
   }
   const antes = duvida?.antes ?? f.conhecidos.get(reserva.id);
-  const entrou = agora.anexos.find((a) => !antes?.has(a.id) && a.nome === arquivo.name && a.tamanho === arquivo.size);
-  if (!entrou) return 'nao-entrou';
-  f.conhecidos.get(reserva.id)?.add(entrou.id);
-  esquecerDuvida(f, duvida);
+  const iguais = agora.anexos.filter((a) => !antes?.has(a.id) && a.nome === arquivo.name && a.tamanho === arquivo.size);
+  if (iguais.length === 0 || (recusa !== undefined && !duvida)) return 'nao-entrou';
+  // A lista não diz de quem é cada anexo, nem o conteúdo. Passado um tempo, o igual pode ser de outra pessoa; logo depois do
+  // envio, pode ser outro arquivo em dúvida, com o mesmo nome e tamanho.
+  const outros = f.duvidas.filter(
+    (d) =>
+      d !== duvida &&
+      d.reservaId === reserva.id &&
+      d.arquivo.name === arquivo.name &&
+      d.arquivo.size === arquivo.size &&
+      iguais.some((a) => !d.antes.has(a.id)),
+  );
+  if (deNovo || recusa !== undefined || iguais.length <= outros.length) {
+    // A pessoa confere. Se anexar outra vez, é porque não é este: aí ele vai.
+    for (const a of iguais) duvida?.antes.add(a.id);
+    tirar(f, [item], { tipo: 'igual' });
+    return 'resolvido';
+  }
+  confirmar(f, reserva.id, iguais[0]!.id, duvida);
   tirar(f, [item]);
   return 'resolvido';
 }
