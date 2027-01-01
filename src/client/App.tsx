@@ -496,9 +496,9 @@ export function App() {
       } catch (e) {
         if (!(e instanceof ErroSemResposta)) {
           // Sem rede, o pedido nem saiu. Nas outras falhas a sessão não é relida (I14, K6): se as viagens desta conta ainda
-          // vêm, ela continua. No computador nada é guardado, e a próxima abertura no iPhone confere.
+          // vêm, ela continua. Também no computador: ele não guarda nada, mas pode dividir o navegador com a tela do iPhone.
           if (semRede) void desfazerSaida(saida);
-          else if (rotaAdmin || !usuarioId) void saidaIncerta(saida);
+          else if (!usuarioId) void saidaIncerta(saida);
           else
             listarViagens(usuarioId).then(
               () => void desfazerSaida(saida),
