@@ -12,6 +12,7 @@ import {
   useMarcas,
   type ChecklistLido,
 } from './marcas-do-checklist';
+import { avisaDepoisDeSair, guardarFalha } from './fora-da-tela';
 import { useMensagens } from './ui';
 import { telaSemConta, useParteDaViagem, type LeituraReservas } from './useReservas';
 
@@ -44,6 +45,16 @@ export function useChecklist(leitura: LeituraReservas, nomeDaViagem: string) {
   });
   useLayoutEffect(() => registrarLeitor(conta, viagemId, () => lerAtual.current()), [conta, viagemId]);
 
+  /** Como dizer a falha de uma marca feita agora: se a pessoa já tiver saído daqui, ela fica à vista até ser fechada. */
+  function avisoDaMarca() {
+    const daqui = window.location.pathname;
+    const guarda = avisaDepoisDeSair();
+    return (falha: string) => {
+      if (guarda && window.location.pathname !== daqui) guardarFalha(falha, () => falha);
+      else erro(falha);
+    };
+  }
+
   return {
     /** null: ainda não lida, ou a primeira leitura falhou. */
     itens,
@@ -59,7 +70,7 @@ export function useChecklist(leitura: LeituraReservas, nomeDaViagem: string) {
     ajustar: (mudar: (itens: ItemDoChecklist[]) => ItemDoChecklist[]) =>
       parte.ajustar((lido) => ({ ...lido, itens: mudar(lido.itens) })),
     marcar: (item: ItemDoChecklist, marcada: boolean, de?: string) =>
-      marcar({ conta, viagemId, nomeDaViagem, item, marcada, de, avisar: erro }),
+      marcar({ conta, viagemId, nomeDaViagem, item, marcada, de, avisar: avisoDaMarca() }),
   };
 }
 

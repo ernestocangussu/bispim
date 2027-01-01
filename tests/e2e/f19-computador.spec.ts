@@ -448,6 +448,13 @@ test.describe('C23: rede ruim e saída no meio', () => {
       await expect(erro(page)).toContainText('Não foi possível concluir.');
       await descoberto(erro(page), 'aviso');
       expect(await erros(page)).toHaveLength(1);
+      // F16, D34: a falha fica, mesmo em outra tela, até a pessoa fechá-la.
+      await page.getByTestId('aba-reservas').click();
+      await expect(page).toHaveURL(/\/reservas$/);
+      await esperarLeitura(page);
+      await expect(erro(page)).toContainText('“Passaporte”');
+      await page.getByTestId('fechar-falhas').click();
+      await expect(erro(page)).toHaveCount(0);
     });
 
   test('C23 (C13): Sair da conta com a marca a caminho, que falha: nenhum aviso', async ({ page }) => {

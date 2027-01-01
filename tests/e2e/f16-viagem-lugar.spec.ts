@@ -402,13 +402,22 @@ for (const [fim, resp, texto] of [
     await naViagem(page, 'Serra');
     await semPergunta(page);
     await esperarLeitura(page);
+    await expect(page.getByTestId('salvando-fora')).toBeVisible();
     await vigiarTela(page);
     soltar();
     await expect(page.getByTestId('erro')).toContainText(TEXTO);
     await expect(page.getByTestId('erro')).toContainText(texto);
+    await expect(page.getByTestId('salvando-fora')).toHaveCount(0);
     await page.waitForTimeout(400);
     await naViagem(page, 'Serra');
     expect((await vistos(page)).mensagens.filter((x) => x.startsWith('erro:'))).toHaveLength(1);
+    // D34: a falha fica, mesmo em outra tela, até a pessoa fechá-la.
+    await page.getByRole('link', { name: 'Início' }).click();
+    await noCaminho(page, '/admin');
+    await esperarLeitura(page);
+    await expect(page.getByTestId('erro')).toContainText(TEXTO);
+    await page.getByTestId('fechar-falhas').click();
+    await expect(page.getByTestId('erro')).toHaveCount(0);
   });
 
 // ---------------------------------------------------------------------------------------------------------------------
