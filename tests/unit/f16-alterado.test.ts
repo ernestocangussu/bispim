@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { alterado } from '../../src/client/alterado';
 
-// F16, PR 3b (D5): o que conta como texto alterado no formulário de reserva, sem tela. Os casos da viagem e do lugar são do
-// PR 3c. Na tela, só o que ela acrescenta: f16-texto.spec.ts. Tudo inventado.
+// F16, PR 3b (D5): o que conta como texto alterado no formulário de reserva, sem tela. No fim, os da viagem e do lugar (PR
+// 3c, D15). Na tela, só o que ela acrescenta: f16-texto.spec.ts e f16-viagem-lugar.spec.ts. Tudo inventado.
 
 const RESERVA = {
   tipo: 'voo',
@@ -105,4 +105,27 @@ describe('alterado (reserva)', () => {
     expect(alterado(inicial, { ...inicial, pessoas: Object.freeze(['ana', 'bia']) })).toBe(false);
     expect([inicial, atual]).toEqual(antes);
   });
+});
+
+describe('alterado (viagem e lugar)', () => {
+  const FORMULARIOS: Record<string, { inicial: Record<string, unknown>; outro: Record<string, unknown> }> = {
+    'viagem nova': {
+      inicial: { nome: '', dataInicio: '', dataFim: '' },
+      outro: { nome: 'Serra', dataInicio: '2027-02-07', dataFim: '2027-02-10' },
+    },
+    'dados da viagem': {
+      inicial: { nome: 'Praia', dataInicio: '2027-02-07', dataFim: '2027-02-10', membrosConvidam: true },
+      outro: { nome: 'Praia ', dataInicio: '2027-02-06', dataFim: '2027-02-11', membrosConvidam: false },
+    },
+    'lugar novo': {
+      inicial: { mapsLink: '', nome: '', dias: [], diaDigitado: '' },
+      outro: { mapsLink: 'isto não é um link', nome: 'Mirante', dias: ['2027-02-08'], diaDigitado: '2027-02-09' },
+    },
+  };
+  for (const [nome, { inicial, outro }] of Object.entries(FORMULARIOS))
+    for (const campo of Object.keys(inicial))
+      it(`D15 (D5): ${nome}, ${campo}: mudar é alteração; devolver ao inicial é intacto`, () => {
+        expect(alterado(inicial, { ...inicial, [campo]: outro[campo] })).toBe(true);
+        expect(alterado(inicial, { ...inicial, [campo]: structuredClone(inicial[campo]) })).toBe(false);
+      });
 });

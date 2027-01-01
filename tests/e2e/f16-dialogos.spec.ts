@@ -14,7 +14,6 @@ import {
   abrirSairDaViagem,
   contarPedidosApi,
   escolherViagem,
-  fecharCamada,
   irParaGrupo,
 } from './f16-navegar';
 
@@ -546,7 +545,10 @@ test.describe('C38: releitura ao voltar ao app', () => {
     await expect.poll(() => m.contar(viagemGet('praia'))).toBeGreaterThan(lidas);
     await page.waitForTimeout(300);
     await expect(page.getByTestId('campo-nome-viagem')).toHaveValue('Nome digitado');
-    await fecharCamada(page);
+    // F16, PR 3c (D15): fechar com texto pergunta antes.
+    await page.getByTestId('fechar-folha').click();
+    await page.getByTestId('confirmar').click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
     await titulo(page, 'Nome de outro aparelho');
   });
 
