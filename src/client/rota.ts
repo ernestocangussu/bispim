@@ -208,6 +208,8 @@ function empurrar(destino?: URL) {
 let desfazendo = false;
 let fechando = false;
 const pendentes: (() => void)[] = [];
+/** Quem só espera o endereço, sem navegar (`enderecoPronto`): não faz o app desistir de um desfazer. */
+const esperas: (() => void)[] = [];
 let prazo: number | undefined;
 /** Sem resposta do navegador neste tempo, o que espera segue mesmo assim. */
 const PRAZO_MS = 1000;
@@ -226,6 +228,7 @@ function contarPrazo() {
     // Várias voltas seguidas podem cancelar o desfazer (no Safari, com o aviso do navegador recusado): começa de novo.
     if (desfazendo && onde !== posicao && pendentes.length === 0) {
       desfazer(onde);
+      liberarEsperas();
       return;
     }
     // Parte de onde o navegador ficou, para a posição e a entrada não se desencontrarem.
@@ -234,16 +237,21 @@ function contarPrazo() {
   }, PRAZO_MS);
 }
 
+const liberarEsperas = () => esperas.splice(0).forEach((f) => f());
+
 function terminarDeDesfazer() {
   window.clearTimeout(prazo);
   desfazendo = false;
   // Um deles pode começar outro desfazer: os seguintes esperam de novo.
   while (!desfazendo && !fechando && pendentes.length > 0) pendentes.shift()!();
+  if (!desfazendo && !fechando) liberarEsperas();
 }
+
+const enderecoEmEspera = () => desfazendo || fechando || pendentes.length > 0;
 
 /** Roda `f` já ou, com um "voltar" sendo desfeito ou um detalhe fechando, quando o endereço for de novo o da tela. */
 export function comEnderecoCerto(f: () => void) {
-  if (desfazendo || fechando || pendentes.length > 0) pendentes.push(f);
+  if (enderecoEmEspera()) pendentes.push(f);
   else f();
 }
 
@@ -289,8 +297,12 @@ export const abrirReservaNova = () =>
 /** Fecha o detalhe (ou a reserva nova) e deixa a mensagem na tela que fica. */
 export const fecharReserva = (mensagem?: MensagemDoDetalhe) => comEnderecoCerto(() => fecharJa(mensagem));
 
-/** Termina quando o endereço for o da tela: depois de `fecharReserva`, com o detalhe já fechado. */
-export const enderecoPronto = () => new Promise<void>((pronto) => comEnderecoCerto(pronto));
+/** Termina quando o endereço for o da tela (ou no prazo): depois de `fecharReserva`, com o detalhe já fechado. */
+export const enderecoPronto = () =>
+  new Promise<void>((pronto) => {
+    if (enderecoEmEspera()) esperas.push(pronto);
+    else pronto();
+  });
 
 const detalheAberto = () => local.reserva !== null || local.nova;
 
@@ -308,6 +320,15 @@ function fecharJa(mensagem: MensagemDoDetalhe = {}) {
     window.history.back();
     contarPrazo();
   } else navegarJa(enderecoCom(null), { ...mensagem, substituir: true });
+}
+
+/**
+ * O voltar do app, que fechava o detalhe, e o da pessoa vieram numa volta só, e a dela fica segura. O detalhe fecha já na
+ * tela, sem esperar o endereço: a entrada de baixo, `embaixo`, é sempre a mesma tela sem ele.
+ */
+function fecharNaTela(embaixo: number, { erro, aviso }: MensagemDoDetalhe) {
+  posicao = embaixo;
+  mudar({ ...local, reserva: null, nova: false, erro: erro ?? null, aviso: aviso ?? null, foco: false });
 }
 
 /**
@@ -441,19 +462,12 @@ window.addEventListener('popstate', () => {
     return;
   }
   if (nova !== null && nova !== posicao) {
+    /** O voltar da pessoa veio junto com o do app. */
+    const juntos = doApp !== null && nova < doApp;
     const trava = travas.at(-1);
     // A trava é para o voltar da pessoa. O do app fecha o detalhe por baixo da camada, que continua aberta (P413).
-    if (trava && doApp !== null && nova < doApp) {
-      // Os dois vieram numa volta só: o detalhe fecha, e a trava responde ao da pessoa.
-      posicao = doApp;
-      pendentes.unshift(() => {
-        chegar(mensagem);
-        trava();
-      });
-      desfazer(nova);
-      return;
-    }
     if (trava && nova !== doApp) {
+      if (juntos) fecharNaTela(doApp, mensagem);
       desfazer(nova);
       trava();
       return;
@@ -463,21 +477,11 @@ window.addEventListener('popstate', () => {
     const de = doApp ?? posicao;
     const daCopia = nova === 0 && enderecos.get(de) === window.location.href && !detalhesCriados.has(de);
     const alvo = daCopia ? -1 : nova;
-    const seguir = () => irAteEntrada(alvo);
-    const destino = interpretar(window.location.pathname);
     const mesmoCaminho = window.location.pathname === local.caminho;
-    if (doApp !== null && nova < doApp && vigia?.temTexto()) {
-      // Como na trava: o detalhe fecha, com a mensagem dele (P417), e só a volta da pessoa pergunta.
-      posicao = doApp;
-      pendentes.unshift(() => {
-        chegar(mensagem);
-        if (!vigia?.segurar(destino, { mesmoCaminho, soDetalhe: false }, seguir)) seguir();
-      });
-      desfazer(nova);
-      return;
-    }
-    const soDetalhe = mesmoCaminho && (local.nova || enderecoAtual().reserva !== local.reserva);
-    if (vigia?.segurar(destino, { mesmoCaminho, soDetalhe }, seguir)) {
+    const soDetalhe = !juntos && mesmoCaminho && (local.nova || enderecoAtual().reserva !== local.reserva);
+    if (vigia?.segurar(interpretar(window.location.pathname), { mesmoCaminho, soDetalhe }, () => irAteEntrada(alvo))) {
+      // Como na trava. Sem nada a perguntar, a volta segue, e `chegar` leva a mensagem do detalhe (P417).
+      if (juntos) fecharNaTela(doApp, mensagem);
       desfazer(nova);
       return;
     }
