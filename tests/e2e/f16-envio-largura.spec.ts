@@ -143,3 +143,40 @@ for (const width of [393, 1280])
     await page.getByTestId('fechar-falhas').click();
     await expect(erro(page)).toHaveCount(0);
   });
+
+for (const width of [393, 1280])
+  for (const quantas of [1, 4, 10])
+    test(`D33 (P642): ${width} px, painel aberto, ${quantas} falha(s) de nome longo: o cartão inteiro, sem corte no pé, e dá para ler todas`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const { envios } = await abrir(page);
+      const nomes = Array.from({ length: quantas }, (_, i) => `${i}${'W'.repeat(100)}.pdf`);
+      await anexar(page, 'hotel', ...nomes);
+      for (const nome of nomes) await envios.terminar(nome, { status: 503, json: { erro: 'falha_ao_guardar' } });
+      await expect(faixa(page)).toHaveCount(0);
+      await expect(page.getByTestId('fechar-detalhe')).toBeVisible();
+      await esperarParada(page);
+      // O cartão é a caixa arredondada em volta das falhas: nada acima dele o corta nem o faz rolar.
+      const cortes = await erro(page).evaluate((e) => {
+        let cartao: Element = e;
+        while (parseFloat(getComputedStyle(cartao).borderTopLeftRadius) === 0) cartao = cartao.parentElement!;
+        const r = cartao.getBoundingClientRect();
+        const ruins: string[] = [];
+        for (let p = cartao.parentElement; p; p = p.parentElement) {
+          if (getComputedStyle(p).overflowY === 'visible') continue;
+          const c = p.getBoundingClientRect();
+          if (r.top < c.top - 0.5 || r.bottom > c.bottom + 0.5)
+            ruins.push(`${p.className}: ${r.bottom} além de ${c.bottom}`);
+        }
+        if (r.bottom > innerHeight) ruins.push('passa da tela');
+        return ruins;
+      });
+      expect(cortes).toEqual([]);
+      for (const nome of nomes) {
+        await erro(page).getByText(nome).scrollIntoViewIfNeeded();
+        await expect(erro(page).getByText(nome)).toBeInViewport();
+      }
+      await alcancavel(page.getByTestId('fechar-falhas').filter({ visible: true }).first(), 'fechar as falhas');
+      await alcancavel(page.getByTestId('fechar-detalhe'), 'fechar o detalhe');
+    });

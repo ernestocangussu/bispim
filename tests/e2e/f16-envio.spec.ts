@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import { CRIAR, EDITAR, LISTA, MIB, type MundoF03 } from './f03-tela-apoio';
+import { CRIAR, EDITAR, enviadosPelaPagina, LISTA, MIB, type MundoF03, sha256 } from './f03-tela-apoio';
+import { vigiarTela, vistos } from './f14-correcoes-apoio';
 import { SEM_REDE } from './f14-tela-apoio';
 import {
   abrir,
@@ -13,7 +14,9 @@ import {
   irAViagem,
   nomesDe,
   soltarNoMeio,
+  tamanhos,
 } from './f16-envio-apoio';
+import { abrirGastos, GASTOS, LANCAR, LER_GASTOS, novoGasto, preencher, salvar } from './f05-apoio';
 import { descoberto } from './f16-apoio';
 import { abrirNovaViagem, abrirReserva, editarReserva, esperarLeitura } from './f16-navegar';
 import { recusarAvisos } from './f16-texto-apoio';
@@ -236,6 +239,52 @@ test('D31: cancelar de outra viagem, e anexar de novo depois: o envio novo funci
   expect(nomesDe(m, 'hotel')).toEqual([]);
 });
 
+test('D31 (P642): cancelar com duas viagens na fila: o envio seguinte, em cada uma, conta só os arquivos novos', async ({
+  page,
+}) => {
+  const { envios } = await abrir(page);
+  await anexar(page, 'hotel', 'um.pdf', 'dois.pdf', 'tres.pdf');
+  await irAViagem(page, 'v2', 'Serra');
+  await irA(page, 'reservas');
+  await anexar(page, 'chale', 'quatro.pdf', 'cinco.pdf');
+  await expect(faixa(page)).toContainText('Faltam 5 arquivos');
+  await cancelar(page);
+  await semEnvio(page);
+  const sozinho = async (id: string, nome: string) => {
+    await anexar(page, id, nome);
+    await envios.chegou(nome);
+    await expect(faixa(page)).toContainText('Falta só este arquivo');
+    const linha = page.getByTestId('progresso-envio').locator('xpath=..');
+    await expect(linha).toContainText(nome);
+    await expect(linha, 'sem contar os cancelados').not.toContainText(/de [2-9]/);
+    await envios.terminar(nome);
+    await semEnvio(page);
+  };
+  await sozinho('chale', 'seis.pdf');
+  await irAViagem(page, 'v1', 'Praia');
+  await irA(page, 'reservas');
+  await sozinho('hotel', 'sete.pdf');
+});
+
+test('D31 (P642): com duas viagens na fila, arquivos anexados enquanto o cancelamento ainda relê a lista: a contagem só tem os novos', async ({
+  page,
+}) => {
+  const { m, envios } = await abrir(page);
+  await anexar(page, 'hotel', 'um.pdf', 'dois.pdf', 'tres.pdf');
+  await irAViagem(page, 'v2', 'Serra');
+  await irA(page, 'reservas');
+  await anexar(page, 'chale', 'quatro.pdf', 'cinco.pdf');
+  await esperarLeitura(page);
+  const soltar = m.segurar(LISTA);
+  await cancelar(page);
+  await expect(faixa(page)).toContainText('Cancelando');
+  await anexar(page, 'chale', 'seis.pdf', 'sete.pdf');
+  soltar();
+  await envios.chegou('seis.pdf');
+  await expect(faixa(page)).toContainText('Faltam 2 arquivos');
+  await expect(page.getByTestId('progresso-envio').locator('xpath=..')).toContainText('(1 de 2)');
+});
+
 // Não duplicar.
 
 for (const quando of ['antes de cancelar', 'só depois da releitura'] as const)
@@ -278,11 +327,7 @@ test('D33, D34: resposta perdida e releitura que falha: pede para conferir; anex
   for (const p of envios.presos()) await envios.terminar(p.nome);
   await semEnvio(page);
   expect(nomesDe(m, 'hotel')).toEqual(['um.pdf']);
-  await (
-    await abrirReserva(page, 'hotel')
-  )
-    .getByTestId('anexar-hotel')
-    .setInputFiles({ ...arquivo('um.pdf'), buffer: Buffer.from('%PDF-1.4 outro conteúdo, bem maior') });
+  await escolher(page, { ...arquivo('um.pdf'), buffer: Buffer.from('%PDF-1.4 outro conteúdo, bem maior') });
   await envios.terminar('um.pdf');
   await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['um.pdf', 'um.pdf']);
 });
@@ -324,6 +369,156 @@ test('D31: o arquivo em dúvida estava gravado, a pessoa o apaga e o anexa de no
   await anexar(page, 'hotel', 'um.pdf');
   await envios.terminar('um.pdf');
   await expect.poll(() => nomesDe(m, 'hotel')).toEqual(['um.pdf']);
+});
+
+// P639: dois arquivos de mesmo nome e tamanho, com conteúdos diferentes. "Anexado" só se o servidor recebeu aquele conteúdo.
+const [A, B] = ['A', 'B'].map((x) => ({ ...arquivo('um.pdf'), buffer: Buffer.from(`%PDF-1.4 conteúdo ${x}`) })) as [
+  ReturnType<typeof arquivo>,
+  ReturnType<typeof arquivo>,
+];
+const escolher = async (page: Page, ...arquivos: (typeof A)[]) => {
+  await abrirReserva(page, 'hotel');
+  for (const a of arquivos) tamanhos.set(a.name, a.buffer.length);
+  await page.getByTestId('anexar-hotel').setInputFiles(arquivos);
+};
+const ANEXADO = /anexados?\./i;
+/** Com `qual` em dúvida e um igual na lista: anexar de novo pede para conferir, sem enviar; outra vez, envia aquele conteúdo. */
+async function confereEDepoisEnvia(page: Page, m: MundoF03, envios: Envios, qual: typeof A) {
+  const [antes, naLista] = [envios.todos.length, nomesDe(m, 'hotel').length];
+  await vigiarTela(page);
+  await escolher(page, qual);
+  await expect(
+    avisoDe(page, 'um.pdf')
+      .filter({ hasText: /Confira/ })
+      .last(),
+  ).toBeVisible();
+  await semEnvio(page);
+  await envios.nadaMais(antes);
+  expect((await vistos(page)).mensagens.filter((x) => x.startsWith('aviso:') && ANEXADO.test(x))).toEqual([]);
+  await escolher(page, qual);
+  await envios.chegou('um.pdf');
+  expect((await enviadosPelaPagina(page)).at(-1)!.sha, 'o conteúdo que faltava').toBe(sha256(qual.buffer));
+  await envios.terminar('um.pdf');
+  await expect.poll(() => nomesDe(m, 'hotel')).toHaveLength(naLista + 1);
+  await semEnvio(page);
+}
+async function emDuvida(page: Page, m: MundoF03, envios: Envios, ...casos: [typeof A, 'rede' | 'perde'][]) {
+  await escolher(page, ...casos.map(([a]) => a));
+  await envios.chegou('um.pdf');
+  m.regra(LISTA, SEM_REDE, 'resposta', 99);
+  for (const [, fim] of casos) await envios.terminar('um.pdf', fim);
+  await semEnvio(page);
+  await expect(erro(page)).toContainText(/Confira/);
+  m.religar();
+  await page.getByTestId('fechar-falhas').click();
+}
+
+for (const quem of ['ana', 'bia'] as const)
+  test(`D33 (P639): um arquivo em dúvida, não gravado, e outro igual no nome e no tamanho entra, posto ${quem === 'ana' ? 'pela mesma conta, em outro aparelho' : 'por outra pessoa'}: anexar o primeiro de novo pede para conferir; outra vez, envia`, async ({
+    page,
+  }) => {
+    const { m, envios } = await abrir(page);
+    await emDuvida(page, m, envios, [A, 'rede']);
+    m.anexo(m.porId('hotel')!, m.pessoas.get(quem)!, 'um.pdf', B.buffer);
+    await confereEDepoisEnvia(page, m, envios, A);
+  });
+
+test('D33 (P639): dois em dúvida, de mesmo nome e tamanho, e só um gravado, depois da releitura: anexar o outro de novo pede para conferir; outra vez, envia', async ({
+  page,
+}) => {
+  const { m, envios } = await abrir(page);
+  await emDuvida(page, m, envios, [A, 'rede'], [B, 'rede']);
+  envios.gravar(envios.todos[1]!);
+  await confereEDepoisEnvia(page, m, envios, A);
+});
+
+// Aqui o app pode pedir para conferir ou enviar direto; o que não pode é dizer "anexado" sem o servidor ter aquele conteúdo.
+for (const [nome, fila, meio] of [
+  ['o segundo é anexado nesta mesma tela', [[A, 'rede']], B],
+  [
+    'o outro, na mesma fila, foi gravado sem resposta',
+    [
+      [A, 'rede'],
+      [B, 'perde'],
+    ],
+    null,
+  ],
+] as [string, [typeof A, 'rede' | 'perde'][], typeof A | null][])
+  test(`D33 (P639): arquivo em dúvida, não gravado, e ${nome}: "anexado" só se o servidor recebeu aquele conteúdo`, async ({
+    page,
+  }) => {
+    const { m, envios } = await abrir(page);
+    await emDuvida(page, m, envios, ...fila);
+    if (meio) {
+      await escolher(page, meio);
+      await envios.terminar('um.pdf');
+      await semEnvio(page);
+    }
+    const antes = envios.todos.length;
+    await escolher(page, A);
+    await expect
+      .poll(async () => envios.presos().length > 0 || /Confira/.test((await erro(page).allInnerTexts()).join()))
+      .toBe(true);
+    if (envios.presos().length === 0) {
+      await expect(page.getByTestId('aviso').filter({ hasText: ANEXADO })).toHaveCount(0);
+      await escolher(page, A);
+    }
+    await envios.terminar('um.pdf');
+    await semEnvio(page);
+    expect(envios.nomes()).toHaveLength(antes + 1);
+    expect((await enviadosPelaPagina(page)).at(-1)!.sha).toBe(sha256(A.buffer));
+  });
+
+// Risco lido no código pelo corretor: a lista relida antes de a resposta chegar já traz o arquivo em envio.
+for (const [segundo, relida] of [
+  ['dois.pdf', 'por Atualizar'],
+  ['um.pdf', 'ao salvar outra reserva'],
+] as const)
+  test(`D31, D33: o arquivo em envio já está gravado, a lista é relida ${relida}, entra na fila ${segundo === 'um.pdf' ? 'outro de mesmo nome' : 'outro arquivo'} da mesma reserva, e a resposta do primeiro se perde: ele não aparece como não salvo`, async ({
+    page,
+  }) => {
+    const { m, envios } = await abrir(page);
+    await escolher(page, A);
+    const e = await envios.chegou('um.pdf');
+    envios.gravar(e);
+    const lidas = m.contarEnviados(LISTA);
+    if (relida === 'por Atualizar') {
+      await fecharPainel(page);
+      await page.getByTestId('atualizar').click();
+    } else {
+      await fecharPainel(page);
+      await editarReserva(page, 'voo');
+      await page.getByTestId('campo-localizador').fill('ABC123');
+      await page.getByTestId('salvar-reserva').click();
+      await expect.poll(() => m.porId('voo')!.localizador).toBe('ABC123');
+    }
+    await expect.poll(() => m.contarEnviados(LISTA)).toBeGreaterThan(lidas);
+    await esperarLeitura(page);
+    await fecharPainel(page);
+    await expect((await abrirReserva(page, 'hotel')).locator('[data-testid^="baixar-"]')).toHaveCount(1);
+    await escolher(page, segundo === 'um.pdf' ? B : arquivo('dois.pdf'));
+    // Gravado antes; só a resposta se perde.
+    e.estado = 'respondido';
+    await e.rota.abort('internetdisconnected');
+    await envios.terminar(segundo);
+    await semEnvio(page);
+    await page.waitForTimeout(300);
+    await expect(page.locator('body')).not.toContainText(/Não (foi|foram) (salvo|enviado)s?:[^.]*um\.pdf/);
+    await expect(erro(page)).toHaveCount(0);
+    expect(nomesDe(m, 'hotel')).toEqual(['um.pdf', segundo]);
+  });
+
+test('D31, D33: com um igual em dúvida e não gravado, o segundo é gravado, a resposta se perde, e a lista relida já o traz: ele não aparece como não salvo', async ({
+  page,
+}) => {
+  const { m, envios } = await abrir(page);
+  await emDuvida(page, m, envios, [A, 'rede']);
+  await escolher(page, B);
+  await envios.terminar('um.pdf', 'perde');
+  await semEnvio(page);
+  await page.waitForTimeout(300);
+  expect(nomesDe(m, 'hotel')).toEqual(['um.pdf']);
+  await expect(page.locator('body')).not.toContainText(/Não (foi|foram) (salvo|enviado)s?:[^.]*um\.pdf/);
 });
 
 test('D33: resposta perdida, mas gravou: a lista confirma, sem aviso, e a fila segue', async ({ page }) => {
@@ -722,3 +917,40 @@ test('D1b: com um envio em curso e outra reserva em salvamento, o arquivo solto 
   expect(gravados(m)).toEqual(['hotel:um.pdf']);
   await expect(erro(page), 'o aviso continua no fim').toContainText('dois.pdf');
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// P640: o iPhone fora do /admin não muda. Um gasto, porque é o que se salva também no iPhone.
+
+for (const comeco of ['/admin/viagens/v1/gastos', GASTOS] as const)
+  test(`D33, D34 (P640): gasto começado em ${comeco} e terminado no iPhone: ${comeco === GASTOS ? 'sem' : 'com'} "Salvando…" e ${comeco === GASTOS ? 'sem' : 'com'} falha que fica`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'iphone-pro', 'o caminho do iPhone');
+    const { m } = await abrirGastos(page, { caminho: comeco });
+    await esperarLeitura(page);
+    await novoGasto(page);
+    await preencher(page, '20', 'Museu inventado');
+    m.segurar(LANCAR);
+    const soltar = m.segurar(LER_GASTOS);
+    await salvar(page).click();
+    await expect.poll(() => m.contar(LANCAR)).toBe(1);
+    // Aos 10 s sem resposta, a folha deixa fechar.
+    await page.clock.fastForward(10_500);
+    await expect(page.getByText('Sem resposta. Conferindo…').filter({ visible: true })).toHaveCount(1);
+    await page.getByTestId('fechar-folha').click();
+    await page.getByTestId('confirmar').click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    if (comeco !== GASTOS) await page.getByTestId('voltar-ao-iphone').click();
+    await expect(page).not.toHaveURL(/\/admin/);
+    await page.getByTestId('aba-roteiro').click();
+    await page.waitForTimeout(400);
+    await expect(fora(page)).toHaveCount(comeco === GASTOS ? 0 : 1);
+    soltar();
+    const falha = erro(page).filter({ hasText: 'Museu inventado' });
+    await expect(falha).toBeVisible();
+    await expect(fora(page)).toHaveCount(0);
+    await expect(page.getByTestId('fechar-falhas')).toHaveCount(comeco === GASTOS ? 0 : 1);
+    await page.getByTestId('aba-reservas').click();
+    await esperarLeitura(page);
+    await expect(falha, 'depois de trocar de aba').toHaveCount(comeco === GASTOS ? 0 : 1);
+  });

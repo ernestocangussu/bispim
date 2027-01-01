@@ -36,6 +36,9 @@ export interface Envio {
   rota: Route;
 }
 
+/** Tamanho dos arquivos escolhidos que não têm o conteúdo de `arquivo`, pelo nome. */
+export const tamanhos = new Map<string, number>();
+
 /** Os envios que chegaram ao servidor, na ordem. */
 export class Envios {
   todos: Envio[] = [];
@@ -84,10 +87,10 @@ export class Envios {
     const r = e.rota.request();
     const { pathname } = new URL(r.url());
     const resp = this.m.contaMudou(r) ?? this.m.responder('POST', pathname, null, r)!;
-    // Do disco, o navegador não entrega o corpo: o tamanho certo é o do arquivo do teste.
+    // Do disco, e no WebKit, o navegador não entrega o corpo: o tamanho certo é o do arquivo que o teste escolheu.
     const a = this.m.porId(e.reserva)?.anexos.findLast((x) => x.nome === e.nome);
     if (resp.status === 201 && a)
-      a.tamanho = (resp.json as { tamanho: number }).tamanho = arquivo(e.nome).buffer.length;
+      a.tamanho = (resp.json as { tamanho: number }).tamanho = tamanhos.get(e.nome) ?? arquivo(e.nome).buffer.length;
     return resp;
   }
   /** Responde ao envio preso de `nome`. */
@@ -115,6 +118,7 @@ export class Envios {
  * entra pela tela de entrada.
  */
 export async function abrir(page: Page, { caminho = RESERVAS, quem = 'ana' } = {}) {
+  tamanhos.clear();
   const m = await simularF03(page, (m) => {
     const ana = m.pessoa('Ana', 'ana');
     const bia = m.pessoa('Bia', 'bia');

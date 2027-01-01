@@ -505,6 +505,23 @@ test.describe('D2 no computador', () => {
     await semAviso(page);
   });
 
+  test('D34 (P638): duas mudanças na fila, a resposta da primeira se perde, mas gravou, com a pessoa em Lugares: "Salvando…" some quando a segunda termina', async ({
+    page,
+  }) => {
+    const { m } = await abrirRoteiro(page);
+    await vigiarTela(page);
+    m.perder(GRAVAR_ORDEM);
+    const soltar = await moverDuasVezes(page, m, D(8));
+    await page.getByTestId('aba-lugares').click();
+    await expect(page).toHaveURL(/\/lugares$/);
+    await expect(page.getByTestId('salvando-fora')).toBeVisible();
+    soltar();
+    await expect.poll(() => m.ordens.v1?.[D(8)]?.itens.join(' '), 'as duas gravadas').toBe(NOVA);
+    await expect(page.getByTestId('salvando-fora')).toHaveCount(0);
+    await semAviso(page);
+    await expect(page.getByTestId('salvando-fora'), 'e não volta').toHaveCount(0);
+  });
+
   // Sem sair da viagem: só outra seção dela.
   test('D2: ir para outra seção da mesma viagem antes da resposta, que grava: nenhum aviso; de volta ao Roteiro, a ordem nova', async ({
     page,

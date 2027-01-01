@@ -261,6 +261,24 @@ test('D32: Sair com a resposta perdida depois do cancelamento (a sessão acabou 
   await entrarLimpo(page, envios, 'Bia');
 });
 
+test('D32 (P641): Sair espera o cancelamento acabar: com a releitura da lista presa, nenhuma saída; solta, uma só', async ({
+  page,
+}) => {
+  const { m, envios } = await abrir(page, { quem: 'bia' });
+  await comTudo(page, envios);
+  const lidas = m.contarEnviados(LISTA);
+  const soltar = m.segurar(LISTA);
+  await tocarEmSair(page);
+  await page.getByTestId('confirmar').click();
+  await expect.poll(() => m.contarEnviados(LISTA), 'a releitura saiu').toBeGreaterThan(lidas);
+  expect(await m.contarEnviadosDepois(SAIR), 'a saída espera').toBe(0);
+  await conectado(page, 'Ana');
+  soltar();
+  await naEntrada(page);
+  expect(m.contarEnviados(SAIR)).toBe(1);
+  await entrarLimpo(page, envios, 'Bia');
+});
+
 test('D32: a releitura da lista falha no Sair: sai assim mesmo, sem nada para a outra conta', async ({ page }) => {
   const { m, envios } = await abrir(page, { quem: 'bia' });
   await comTudo(page, envios);
