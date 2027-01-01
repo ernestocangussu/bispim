@@ -1,6 +1,15 @@
+import { useState } from 'react';
 import { textos } from '../shared/textos';
 import { Confirmacao } from './camadas';
-import { confirmarDescarte, continuarEditando, usePergunta } from './guarda';
+import { confirmarDescarte, continuarEditando, textosNaoSalvos, usePergunta } from './guarda';
+
+/** Numa confirmação que tira a pessoa da tela: o texto não salvo que iria junto (P397). Nenhum: nada. */
+export function TextoNaoSalvo() {
+  // Os nomes de quando a confirmação abriu.
+  const [onde] = useState(textosNaoSalvos);
+  if (onde.length === 0) return null;
+  return <p data-testid="texto-nao-salvo">{textos.descarte.efeito(onde)}</p>;
+}
 
 /** "Descartar o que você digitou?": uma só para o app todo, por cima de qualquer outra camada. */
 export function PerguntaDeDescarte() {

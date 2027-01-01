@@ -465,6 +465,13 @@ export const textos = {
     salvar: 'Salvar',
     datasInvalidas: 'Escolha as datas de início e de fim.',
     fimAntes: 'O fim não pode ser antes do início.',
+    // Onde está o texto que ainda não foi salvo.
+    onde: 'nos dados da viagem',
+    ondeNova: 'na viagem nova',
+    semEdicao: 'Você não pode mais editar esta viagem.',
+    // A quem saiu da tela antes da resposta.
+    naoCriou: (nome: string, motivo: string) => `A viagem ${nome} não foi criada. ${motivo}`,
+    confiraSeCriou: (nome: string) => `Sem resposta do servidor. Confira se a viagem ${nome} foi criada.`,
   },
   convites: {
     convidar: 'Convidar pessoa',
@@ -738,6 +745,8 @@ export const textos = {
     gravouSemAtualizar: (feito: string) =>
       `${feito} Não foi possível atualizar os lugares: toque em Carregar lugares de novo.`,
     form: {
+      // Onde está o texto que ainda não foi salvo.
+      onde: 'no lugar',
       semLink: 'Cole o link do lugar no Google Maps.',
       titulo: 'Novo lugar',
       nome: 'Nome',

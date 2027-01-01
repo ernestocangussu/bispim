@@ -26,6 +26,7 @@ import { tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoLugar } from './icones';
 import { algumHorario, blocoDe, foraDaViagem, horarioDoLugar, lugaresPorDia, ondeEsta } from './lugares';
 import { NotaDoLugar } from './NotaDoLugar';
+import type { Rota } from './rota';
 import { Botao, BotaoRedondo, Campo, focoAtual, seletorDe, useFoco, useMensagens, type DestinoDeFoco } from './ui';
 import { telaSemConta, type ParteDaViagem } from './useReservas';
 import { useSalvamento } from './useSalvamento';
@@ -83,6 +84,8 @@ export function SecaoLugares(props: Props) {
   const [diasDoForm, setDiasDoForm] = useState<string[]>([]);
   const [pedido, setPedido] = useState<Pedido>(null);
   const diasDoDialogo = useRef<AcoesDosDias>(null);
+  // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
+  const continuaEm = (destino: Rota) => destino.tipo === 'admin-viagem' && destino.id === viagemId;
 
   // ---- Escritas ----
 
@@ -522,7 +525,8 @@ export function SecaoLugares(props: Props) {
             aoMudarDias={setDiasDoForm}
             ocupado={ocupado}
             aoSalvar={adicionar}
-            aoCancelar={fecharForm}
+            continuaEm={continuaEm}
+            aoFechar={fecharForm}
             aoLimparErro={() => erro(null)}
           />
         )}
@@ -614,8 +618,7 @@ export function SecaoLugares(props: Props) {
           lugar={lugar}
           sumiu={lista !== null && !relido}
           ocupado={ocupado}
-          // As seções da viagem ficam montadas: trocar de uma para outra não perde nada.
-          continuaEm={(destino) => destino.tipo === 'admin-viagem' && destino.id === viagemId}
+          continuaEm={continuaEm}
           aoSalvar={(nota, antes, responder) => salvarNota(p, nota, antes, responder)}
           aoFechar={fechar}
           aoLimparErro={() => erro(null)}

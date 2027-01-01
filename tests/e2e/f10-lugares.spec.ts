@@ -430,6 +430,8 @@ test.describe('Viagem com mais de 60 dias', () => {
     await expect(page.getByTestId(`dia-escolhido-${dia(3)}`)).toBeVisible();
     expect(await m.contarEnviadosDepois(ADICIONAR)).toBe(0);
     await page.getByTestId('cancelar-lugar').click();
+    // F16, PR 3c (D15): fechar com texto pergunta antes.
+    await confirmar(page);
     // No diálogo, o mesmo.
     await abrirDias(page, 'farol', VISITAR);
     await campoDia(page).fill(dia(4));
@@ -840,6 +842,8 @@ test.describe('A seção no app', () => {
     await campoLink(page).fill(barra('0xe4:0x1', 'Mirante'));
     await expect(page.getByTestId('lugar-link-lido')).toBeVisible();
     await page.getByTestId('cancelar-lugar').click();
+    // F16, PR 3c (D15): fechar com texto pergunta antes.
+    await confirmar(page);
     await page.waitForTimeout(300);
     expect(fora).toEqual([]);
     for (const [id, b] of [

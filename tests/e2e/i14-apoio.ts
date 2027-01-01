@@ -1,9 +1,9 @@
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Response, Route } from '@playwright/test';
 import { barra, J, simularF10, type MundoF10 } from './f10-apoio';
 import type { Resp, ViagemSim } from './f14-tela-apoio';
 import { BAIXAR, type MundoF03 } from './f03-tela-apoio';
 import { vigiarTela } from './f14-correcoes-apoio';
-import { comAnexos, pdf, PNG } from './f16-anexos-apoio';
+import { COM_LEITOR, comAnexos, pdf, PNG } from './f16-anexos-apoio';
 import { AGORA, recuperacaoSimulada } from './f16-apoio';
 import { abrirReserva } from './f16-navegar';
 import { expect } from './helpers';
@@ -123,6 +123,17 @@ export async function prenderArquivo(page: Page, padrao: string) {
     return r.presa ? undefined : rota.continue();
   });
   return r;
+}
+
+/**
+ * Toca em `botao` e espera o leitor de PDF chegar, na primeira abertura: a peça que o teste prende só é pedida depois, e o
+ * prazo dela não inclui a demora do leitor. Não serve quando é o próprio leitor que está preso.
+ */
+export async function tocarEReceberLeitor(page: Page, botao: Locator): Promise<void> {
+  // O app o pede duas vezes: por fetch, para o cache, e depois pelo import, o que vale aqui.
+  const doImport = (r: Response) => r.url().includes('/pdf.min.mjs') && r.request().resourceType() === 'script';
+  const chegou = page.waitForResponse(doImport, COM_LEITOR).then((r) => r.finished());
+  await Promise.all([chegou, botao.click()]);
 }
 
 /**

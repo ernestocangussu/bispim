@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { DIAS_POR_LUGAR_MAX } from '../shared/lugar';
 import { textos } from '../shared/textos';
 import { CreditoOsm } from './CreditoOsm';
@@ -10,7 +10,7 @@ const t = textos.lugares.escolha;
 
 /** O que o formulário ou o diálogo pede ao salvar. */
 export interface AcoesDosDias {
-  /** false: há uma data digitada e não acrescentada; a mensagem e o foco já estão no campo. */
+  /** false: há uma data digitada, inteira ou pela metade, e não acrescentada; a mensagem e o foco já estão no campo. */
   conferir: () => boolean;
 }
 
@@ -23,14 +23,28 @@ interface Props {
   /** O lugar fecha neste dia: a caixa avisa, e continua dando para marcar. */
   fechaEm?: (dia: string) => boolean;
   testid?: string;
+  /** O formulário está sendo salvo: nada muda. */
+  travado?: boolean;
   /** Recebe a lista nova, em ordem. */
   aoMudar: (dias: string[]) => void;
+  /** A data que está no campo e ainda não foi acrescentada; vazia se não há. */
+  aoMudarPendente?: (data: string) => void;
 }
 
 /**
  * Os dias de um lugar: uma caixa por dia da viagem ou, numa viagem longa, um campo de data com a lista dos escolhidos.
  */
-export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, testid, aoMudar }: Props) {
+export function EscolhaDeDias({
+  ref,
+  viagem,
+  escolhidos,
+  doLugar = [],
+  fechaEm,
+  testid,
+  travado = false,
+  aoMudar,
+  aoMudarPendente,
+}: Props) {
   const id = useId();
   const raiz = useRef<HTMLFieldSetElement>(null);
   const pedirFoco = useFoco(raiz);
@@ -44,19 +58,36 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
   const tirar = (dia: string) => aoMudar(escolhidos.filter((d) => d !== dia));
   const nomeDo = (dia: string, nome: string) => (foraDaViagem(dia, viagem) ? t.foraDaViagem(nome) : nome);
 
+  // Sem o campo na tela, não há data pendente.
+  const pendente = daViagem || cheio ? '' : data;
+  const avisarPendente = useRef(aoMudarPendente);
+  avisarPendente.current = aoMudarPendente;
+  useLayoutEffect(() => avisarPendente.current?.(pendente), [pendente]);
+
+  const campoDaData = () => raiz.current?.querySelector<HTMLInputElement>(seletorDe('lugar-novo-dia'));
+  /** O valor de uma data pela metade é vazio: só o campo sabe dela. */
+  const pelaMetade = () => campoDaData()?.validity.badInput ?? false;
+  /** A data foi completada ou apagada. Apagar o que sobrou não muda o valor: quem avisa é a tecla ou a saída do campo. */
+  function reconferir() {
+    if (erro === textos.reservas.form.pelaMetade && !pelaMetade()) setErro(null);
+  }
+
   useImperativeHandle(ref, () => ({
     conferir: () => {
-      // Sem o campo na tela, não há data pendente.
-      if (!data || daViagem || cheio) return true;
-      setErro(t.pendente);
-      raiz.current?.querySelector<HTMLElement>(seletorDe('lugar-novo-dia'))?.focus();
+      const metade = pelaMetade();
+      if (!pendente && !metade) return true;
+      setErro(metade ? textos.reservas.form.pelaMetade : t.pendente);
+      campoDaData()?.focus();
       return false;
     },
   }));
 
   function acrescentar() {
+    if (travado) return;
     const problema = !data
-      ? t.semData
+      ? pelaMetade()
+        ? textos.reservas.form.pelaMetade
+        : t.semData
       : foraDaViagem(data, viagem) && !doLugar.includes(data)
         ? t.foraDasDatas(formatarData(viagem.dataInicio), formatarData(viagem.dataFim))
         : escolhidos.includes(data)
@@ -93,7 +124,8 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
                   disabled={cheio && !marcado}
                   // O Safari do Mac não leva o Tab a caixas de marcar por padrão.
                   tabIndex={0}
-                  onChange={(e) => (e.target.checked ? por(dia) : tirar(dia))}
+                  aria-disabled={travado || undefined}
+                  onChange={(e) => !travado && (e.target.checked ? por(dia) : tirar(dia))}
                 />
                 <span>{nomeDo(dia, diaPorExtenso(dia))}</span>{' '}
                 {fechaEm?.(dia) && <span className="dia-fechado">{t.fechado}</span>}
@@ -127,11 +159,14 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
                   extras={{
                     min: viagem.dataInicio,
                     max: viagem.dataFim,
+                    readOnly: travado,
+                    onKeyUp: reconferir,
+                    onBlur: reconferir,
                     'aria-invalid': erro !== null,
                     'aria-describedby': erro ? `${id}-erro` : undefined,
                   }}
                 />
-                <Botao tipo="suave" curto data-testid="acrescentar-dia" onClick={acrescentar}>
+                <Botao tipo="suave" curto data-testid="acrescentar-dia" ocupado={travado} onClick={acrescentar}>
                   {t.acrescentar}
                 </Botao>
               </div>
@@ -155,6 +190,7 @@ export function EscolhaDeDias({ ref, viagem, escolhidos, doLugar = [], fechaEm, 
                     curto
                     data-testid={`tirar-dia-${dia}`}
                     aria-label={t.tirarO(nome)}
+                    ocupado={travado}
                     onClick={() => {
                       tirar(dia);
                       pedirFoco([seletorDe('lugar-novo-dia')], true);
