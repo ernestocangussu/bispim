@@ -3,7 +3,7 @@ import { App as KonstaApp } from 'konsta/react';
 import { PARAMETRO_CONVITE } from '../shared/convite';
 import { validarNome } from '../shared/nome';
 import { textos } from '../shared/textos';
-import { cancelarOQueEraDaSessao, conviteEhDeViagem, ouvirSessao } from './api';
+import { cancelarOQueEraDaSessao, conviteEhDeViagem, listarViagens, ouvirSessao } from './api';
 import { ComCamadas } from './camadas';
 import { esquecerMarcas } from './marcas-do-checklist';
 import { esquecerCapas } from './imagens-da-capa';
@@ -22,6 +22,16 @@ import {
 } from './conta';
 import { Entrada } from './Entrada';
 import { cancelarEnvios } from './envios';
+import { BotaoGuardados, GuardadosNaEntrada, TelaGuardados, useDemorou } from './TelaGuardados';
+import {
+  acompanharGuardados,
+  comecarSaida,
+  desfazerSaida,
+  esconderNaDuvida,
+  saidaIncerta,
+  sessaoLida,
+  terminarSaida,
+} from './guardar-anexos';
 import { ParticiparViagem } from './ParticiparViagem';
 import { PerguntaDeDescarte } from './PerguntaDeDescarte';
 import { codigoInicial, tirarCodigoDaUrl } from './recuperacao';
@@ -284,6 +294,12 @@ export function App() {
     recomecar(inicioComConvite(), mensagem);
   }
 
+  // Os guardados no iPhone seguem a sessão que o servidor disse. Sem resposta depois de alguém entrar, pode ser outra conta.
+  useEffect(() => {
+    if (estado.tipo === 'pronto') void sessaoLida(estado.usuario);
+    else if (estado.tipo === 'sem-resposta' && estado.depois) void esconderNaDuvida();
+  }, [estado]);
+
   /** "Tentar de novo" em `sem-resposta`: só relê a sessão e segue de onde parou, sem repetir o passkey. */
   async function conferirSessao() {
     if (estado.tipo !== 'sem-resposta') return;
@@ -468,19 +484,37 @@ export function App() {
       navegar(inicioComConvite(), { substituir: true, outroUso: true });
     };
     const encerrar = async () => {
+      // Antes do pedido: se a resposta se perder ou o app fechar, os guardados no iPhone continuam escondidos.
+      const saida = await comecarSaida();
       // Com a sessão ainda aberta: a lista diz o que já tinha entrado. Se a saída falhar, a pessoa vê os que não foram.
       await cancelarEnvios();
       let lida: SessaoLida | undefined;
+      const semRede = navigator.onLine === false;
       try {
         await sair();
       } catch (e) {
-        if (!(e instanceof ErroSemResposta)) throw e;
+        if (!(e instanceof ErroSemResposta)) {
+          // Sem rede, o pedido nem saiu. Nas outras falhas a sessão não é relida (I14, K6): se as viagens desta conta ainda
+          // vêm, ela continua. No computador nada é guardado, e a próxima abertura no iPhone confere.
+          if (semRede) void desfazerSaida(saida);
+          else if (rotaAdmin || !usuarioId) void saidaIncerta(saida);
+          else
+            listarViagens(usuarioId).then(
+              () => void desfazerSaida(saida),
+              () => void saidaIncerta(saida),
+            );
+          throw e;
+        }
         // A saída pode ter valido: quem diz é a sessão. Se ela continua, ou não se sabe, a conta fica, com o erro.
         lida = await lerSessao().catch(() => undefined);
-        if (!lida?.emDia || lida.usuario?.id === usuarioId) throw e;
+        if (!lida?.emDia || lida.usuario?.id === usuarioId) {
+          void (lida?.emDia ? desfazerSaida(saida) : saidaIncerta(saida));
+          throw e;
+        }
       }
       // Já aqui, e não depois da releitura da sessão, que pode demorar: nenhum arquivo é salvo depois de sair.
       cancelarOQueEraDaSessao();
+      await terminarSaida();
       return lida;
     };
     void executar(encerrar, aoConcluir, 'sair').then((saiu) => {
@@ -489,6 +523,16 @@ export function App() {
   }
 
   const rotaAdmin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem' ? rota : null;
+  const noIphone = rotaAdmin === null;
+  useEffect(() => (noIphone ? acompanharGuardados() : undefined), [noIphone]);
+  const contaDemorou = useDemorou(estado.tipo === 'carregando');
+  const guardados = !noIphone
+    ? null
+    : semSessao
+      ? !telaRecuperar && <GuardadosNaEntrada ocupado={ocupado} />
+      : ((estado.tipo === 'sem-resposta' && !estado.depois) || contaDemorou) && (
+          <BotaoGuardados conta={null} ocupado={ocupado} />
+        );
 
   return (
     <MensagensContext.Provider value={mensagens}>
@@ -536,7 +580,7 @@ export function App() {
               )}
             </Casca>
           ) : (
-            <Entrada principal={principal} carregando={estado.tipo === 'carregando'}>
+            <Entrada principal={principal} carregando={estado.tipo === 'carregando'} guardados={guardados}>
               {estado.tipo === 'sem-resposta' && (
                 <div data-testid="sessao-sem-resposta" className="pilha">
                   <p className="text-center">{textos.conta.naoConferiu}</p>
@@ -600,6 +644,7 @@ export function App() {
               )}
             </Entrada>
           )}
+          {noIphone && <TelaGuardados conta={usuario?.id ?? null} semSessao={semSessao} />}
           <PerguntaDeDescarte />
         </KonstaApp>
       </ComCamadas>

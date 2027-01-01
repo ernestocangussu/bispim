@@ -488,6 +488,41 @@
     accent-color: var(--btn);
   }
 
+  /* "Guardar neste iPhone": a chave do iOS, que o navegador ainda não desenha sozinho. */
+  .chave {
+    justify-content: space-between;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .chave input {
+    appearance: none;
+    position: relative;
+    width: 51px;
+    height: 31px;
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--ink2) 65%, var(--card));
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+  .chave input::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    background: var(--sobre-cor);
+    box-shadow: 0 1px 3px #0004;
+    transition: translate 0.2s;
+  }
+  .chave input:checked {
+    background: var(--btn);
+  }
+  .chave input:checked::before {
+    translate: 20px 0;
+  }
+
   /* Os dias da viagem numa lista que rola sozinha. A folga dos lados mantém o contorno do foco à vista, e a última
      linha aparece pela metade: mostra que há mais. */
   .dias-da-viagem {
@@ -2968,6 +3003,58 @@
     margin: 0;
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
+  /* A tela dos guardados no iPhone usa a moldura do visor, com texto em vez de um arquivo. */
+  .guardados {
+    width: 100%;
+    max-width: 34rem;
+    margin: 0 auto;
+    padding: 1rem;
+  }
+  .guardado {
+    display: grid;
+    gap: 0.625rem;
+  }
+  .guardado > * {
+    min-width: 0;
+  }
+  .guardado-alto {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.8125rem;
+  }
+  .guardado-titulo {
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .guardado-codigo > p:last-child {
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    line-height: 1.2;
+    user-select: all;
+  }
+  .guardado-anexo {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: max(44px, 2.75rem);
+    padding: 0.5rem 0;
+    border-top: 0.5px solid var(--lin);
+    text-align: start;
+  }
+  .guardado-anexo > .icone {
+    color: var(--ink2);
+  }
+  button.guardado-anexo > .icone:first-child {
+    color: var(--azul);
+  }
+  button.guardado-anexo:active {
+    opacity: 0.6;
+  }
+
   .visor-imagem {
     display: flex;
     flex: 1 0 auto;

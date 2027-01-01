@@ -731,8 +731,15 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
  * `anexo_indisponivel` chega como ErroApi com esse código: a tela escolhe o texto pelo número de tentativas.
  * Cancelado por `sinal`, o pedido para e rejeita com o motivo do cancelamento, e não com um ErroApi.
  */
-export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string, sinal?: AbortSignal) =>
-  baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
+export const baixarAnexo = (
+  conta: string,
+  id: string,
+  reservaId: string,
+  anexoId: string,
+  sinal?: AbortSignal,
+  prioridade?: RequestPriority,
+) =>
+  baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal, prioridade });
 
 /** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
 export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
@@ -752,7 +759,11 @@ async function baixar(
   conta: string,
   caminho: string,
   limiteMs: number,
-  { porProgresso = false, sinal }: { porProgresso?: boolean; sinal?: AbortSignal } = {},
+  {
+    porProgresso = false,
+    sinal,
+    prioridade,
+  }: { porProgresso?: boolean; sinal?: AbortSignal; prioridade?: RequestPriority } = {},
 ): Promise<Blob> {
   sinal?.throwIfAborted();
   if (navigator.onLine === false) throw new ErroSemConexao();
@@ -764,6 +775,7 @@ async function baixar(
       cache: 'no-store',
       headers: { 'x-conta': conta },
       signal,
+      priority: prioridade,
     });
     veio.resposta = resposta;
     if (porProgresso) renovar();

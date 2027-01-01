@@ -8,7 +8,7 @@ const CACHE = PREFIXO + /pdfjs-([^/]+)\//.exec(__PASTA_PDFJS__)![1]!;
 const ENDERECOS = __ARQUIVOS_PDFJS__.map((nome) => __PASTA_PDFJS__ + nome);
 /** Um por vez é lento demais; todos de uma vez tomariam a rede do resto do app. */
 const POR_GRUPO = 8;
-/** Depois de a conta abrir: a primeira tela tem a rede só para ela. */
+/** Depois da primeira leitura: a primeira tela tem a rede só para ela. */
 const ESPERA_PARA_COMECAR_MS = 3000;
 
 const temSuporte = () => 'caches' in globalThis && 'serviceWorker' in navigator;
@@ -73,9 +73,9 @@ export async function leitorPronto(): Promise<boolean> {
 }
 
 /**
- * Guarda o leitor sem ninguém pedir, depois da primeira tela. Se não der, tenta de novo quando a pessoa volta ao app: o
- * instalado pode ficar dias sem recarregar. Uma tentativa por vez; as voltas durante uma delas valem, juntas, por mais uma
- * só, se ela falhar. Devolve como parar de tentar.
+ * Guarda o leitor sem ninguém pedir. Chame quando a primeira leitura terminar, com ou sem sucesso. Se não der, tenta de
+ * novo quando a pessoa volta ao app: o instalado pode ficar dias sem recarregar. Uma tentativa por vez; as voltas durante
+ * uma delas valem, juntas, por mais uma só, se ela falhar. Devolve como parar de tentar.
  */
 export function guardarLeitorSozinho(): () => void {
   if (!temSuporte()) return () => {};
@@ -97,6 +97,9 @@ export function guardarLeitorSozinho(): () => void {
     // Sem o service worker ativo, nada do que se guardasse seria usado.
     await navigator.serviceWorker.ready;
     voltou = false;
+    // A tentativa de uma tela anterior pode estar presa numa rede que já caiu: se ela falhar, esta faz a própria.
+    const herdada = emCurso;
+    if (herdada && !parado && !(await herdada)) voltou = false;
     if (!parado && (await guardarLeitor())) parar();
     tentando = false;
     if (voltou && !parado) void tentar();

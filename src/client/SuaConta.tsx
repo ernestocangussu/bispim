@@ -3,6 +3,7 @@ import { textos } from '../shared/textos';
 import { Camada, Confirmacao } from './camadas';
 import { CodigoNaTela, RecuperadaEm, type CodigoDaConta } from './CodigoDaConta';
 import type { Usuario } from './conta';
+import { ChaveGuardar } from './TelaGuardados';
 import { MeuNome } from './MeuNome';
 import { gerarCodigo } from './recuperacao';
 import { Avatar, Botao, Link, useLargo } from './ui';
@@ -63,6 +64,8 @@ export function SuaConta(props: Props) {
               {textos.codigo.gerar}
             </Botao>
           </section>
+
+          {!props.noComputador && <ChaveGuardar conta={usuario.id} />}
 
           {!props.noComputador && largo && (
             // A conta é a mesma nas duas cascas, e a folha continuaria aberta por cima da tela nova.

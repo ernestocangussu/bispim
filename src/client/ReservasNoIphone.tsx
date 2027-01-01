@@ -4,6 +4,8 @@ import { lerOrdem, type OrdemDaViagem, type Reserva, type Viagem } from './api';
 import { DetalheReserva, nomeNaReserva, trajetoDe } from './DetalheReserva';
 import { FILTROS, reservasPorTipo, type FiltroReservas } from './filtros';
 import { diaCurto, hojeLocal } from './datas';
+import { BotaoGuardados, useDemorou } from './TelaGuardados';
+import { conferirLista } from './guardar-anexos';
 import { horarioDaReserva } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { LugaresNoIphone } from './LugaresNoIphone';
@@ -75,6 +77,8 @@ interface Props extends LeituraReservas {
   leituraDoChecklist: Pick<LeituraReservas, 'ref' | 'aoLer'>;
   /** A viagem está sendo lida: a aba à vista também a mostra. */
   lendoViagem: boolean;
+  /** A primeira leitura das reservas terminou, com ou sem sucesso. */
+  aoTerminarDeLer?: () => void;
 }
 
 /**
@@ -89,12 +93,22 @@ export function ReservasNoIphone({
   leituraDosLugares,
   leituraDaOrdem,
   leituraDoChecklist,
+  aoTerminarDeLer,
   ...leitura
 }: Props) {
   const raiz = useRef<HTMLElement>(null);
   const pedirFoco = useFoco(raiz);
   const { ocupado, rodar } = useTrava();
   const { lista, falhou, desatualizada, lendo, reler } = useReservas(leitura);
+  const terminou = lista !== null || falhou;
+  useEffect(() => {
+    if (terminou) aoTerminarDeLer?.();
+  }, [terminou, aoTerminarDeLer]);
+  const demorou = useDemorou(!terminou);
+  const { id, dataInicio, dataFim } = viagem;
+  useEffect(() => {
+    if (lista) conferirLista(leitura.conta, { id, dataInicio, dataFim }, lista);
+  }, [lista, leitura.conta, id, dataInicio, dataFim]);
   const lugares = useLugares({ ...leitura, ...leituraDosLugares });
   const lugaresVelhos = lugares.falhou || lugares.desatualizada;
   // Se falhar na abertura, o Roteiro mostra as reservas e depois os lugares; numa releitura, fica a última ordem lida. Sem mensagem.
@@ -278,6 +292,7 @@ export function ReservasNoIphone({
         >
           {checklistNoAlto && cartaoDoChecklist}
           {conteudo()}
+          {aba !== 'lugares' && (falhou || desatualizada || demorou) && <BotaoGuardados conta={leitura.conta} />}
           {!checklistNoAlto && cartaoDoChecklist}
         </section>
       )}

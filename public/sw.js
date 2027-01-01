@@ -96,11 +96,13 @@ self.addEventListener('activate', (evento) => {
 
 /**
  * Páginas: a rede tem 3 s para trazer a tela com todos os arquivos dela. Sem isso, vale a guardada, e a nova continua
- * chegando para a próxima vez. Mostrar a nova antes dos arquivos deixaria o app em branco se a rede caísse ali.
+ * chegando para a próxima vez. Mostrar a nova antes dos arquivos deixaria o app em branco se a rede caísse ali. Com o
+ * servidor em erro (5xx), também vale a guardada.
  */
 function navegar(evento) {
   const daRede = fetch(evento.request);
   const completa = daRede.then(async (resposta) => {
+    if (resposta.status >= 500) throw new Error('Servidor com erro');
     if (!ehTela(resposta)) return resposta;
     try {
       await guardarTela(resposta.clone());
