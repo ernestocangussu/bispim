@@ -44,6 +44,8 @@ interface Estado {
   dados: Dados | null;
   /** Há uma marca de saída no banco: só o servidor diz se a sessão continua. */
   marcado: boolean;
+  /** A conta que tem reservas ou arquivos no aparelho, mesmo que não possam aparecer agora. */
+  guardadoDe: string | null;
   baixando: boolean;
   semEspaco: boolean;
   /** A tela dos guardados está aberta. */
@@ -55,6 +57,7 @@ let estado: Estado = {
   ligado: true,
   dados: null,
   marcado: false,
+  guardadoDe: null,
   baixando: false,
   semEspaco: false,
   aberta: false,
@@ -85,6 +88,10 @@ async function reler(): Promise<void> {
       disponivel: true,
       ligado: !desligado,
       marcado: dono !== null && dono.saida !== null,
+      guardadoDe:
+        dono !== null && (anexos.length > 0 || viagensAGuardar(viagens, hojeLocal()).some((v) => !!v.reservas?.length))
+          ? dono.conta
+          : null,
       dados: aparece
         ? { conta: dono.conta, nome: dono.nome, viagens: viagensAGuardar(viagens, hojeLocal()), anexos }
         : null,

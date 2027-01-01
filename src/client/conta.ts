@@ -9,6 +9,7 @@ import {
 import { montarContexto } from '../shared/convite';
 import { textos } from '../shared/textos';
 import { comPrazo, ESPERA_DA_LEITURA_MS } from './prazo';
+import { comecarLeitura } from './rede';
 
 export interface Usuario {
   id: string;
@@ -127,12 +128,18 @@ function erroDaCerimonia(erro: unknown): ErroConta {
 
 /** Sessão atual, ou null sem sessão. */
 export function buscarUsuario(limiteMs?: number): Promise<Usuario | null> {
-  return lerComPrazo(
+  const leu = comecarLeitura();
+  const lida = lerComPrazo(
     '/api/me',
     async (resposta) => (resposta.status === 401 ? null : json<Usuario>(resposta)),
     { cache: 'no-store' },
     limiteMs,
   );
+  lida.then(
+    () => leu(true),
+    () => leu(false),
+  );
+  return lida;
 }
 
 /** Cria a conta só com passkey e convite. O nome já deve estar validado. */

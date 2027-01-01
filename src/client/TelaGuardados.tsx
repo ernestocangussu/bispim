@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { textos } from '../shared/textos';
 import { ErroSemConexao, type AnexoReserva } from './api';
-import { Camada } from './camadas';
+import { Camada, Confirmacao } from './camadas';
 import { abrirConteudo } from './conteudo-do-anexo';
 import { trajetoDe } from './DetalheReserva';
 import { periodoPorExtenso } from './datas';
@@ -20,6 +20,7 @@ import {
 import { agruparPorDia, horarioDaReserva, tituloDoDia } from './horarioReserva';
 import { Icone, IconeDoTipo } from './icones';
 import { ErroLeitor, ErroPdfComSenha, largarLeitorPreso } from './leitorPdf';
+import { semInternet } from './rede';
 import { Botao, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import { VisorAnexo, type ConteudoDoVisor } from './VisorAnexo';
 
@@ -113,13 +114,23 @@ function Resumo({ dados, baixando, semEspaco }: { dados: Dados; baixando: boolea
 
 /** Na folha da conta. Nada, se o navegador não tem onde guardar. */
 export function ChaveGuardar({ conta }: { conta: string }) {
-  const { disponivel, ligado, dados, baixando, semEspaco } = useGuardados(conta);
+  const { disponivel, ligado, dados, baixando, semEspaco, guardadoDe } = useGuardados(conta);
   const { erro } = useMensagens();
   const { ocupado, rodar } = useTrava();
   // A posição tocada, até o banco responder.
   const [tocada, setTocada] = useState<boolean | null>(null);
+  const [perguntando, setPerguntando] = useState(false);
   if (!disponivel) return null;
   const naTela = tocada ?? ligado;
+
+  function tocar(nova: boolean) {
+    if (ocupado) return;
+    // Sem internet, o que for apagado não volta: a pessoa pode precisar dele agora.
+    if (!nova && guardadoDe === conta && semInternet()) {
+      erro(null);
+      setPerguntando(true);
+    } else mudar(nova);
+  }
 
   function mudar(nova: boolean) {
     void rodar(async () => {
@@ -141,7 +152,7 @@ export function ChaveGuardar({ conta }: { conta: string }) {
           data-testid="chave-guardar"
           checked={naTela}
           aria-disabled={ocupado || undefined}
-          onChange={(e) => mudar(e.target.checked)}
+          onChange={(e) => tocar(e.target.checked)}
         />
       </label>
       <p className="leve">{tg.paraQue}</p>
@@ -149,6 +160,19 @@ export function ChaveGuardar({ conta }: { conta: string }) {
         <Resumo dados={dados} baixando={baixando} semEspaco={semEspaco} />
       ) : (
         naTela && semEspaco && <p className="mini">{tg.resumo.semEspaco}</p>
+      )}
+      {perguntando && (
+        <Confirmacao
+          titulo={tg.apagar.titulo}
+          texto={tg.apagar.efeito}
+          rotulo={tg.apagar.botao}
+          ocupado={false}
+          aoConfirmar={() => {
+            setPerguntando(false);
+            mudar(false);
+          }}
+          aoCancelar={() => setPerguntando(false)}
+        />
       )}
     </section>
   );

@@ -720,6 +720,12 @@ export const textos = {
     semLeitor: 'O leitor de PDF ainda não está neste iPhone. Conecte à internet e tente de novo.',
     chave: 'Guardar neste iPhone',
     paraQue: 'Reservas e anexos das viagens atuais e futuras, para ver sem internet. Desligar apaga tudo deste iPhone.',
+    apagar: {
+      titulo: 'Apagar deste iPhone?',
+      efeito:
+        'Parece que não há internet agora. As reservas e os anexos só voltam com internet, ao ligar a chave de novo.',
+      botao: 'Apagar',
+    },
     naoDesligou: 'Não foi possível apagar o que está neste iPhone. Tente de novo.',
     naoLigou: 'Não foi possível guardar neste iPhone. Tente de novo.',
     resumo: {
