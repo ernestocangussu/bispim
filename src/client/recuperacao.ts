@@ -3,6 +3,7 @@ import { CONTEXTO_RECUPERACAO, FRAGMENTO_RECUPERAR } from '../shared/recuperacao
 import { textos } from '../shared/textos';
 import { guardarSessaoNaTela } from './api';
 import {
+  type AoAceitar,
   cadastrarPasskey,
   corpoJson,
   entrar,
@@ -56,9 +57,9 @@ async function nomeDaConsulta(resposta: Response): Promise<string> {
 }
 
 /** Cria o passkey novo na conta consultada e abre a sessão. */
-export async function recuperarConta(): Promise<void> {
+export async function recuperarConta(aoAceitar: AoAceitar): Promise<void> {
   try {
-    await cadastrarPasskey(CONTEXTO_RECUPERACAO);
+    await cadastrarPasskey(CONTEXTO_RECUPERACAO, aoAceitar);
   } catch (erro) {
     if (erro instanceof ErroJaConectado) throw new ErroJaConectado(textos.erros.sairParaRecuperar);
     if (erro instanceof ErroPasskeyJaCadastrado) throw new ErroPasskeyJaCadastrado(textos.erros.passkeyNoAparelho);
@@ -96,7 +97,8 @@ export async function gerarCodigo(usuarioId: string): Promise<string> {
   let resposta = await pedir();
   if (resposta.status === 403 && (await erroDe(resposta)) === 'confirme_passkey') {
     try {
-      await entrar();
+      // Com a sessão aberta, o servidor só aceita o passkey da mesma conta, e o pedido seguinte confere de quem ela é.
+      await entrar(async () => {});
     } catch (erro) {
       if (erro instanceof ErroJaConectado) throw new ErroConta(textos.erros.passkeyDeOutraConta);
       throw erro;

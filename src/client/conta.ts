@@ -142,13 +142,19 @@ export function buscarUsuario(limiteMs?: number): Promise<Usuario | null> {
   return lida;
 }
 
+/**
+ * Roda assim que o servidor aceita uma entrada, antes de qualquer outra leitura: a sessão já pode ser de outra pessoa. Quem
+ * entra espera por ele; não pode rejeitar nem demorar sem limite.
+ */
+export type AoAceitar = () => Promise<void>;
+
 /** Cria a conta só com passkey e convite. O nome já deve estar validado. */
-export function criarConta(nome: string, convite: string): Promise<void> {
-  return cadastrarPasskey(montarContexto(nome, convite));
+export function criarConta(nome: string, convite: string, aoAceitar: AoAceitar): Promise<void> {
+  return cadastrarPasskey(montarContexto(nome, convite), aoAceitar);
 }
 
 /** Cria um passkey e abre a sessão. O `context` diz ao servidor se é conta nova ou recuperação. */
-export async function cadastrarPasskey(contexto: string): Promise<void> {
+export async function cadastrarPasskey(contexto: string, aoAceitar: AoAceitar): Promise<void> {
   const parametros = new URLSearchParams({ context: contexto });
   const opcoes = await lerComPrazo(
     `${AUTH}/passkey/generate-register-options?${parametros.toString()}`,
@@ -161,16 +167,17 @@ export async function cadastrarPasskey(contexto: string): Promise<void> {
     throw erroDaCerimonia(erro);
   }
   const { clientExtensionResults: _extensoes, ...resposta } = credencial;
-  await json(
-    await postJson(`${AUTH}/passkey/verify-registration`, {
-      response: resposta,
-      createSession: true,
-    }),
-  );
+  const verificacao = await postJson(`${AUTH}/passkey/verify-registration`, {
+    response: resposta,
+    createSession: true,
+  });
+  // Antes do corpo: se ele não chegar inteiro, a sessão já existe.
+  if (verificacao.ok) await aoAceitar();
+  await json(verificacao);
 }
 
 /** Entra com um passkey já salvo no aparelho (credencial descobrível, sem nome de usuário). */
-export async function entrar(): Promise<void> {
+export async function entrar(aoAceitar: AoAceitar): Promise<void> {
   const opcoes = await lerComPrazo(
     `${AUTH}/passkey/generate-authenticate-options`,
     json<PublicKeyCredentialRequestOptionsJSON>,
@@ -185,7 +192,7 @@ export async function entrar(): Promise<void> {
   const verificacao = await postJson(`${AUTH}/passkey/verify-authentication`, {
     response: resposta,
   });
-  if (verificacao.ok) return;
+  if (verificacao.ok) return aoAceitar();
   const { code } = (await verificacao.json().catch(() => ({}))) as { code?: unknown };
   // Com sessão aberta (ex.: em outra aba), o servidor só aceita o passkey da conta atual.
   if (code === 'OUTRA_CONTA') throw new ErroJaConectado(textos.erros.sairParaEntrar);

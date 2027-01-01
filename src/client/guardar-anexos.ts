@@ -5,13 +5,13 @@ import { baixarAnexo, ErroApi, listarReservas, listarViagens, type Reserva, type
 import {
   apagarTudo,
   apagarVencidas,
-  DUVIDA,
   gravarAnexo,
   gravarChave,
   gravarLeitura,
   lerBanco,
   lerBytes,
   marcar,
+  marcarDuvida,
   reconhecer,
   reconhecerSemSessao,
   type Falta,
@@ -76,6 +76,10 @@ function mudar(novo: Partial<Estado>) {
 
 /** A pessoa tocou em Sair, e a saída ainda não terminou: nada aparece nem é gravado, mesmo se a marca não pôde ser posta. */
 let saindo = false;
+/** Alguém entrou, e o servidor ainda não disse quem: nada aparece, mesmo se a marca não pôde ser posta. */
+let emDuvida = false;
+/** Cada entrada aceita. A resposta sobre a sessão de antes não mexe na dúvida de depois. */
+let entradas = 0;
 let leituras = 0;
 
 async function reler(): Promise<void> {
@@ -83,7 +87,7 @@ async function reler(): Promise<void> {
   try {
     const { dono, desligado, viagens, anexos } = await lerBanco();
     if (numero !== leituras) return;
-    const aparece = dono !== null && dono.saida === null && !saindo;
+    const aparece = dono !== null && dono.saida === null && !saindo && !emDuvida;
     mudar({
       disponivel: true,
       ligado: !desligado,
@@ -164,9 +168,9 @@ export function useLeitorPronto(): boolean {
 
 /** A cópia do arquivo no aparelho, se houver. Nunca rejeita. */
 export async function lerCopia(conta: string, id: string): Promise<Blob | null> {
-  if (saindo || !estado.dados?.anexos.includes(id)) return null;
+  if (saindo || emDuvida || !estado.dados?.anexos.includes(id)) return null;
   const bytes = await lerBytes(conta, id).catch(() => null);
-  return bytes && !saindo ? new Blob([bytes]) : null;
+  return bytes && !saindo && !emDuvida ? new Blob([bytes]) : null;
 }
 
 // ---- Baixar ----
@@ -361,15 +365,15 @@ export async function mudarChave(ligado: boolean): Promise<boolean> {
 
 // ---- Sair e entrar ----
 
-/** Um banco preso não pode segurar a saída da conta. */
-const ESPERA_NA_SAIDA_MS = 3000;
+/** Um banco preso não pode segurar a saída da conta, nem a entrada. */
+const ESPERA_DA_MARCA_MS = 3000;
 const deuCertoLogo = (gravacao: Promise<unknown>): Promise<boolean> =>
   Promise.race([
     gravacao.then(
       () => true,
       () => false,
     ),
-    new Promise<boolean>((ok) => setTimeout(() => ok(false), ESPERA_NA_SAIDA_MS)),
+    new Promise<boolean>((ok) => setTimeout(() => ok(false), ESPERA_DA_MARCA_MS)),
   ]);
 
 let marcou = false;
@@ -411,20 +415,27 @@ export async function terminarSaida(): Promise<void> {
   canal?.postMessage('mudou');
 }
 
-/** Alguém acabou de entrar, e o servidor não disse quem: pode ser outra conta. */
+/**
+ * Alguém acabou de entrar, e o servidor ainda não disse quem: pode ser outra conta. Esconde já, e a promessa termina com a
+ * marca gravada, ou sem poder gravá-la. Nada é apagado: se é a mesma conta, `sessaoLida` mostra tudo de novo. Nunca rejeita.
+ */
 export async function esconderNaDuvida(): Promise<void> {
+  entradas++;
+  emDuvida = true;
   esconder();
-  await marcar(DUVIDA).catch(() => {});
-  await mudou();
+  await deuCertoLogo(marcarDuvida());
+  canal?.postMessage('mudou');
 }
 
 /** O servidor disse de quem é a sessão, ou que não há uma. */
 export async function sessaoLida(usuario: { id: string; nome: string } | null): Promise<void> {
+  const numero = entradas;
   try {
     await (usuario ? reconhecer(usuario.id, usuario.nome) : reconhecerSemSessao(saindo));
     saindo = false;
   } catch {
     // Com uma saída em curso, continua escondido; sem ela, a conta é conferida ao mostrar.
   }
+  if (numero === entradas) emDuvida = false;
   await mudou();
 }

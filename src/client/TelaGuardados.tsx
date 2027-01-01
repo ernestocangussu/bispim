@@ -156,10 +156,15 @@ export function ChaveGuardar({ conta }: { conta: string }) {
         />
       </label>
       <p className="leve">{tg.paraQue}</p>
-      {naTela && dados ? (
-        <Resumo dados={dados} baixando={baixando} semEspaco={semEspaco} />
-      ) : (
-        naTela && semEspaco && <p className="mini">{tg.resumo.semEspaco}</p>
+      {naTela && (
+        <div className="chave-resumo">
+          {dados ? (
+            <Resumo dados={dados} baixando={baixando} semEspaco={semEspaco} />
+          ) : (
+            // Guardado, mas escondido por uma saída incerta: nem "nada guardado" nem o resumo.
+            <p className="mini">{semEspaco ? tg.resumo.semEspaco : guardadoDe === null && tg.nada}</p>
+          )}
+        </div>
       )}
       {perguntando && (
         <Confirmacao

@@ -65,8 +65,6 @@ export function SuaConta(props: Props) {
             </Botao>
           </section>
 
-          {!props.noComputador && <ChaveGuardar conta={usuario.id} />}
-
           {!props.noComputador && largo && (
             // A conta é a mesma nas duas cascas, e a folha continuaria aberta por cima da tela nova.
             <Link
@@ -82,6 +80,9 @@ export function SuaConta(props: Props) {
           <Botao tipo="perigo" icone="log-out" data-testid="sair" disabled={ocupado} onClick={props.aoSair}>
             {textos.botoes.sair}
           </Botao>
+
+          {/* Do aparelho, e não da conta. Por último: o resumo cresce, e não pode tirar Sair da tela. */}
+          {!props.noComputador && <ChaveGuardar conta={usuario.id} />}
         </div>
       )}
       {perguntando && (

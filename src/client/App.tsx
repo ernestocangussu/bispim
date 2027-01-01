@@ -294,7 +294,8 @@ export function App() {
     recomecar(inicioComConvite(), mensagem);
   }
 
-  // Os guardados no iPhone seguem a sessão que o servidor disse. Sem resposta depois de alguém entrar, pode ser outra conta.
+  // Os guardados no iPhone seguem a sessão que o servidor disse. Sem resposta depois de alguém entrar, continuam escondidos;
+  // a marca é posta de novo, caso não tenha sido gravada quando a entrada foi aceita.
   useEffect(() => {
     if (estado.tipo === 'pronto') void sessaoLida(estado.usuario);
     else if (estado.tipo === 'sem-resposta' && estado.depois) void esconderNaDuvida();
@@ -396,7 +397,7 @@ export function App() {
     void executar(
       async () => {
         // Espaços e quebras de linha nas pontas (cópia pelo WhatsApp) não contam.
-        await criarConta(resultado.nome, convite.trim());
+        await criarConta(resultado.nome, convite.trim(), esconderNaDuvida);
         setNome('');
         deViagem = await consulta;
         // O de viagem fica até a entrada ser confirmada.
@@ -628,7 +629,7 @@ export function App() {
                     tipo={convite === null ? 'cheio' : 'suave'}
                     data-testid="entrar"
                     disabled={ocupado}
-                    onClick={() => void executar(entrar)}
+                    onClick={() => void executar(() => entrar(esconderNaDuvida))}
                   >
                     {textos.botoes.entrar}
                   </Botao>

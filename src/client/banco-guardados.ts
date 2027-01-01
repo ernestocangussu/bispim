@@ -20,7 +20,7 @@ export interface Dono {
    */
   saida: string | null;
 }
-export const DUVIDA = 'duvida';
+const DUVIDA = 'duvida';
 
 /** Na loja `dono`, com esta chave, só se a pessoa desligou "Guardar neste iPhone". Vale para o aparelho. */
 const DESLIGADO = 'desligado';
@@ -292,6 +292,14 @@ export const marcar = (saida: string | null) =>
   transacao('readwrite', undefined, (l) => {
     lerDono(l, (dono) => {
       if (dono) l.dono.put({ ...dono, saida } satisfies Dono, 'dono');
+    });
+  });
+
+/** Alguém entrou, e não se sabe quem. A marca de quem tocou em Sair fica: sem sessão, ela apaga tudo, e a dúvida não. */
+export const marcarDuvida = () =>
+  transacao('readwrite', undefined, (l) => {
+    lerDono(l, (dono) => {
+      if (dono?.saida === null) l.dono.put({ ...dono, saida: DUVIDA } satisfies Dono, 'dono');
     });
   });
 

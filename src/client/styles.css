@@ -504,6 +504,11 @@
     cursor: pointer;
     transition: background-color 0.2s;
   }
+  /* O resumo muda sozinho, e a folha cresce para cima: com o lugar dele reservado, Sair não anda sob o dedo. */
+  .chave-resumo {
+    min-height: 2lh;
+    font-size: 0.8125rem;
+  }
   .chave input::before {
     content: '';
     position: absolute;
