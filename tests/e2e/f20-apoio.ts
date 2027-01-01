@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { MundoF03, type Ponta } from './f03-tela-apoio';
 import type { Pessoa, Resp } from './f14-tela-apoio';
@@ -255,12 +257,16 @@ export const banco = (page: Page): Promise<Banco> =>
     }
   });
 
-/** Quantos arquivos do leitor de PDF estão guardados. */
+/** Quantos arquivos do leitor de PDF estão guardados. Mantém abertos os caches que achar (P688). */
 export const leitorGuardado = (page: Page) =>
   page.evaluate(async () => {
     let n = 0;
-    for (const nome of (await caches.keys()).filter((n) => n.startsWith('bispim-leitor-')))
-      n += (await (await caches.open(nome)).keys()).length;
+    const w = window as unknown as { __caches?: Cache[] };
+    for (const nome of (await caches.keys()).filter((n) => n.startsWith('bispim-leitor-'))) {
+      const cache = await caches.open(nome);
+      (w.__caches ??= []).push(cache);
+      n += (await cache.keys()).length;
+    }
     return n;
   });
 
@@ -339,6 +345,46 @@ export interface Montagem extends Cenario {
   erros: string[];
 }
 
+// P688: no contexto comum do Playwright, o WebKit guarda os caches só em memória e os perde se o processo que os segura
+// morrer por falta de memória. Uma página do mesmo endereço, parada, com o objeto `Cache` aberto, evita isso. É um limite do
+// ambiente de teste: com o perfil em disco, no Mac, nada se perde.
+
+/** O nome do cache da tela inicial, lido do `public/sw.js`. */
+function cacheDoInicio(): string {
+  const sw = readFileSync(path.join(import.meta.dirname, '../../public/sw.js'), 'utf8');
+  const nome = /^const CACHE = (['"])([^'"]+)\1;/m.exec(sw)?.[2];
+  if (!nome)
+    throw new Error(
+      "Não achei `const CACHE = '...'` no sw.js. Sem o nome, o teste não segura o cache da tela inicial e pode falhar por falta de memória (P688). Ajuste tests/e2e/f20-apoio.ts.",
+    );
+  return nome;
+}
+
+type Seguros = { __caches?: Cache[] };
+
+/** Abre o cache e o mantém aberto enquanto a página existir. Se ele ainda não existe, é criado vazio. */
+const segurarCache = (page: Page, nome: string) =>
+  page.evaluate(async (n) => {
+    ((window as unknown as Seguros).__caches ??= []).push(await caches.open(n));
+  }, nome);
+
+/**
+ * Confere que o cache seguro é o que o service worker usa: `caches.open` cria um vazio se o nome estiver errado. Não corre com a
+ * instalação: o service worker só fica ativo depois de guardar a tela inicial, e antes disso não há o que conferir.
+ */
+async function conferirCacheSeguro(page: Page, nome: string): Promise<void> {
+  const r = await page.evaluate(async () => {
+    if (!(await navigator.serviceWorker.getRegistration())?.active) return { ativo: false, tela: false, nomes: [] };
+    const seguros = (window as unknown as Seguros).__caches ?? [];
+    const telas = await Promise.all(seguros.map((c) => c.match('/')));
+    return { ativo: true, tela: telas.some((t) => t !== undefined), nomes: await caches.keys() };
+  });
+  if (r.ativo && !r.tela)
+    throw new Error(
+      `O cache "${nome}", que o teste segura (P688), não tem a tela inicial: o service worker usa outro nome, ou o conteúdo se perdeu. Caches: ${r.nomes.join(', ')}.`,
+    );
+}
+
 /**
  * Monta a cena, sem abrir o app. Os erros de toda página do contexto ficam em `erros`, com a mensagem do navegador.
  */
@@ -348,6 +394,7 @@ export async function comCasa(
   f: (x: Montagem) => Promise<void>,
   preparar?: (x: Cenario, c: Casa) => void,
 ): Promise<void> {
+  const cache = cacheDoInicio();
   const c = new Casa(destino);
   await c.abrir();
   const erros: string[] = [];
@@ -361,7 +408,9 @@ export async function comCasa(
     preparar?.(cena, c);
     const parada = await ctx.newPage();
     await parada.goto(c.origem + PARADA);
+    await segurarCache(parada, cache);
     await f({ ...cena, c, ctx, parada, erros });
+    await conferirCacheSeguro(parada, cache);
   } finally {
     // No relatório da execução: tudo o que o navegador reclamou, também o que `errosDoApp` não conta.
     if (erros.length > 0)
