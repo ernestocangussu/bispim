@@ -60,6 +60,10 @@ function dataValida(d: unknown): d is string {
   return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d;
 }
 
+/** I15, PR 2: o id que o aparelho pode mandar ao criar viagem ou reserva. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const idRuim = (c: Record<string, unknown>) => 'id' in c && !(typeof c.id === 'string' && UUID.test(c.id));
+
 /** Quanto esperar antes de contar o que a página enviou, para um pedido proibido ter tempo de sair (I01, P193). */
 export const ESPERA_ENVIADOS_MS = 300;
 
@@ -268,10 +272,14 @@ export class Mundo {
               membros: v.ativos.length,
             })),
         };
+      if (idRuim(c)) return { status: 400, json: { erro: 'corpo_invalido' } };
       if (!nomeValido(c.nome)) return { status: 400, json: { erro: 'nome_invalido' } };
       if (!dataValida(c.dataInicio) || !dataValida(c.dataFim) || c.dataFim < c.dataInicio)
         return { status: 400, json: { erro: 'datas_invalidas' } };
+      // I15, D1 e D2: id repetido, de quem for, não muda nada.
+      if (this.viagens.some((x) => x.id === c.id)) return { status: 409, json: { erro: 'ja_salvo' } };
       const v = this.viagem({
+        ...(typeof c.id === 'string' ? { id: c.id } : {}),
         nome: c.nome.trim(),
         dataInicio: c.dataInicio,
         dataFim: c.dataFim,

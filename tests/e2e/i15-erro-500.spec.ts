@@ -33,7 +33,7 @@ import { abrirRoteiro, naOrdem, subir } from './f12-apoio';
 import { abrirTrechos, diaDe, linhas, PEDIR_TEMPO, simularTempos } from './f12-trechos-apoio';
 import { ACEITAR, caminhoDo, cenaConvite } from './f14-convite-simulado';
 import { vigiarTela, vistos } from './f14-correcoes-apoio';
-import { SEM_CONEXAO, VIAGENS, type Mundo, type Resp } from './f14-tela-apoio';
+import { SEM_CONEXAO, UUID, VIAGENS, type Mundo, type Resp } from './f14-tela-apoio';
 import {
   abrirComCapa,
   abrirDialogo,
@@ -45,9 +45,19 @@ import {
   mostraCapa,
   REMOVER,
   SALVAR,
+  VIAGEM,
 } from './f16-capa-apoio';
-import { abrirOpcoes, abrirReserva, editarReserva, escolherViagem, esperarLeitura } from './f16-navegar';
-import { campo, naViagem, noCaminho, RESERVAS, TEXTO } from './f16-texto-apoio';
+import {
+  abrirConta,
+  abrirMembro,
+  abrirNovaViagem,
+  abrirOpcoes,
+  abrirReserva,
+  editarReserva,
+  escolherViagem,
+  esperarLeitura,
+} from './f16-navegar';
+import { campo, formulario, naViagem, noCaminho, RESERVAS, TEXTO } from './f16-texto-apoio';
 import {
   completarPara,
   CRIAR_VIAGEM,
@@ -64,6 +74,8 @@ import { expect, test } from './helpers';
 
 // I15, PR 1 (P647): uma gravação que recebe 500 `erro_interno`, ou 5xx sem código do app, não se sabe se valeu. A tela faz o
 // mesmo que na resposta perdida. API simulada; tudo inventado. Qual resposta é incerta: tests/unit/i15-erro-500.test.ts.
+// PR 2 (D3 a D6, D9 e D10): salvar de novo não duplica. Pela API: tests/unit/i15-salvar-de-novo.test.ts; com o servidor de
+// verdade: i15-salvar-de-novo.passkey.spec.ts.
 // Os textos literais do C7 ao C9 são os que a `main` mostrava antes do PR, com o mesmo teste.
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
@@ -319,27 +331,50 @@ const CRIACOES = {
     async abrir(page: Page) {
       const m = await simularViagemLugar(page);
       await FORMULARIOS.nova.entrar(page);
-      await digitarNo(page, 'nova');
-      await completarPara(page, 'nova');
+      await this.preencher(page);
       return m;
     },
+    async preencher(page: Page) {
+      await digitarNo(page, 'nova');
+      await completarPara(page, 'nova');
+    },
+    outra: abrirNovaViagem,
     agir: (page: Page) => salvarO(page, 'nova'),
     quantos: (m: Mundo) => m.viagens.filter((v) => v.nome === TEXTO).length,
+    texto: (page: Page) => page.getByTestId('campo-nome-viagem'),
+    /** A tela de quem acabou de criar. */
+    async criou(page: Page, m: Mundo) {
+      await naViagem(page, TEXTO);
+      await noCaminho(page, `/admin/viagens/${m.viagens.at(-1)!.id}`);
+      await expect(page.getByTestId('campo-nome-viagem')).toHaveCount(0);
+    },
+    gravadas: (m: Mundo) => structuredClone(m.viagens),
   },
   reserva: {
     pedido: CRIAR,
     lista: LISTA,
     async abrir(page: Page) {
       const m = await emReservas(page);
-      await page.getByTestId('nova-reserva').click();
+      await this.outra(page);
+      await this.preencher(page);
+      return m;
+    },
+    async preencher(page: Page) {
       await campo(page, 'tipo').selectOption('outro');
       await campo(page, 'titulo').fill('Trilha');
       await campo(page, 'inicio-data').fill(D(9));
-      return m;
     },
+    outra: (page: Page) => page.getByTestId('nova-reserva').click(),
     agir: clicar('salvar-reserva'),
     quantos: (m: Mundo) =>
       (m as Awaited<ReturnType<typeof simularViagemLugar>>).reservas.filter((r) => r.titulo === 'Trilha').length,
+    texto: (page: Page) => campo(page, 'titulo'),
+    async criou(page: Page, m: Mundo) {
+      await expect(formulario(page)).toHaveCount(0);
+      const { reservas } = m as Awaited<ReturnType<typeof simularViagemLugar>>;
+      await expect(page.getByTestId(`reserva-${reservas.at(-1)!.id}`)).toContainText('Trilha');
+    },
+    gravadas: (m: Mundo) => structuredClone((m as Awaited<ReturnType<typeof simularViagemLugar>>).reservas),
   },
   lugar: {
     pedido: ADICIONAR,
@@ -356,28 +391,277 @@ const CRIACOES = {
       (m as Awaited<ReturnType<typeof simularViagemLugar>>).lugares.filter((l) => l.nome === TEXTO).length,
   },
 };
-for (const [c, nome, falha] of [
-  ['C3', 'viagem', '500 erro_interno'],
-  ['C3', 'reserva', '500 erro_interno'],
-  ['C3', 'lugar', '500 erro_interno'],
-  ['C6 (C3)', 'reserva', '502 com HTML'],
-] as [string, keyof typeof CRIACOES, Falha][])
-  test(`${c}: criar ${nome}, ${falha}, mas gravou: relê a lista, com a mensagem da resposta perdida, e não repete o pedido`, async ({
+// Viagem e reserva que gravaram são do D3, no PR 2.
+for (const [c, nome, falha, gravou] of [
+  ['C3', 'viagem', '500 erro_interno', false],
+  ['C3', 'reserva', '500 erro_interno', false],
+  ['C3', 'lugar', '500 erro_interno', true],
+  ['C6 (C3)', 'reserva', '502 com HTML', false],
+] as [string, keyof typeof CRIACOES, Falha, boolean][])
+  test(`${c}: criar ${nome}, ${falha}, ${gravou ? 'mas gravou' : 'sem gravar'}: relê a lista, com a mensagem da resposta perdida, e não repete o pedido`, async ({
     page,
   }) => {
     const a = CRIACOES[nome];
     const texto = await comparar(page, falha, async (p, f) => {
       const m = await a.abrir(p);
       const lidas = m.contar(a.lista);
-      falhar(m, a.pedido, f, true);
+      falhar(m, a.pedido, f, gravou);
       await a.agir(p);
       const texto = await dito(p);
       expect(m.contar(a.lista), 'releu a lista').toBeGreaterThan(lidas);
       expect(await m.contarEnviadosDepois(a.pedido), 'não repete sozinho').toBe(1);
-      expect(a.quantos(m)).toBe(1);
+      expect(a.quantos(m)).toBe(gravou ? 1 : 0);
       return texto;
     });
     if (nome !== 'lugar') expect(texto).toMatch(/confira/i);
+  });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 2, D3 a D6: o aparelho manda o id, e salvar de novo não duplica.
+
+const NOVAS = ['reserva', 'viagem'] as const;
+type Nova = (typeof NOVAS)[number];
+/** Os ids enviados em cada `POST`, todos no formato. */
+function idsEnviados(m: Mundo, pedido: RegExp): string[] {
+  const ids = m.corpos(pedido).map((c) => (c as { id?: string }).id ?? '(sem id)');
+  for (const id of ids) expect(id).toMatch(UUID);
+  return ids;
+}
+const SEM_FALHA = /Não foi|Sem resposta|confira|já foi salva/i;
+
+for (const nome of NOVAS)
+  test(`D3: criar ${nome}, 500 erro_interno, mas gravou: termina igual a uma criação que deu certo, sem pedir para conferir`, async ({
+    page,
+  }) => {
+    const a = CRIACOES[nome];
+    const cena = async (p: Page, falha: boolean) => {
+      const m = await a.abrir(p);
+      const chegou = recebidos(p, a.pedido);
+      await vigiarTela(p);
+      if (falha) falhar(m, a.pedido, '500 erro_interno', true);
+      await a.agir(p);
+      await a.criou(p, m);
+      await esperarLeitura(p);
+      await a.criou(p, m);
+      expect(chegou).toEqual([falha ? 500 : 201]);
+      expect(await m.contarEnviadosDepois(a.pedido), 'não repete sozinho').toBe(1);
+      expect(a.quantos(m)).toBe(1);
+      const ditas = (await vistos(p)).mensagens;
+      expect(ditas.join()).not.toMatch(SEM_FALHA);
+      return ditas;
+    };
+    const certa = await cena(page, false);
+    const outra = await page.context().newPage();
+    await outra.setViewportSize(page.viewportSize()!);
+    expect(await cena(outra, true), 'os mesmos avisos de quando dá certo').toEqual(certa);
+  });
+
+test('D3: reserva nova, 500 erro_interno, mas gravou, com a pessoa já em outra seção: nada pede para conferir', async ({
+  page,
+}) => {
+  const a = CRIACOES.reserva;
+  const m = await a.abrir(page);
+  const chegou = recebidos(page, a.pedido);
+  const soltar = m.segurar(a.pedido);
+  falhar(m, a.pedido, '500 erro_interno', true);
+  await a.agir(page);
+  await expect.poll(() => m.contar(a.pedido)).toBe(1);
+  await aOutraSecao(page);
+  await esperarLeitura(page);
+  await vigiarTela(page);
+  soltar();
+  await expect.poll(() => chegou).toEqual([500]);
+  await page.waitForTimeout(300);
+  await esperarLeitura(page);
+  expect((await vistos(page)).mensagens.join()).not.toMatch(SEM_FALHA);
+  await page.getByTestId('aba-reservas').click();
+  await a.criou(page, m);
+});
+
+for (const nome of NOVAS)
+  test(`D4: criar ${nome}, 500 erro_interno, sem gravar: o texto fica, e salvar de novo, mesmo mudado, usa o mesmo id`, async ({
+    page,
+  }) => {
+    const a = CRIACOES[nome];
+    const m = await a.abrir(page);
+    const antes = await a.texto(page).inputValue();
+    await a.texto(page).fill(`${antes} 1`);
+    const chegou = recebidos(page, a.pedido);
+    falhar(m, a.pedido, '500 erro_interno', false);
+    await a.agir(page);
+    expect(await dito(page)).toMatch(/confira/i);
+    await expect(a.texto(page)).toHaveValue(`${antes} 1`);
+    await a.texto(page).fill(antes);
+    await a.agir(page);
+    await a.criou(page, m);
+    expect(chegou).toEqual([500, 201]);
+    const ids = idsEnviados(m, a.pedido);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(a.gravadas(m).at(-1)!.id, 'o servidor usou o id do aparelho').toBe(ids[0]);
+    expect(a.quantos(m)).toBe(1);
+  });
+
+/** Salva; o servidor grava, mas a resposta e a releitura falham. Depois, tudo volta. */
+async function criarSemSaber(page: Page, nome: Nova, completar?: (page: Page) => Promise<unknown>) {
+  const a = CRIACOES[nome];
+  const m = await a.abrir(page);
+  await completar?.(page);
+  falhar(m, a.pedido, '500 erro_interno', true);
+  m.regra(/^GET \/api\/viagens/, E500, 'resposta', 99);
+  await a.agir(page);
+  const texto = await dito(page);
+  expect(texto).toContain('não foi possível atualizar a tela');
+  expect(texto).not.toMatch(NAO_SALVO);
+  expect(a.quantos(m), 'montagem: gravou').toBe(1);
+  m.religar();
+  return { a, m, gravadas: a.gravadas(m) };
+}
+const resposta409 = (page: Page, pedido: RegExp) =>
+  page.waitForResponse(
+    (r) => r.status() === 409 && pedido.test(`${r.request().method()} ${new URL(r.url()).pathname}`),
+  );
+const COM_OUTROS = (nome: Nova) => `Esta ${nome} já foi salva, com outros dados. Abra-a na lista para editar.`;
+
+for (const nome of NOVAS)
+  test(`D5: ${nome} já salva, com os mesmos dados: salvar de novo termina como sucesso, e fica uma só`, async ({
+    page,
+  }) => {
+    const { a, m, gravadas } = await criarSemSaber(page, nome);
+    const recusa = resposta409(page, a.pedido);
+    await a.agir(page);
+    expect(await (await recusa).json()).toEqual({ erro: 'ja_salvo' });
+    await a.criou(page, m);
+    await esperarLeitura(page);
+    await a.criou(page, m);
+    expect((await mensagens(page)).join()).not.toMatch(SEM_FALHA);
+    expect(a.gravadas(m)).toEqual(gravadas);
+    const ids = idsEnviados(m, a.pedido);
+    expect(ids).toEqual([ids[0], ids[0]]);
+  });
+
+const MUDANCAS: Record<
+  Nova | 'trem',
+  [campo: string, mudar: (page: Page) => Promise<unknown>, desfazer: (page: Page) => Promise<unknown>][]
+> = {
+  reserva: [
+    ['título', (p) => campo(p, 'titulo').fill('Trilha longa'), (p) => campo(p, 'titulo').fill('Trilha')],
+    ['data', (p) => campo(p, 'inicio-data').fill(D(8)), (p) => campo(p, 'inicio-data').fill(D(9))],
+    ['hora', (p) => campo(p, 'inicio-hora').fill('10:00'), (p) => campo(p, 'inicio-hora').fill('')],
+    ['fim', (p) => campo(p, 'fim-data').fill(D(10)), (p) => campo(p, 'fim-data').fill('')],
+    ['localizador', (p) => campo(p, 'localizador').fill('ABC123'), (p) => campo(p, 'localizador').fill('')],
+    ['notas', (p) => campo(p, 'detalhes').fill('levar casaco'), (p) => campo(p, 'detalhes').fill('')],
+    [
+      'para quem',
+      (p) => p.getByTestId('pessoa-reserva-bia').click(),
+      (p) => p.getByTestId('pessoa-reserva-bia').click(),
+    ],
+  ],
+  trem: [
+    ['tipo', (p) => campo(p, 'tipo').selectOption('onibus'), (p) => campo(p, 'tipo').selectOption('trem')],
+    ['empresa', (p) => campo(p, 'empresa').fill('Trilhos B'), (p) => campo(p, 'empresa').fill('Trilhos A')],
+    ['número', (p) => campo(p, 'numero').fill('EX 2'), (p) => campo(p, 'numero').fill('EX 1')],
+    ['origem', (p) => campo(p, 'origem').fill('Estação B'), (p) => campo(p, 'origem').fill('Estação A')],
+    ['destino', (p) => campo(p, 'destino').fill('Estação D'), (p) => campo(p, 'destino').fill('Estação C')],
+    [
+      'fuso',
+      (p) => campo(p, 'inicio-fuso').selectOption('Europe/Paris'),
+      (p) => campo(p, 'inicio-fuso').selectOption('Europe/London'),
+    ],
+  ],
+  viagem: [
+    ['nome', (p) => campo(p, 'nome-viagem').fill('Outro nome'), (p) => campo(p, 'nome-viagem').fill(TEXTO)],
+    ['início', (p) => campo(p, 'inicio').fill(D(11)), (p) => campo(p, 'inicio').fill(D(12))],
+    ['fim', (p) => campo(p, 'fim').fill(D(15)), (p) => campo(p, 'fim').fill(D(14))],
+  ],
+};
+/** Os campos só do transporte. */
+async function virarTrem(page: Page) {
+  await campo(page, 'tipo').selectOption('trem');
+  await campo(page, 'inicio-hora').fill('10:00');
+  await campo(page, 'inicio-fuso').selectOption('Europe/London');
+  for (const [c, t] of [
+    ['empresa', 'Trilhos A'],
+    ['numero', 'EX 1'],
+    ['origem', 'Estação A'],
+    ['destino', 'Estação C'],
+  ] as const)
+    await campo(page, c).fill(t);
+}
+for (const [cena, nome] of [
+  ['reserva', 'reserva'],
+  ['trem', 'reserva'],
+  ['viagem', 'viagem'],
+] as const)
+  test(`D5: ${cena} já salva, com qualquer campo mudado: avisa, não muda o que está salvo e mantém o texto`, async ({
+    page,
+  }) => {
+    const { a, m, gravadas } = await criarSemSaber(page, nome, cena === 'trem' ? virarTrem : undefined);
+    for (const [qual, mudar, desfazer] of MUDANCAS[cena]) {
+      await mudar(page);
+      const texto = await a.texto(page).inputValue();
+      const recusa = resposta409(page, a.pedido);
+      await a.agir(page);
+      await recusa;
+      await esperarLeitura(page);
+      await expect(page.getByText(COM_OUTROS(nome), { exact: true }).filter({ visible: true }), qual).toHaveCount(1);
+      await expect(a.texto(page), qual).toHaveValue(texto);
+      expect(await mensagens(page), qual).toEqual([COM_OUTROS(nome)]);
+      expect(a.gravadas(m), qual).toEqual(gravadas);
+      await desfazer(page);
+    }
+    // Como estava: os mesmos dados.
+    await a.agir(page);
+    await a.criou(page, m);
+    expect(a.gravadas(m)).toEqual(gravadas);
+  });
+
+test('D5 e D3: reserva já salva, mudada, e o segundo envio também recebe 500: avisa que tem outros dados, sem fingir que salvou', async ({
+  page,
+}) => {
+  const { a, m, gravadas } = await criarSemSaber(page, 'reserva');
+  await campo(page, 'detalhes').fill('levar casaco');
+  const chegou = recebidos(page, a.pedido);
+  falhar(m, a.pedido, '500 erro_interno', true);
+  await a.agir(page);
+  await expect(page.getByText(COM_OUTROS('reserva'), { exact: true }).filter({ visible: true })).toHaveCount(1);
+  expect(chegou).toEqual([500]);
+  await expect(campo(page, 'detalhes')).toHaveValue('levar casaco');
+  expect(a.gravadas(m)).toEqual(gravadas);
+});
+
+test('D5: 409 ja_salvo, e a releitura falha outra vez: o texto fica, e nada diz que não foi salvo', async ({
+  page,
+}) => {
+  const { a, m, gravadas } = await criarSemSaber(page, 'reserva');
+  m.regra(/^GET \/api\/viagens/, E500, 'resposta', 99);
+  const recusa = resposta409(page, a.pedido);
+  await a.agir(page);
+  await recusa;
+  await esperarLeitura(page);
+  expect(await dito(page)).not.toMatch(NAO_SALVO);
+  await expect(a.texto(page)).toHaveValue('Trilha');
+  expect(a.gravadas(m)).toEqual(gravadas);
+});
+
+for (const nome of NOVAS)
+  test(`D6: depois de um sucesso, com ou sem a resposta, o formulário seguinte usa outro id: três ${nome === 'viagem' ? 'viagens' : 'reservas'} iguais`, async ({
+    page,
+  }) => {
+    const a = CRIACOES[nome];
+    const m = await a.abrir(page);
+    for (let i = 1; i <= 3; i++) {
+      if (i > 1) {
+        await a.outra(page);
+        await a.preencher(page);
+      }
+      if (i === 2) falhar(m, a.pedido, '500 erro_interno', true);
+      await a.agir(page);
+      await expect.poll(() => a.quantos(m), `criou a ${i}ª`).toBe(i);
+      await a.criou(page, m);
+      await esperarLeitura(page);
+    }
+    expect(new Set(idsEnviados(m, a.pedido)).size).toBe(3);
   });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -707,20 +991,12 @@ test(`C9: excluir gasto e marcar pagamento, 500, sem gravar: as mensagens de ant
   expect(g.lista).toHaveLength(1);
 });
 
-test('C9: capa, 500: sem gravar, a mensagem de antes; gravada, segue como sucesso; voltar à foto padrão, a mensagem de antes', async ({
-  page,
-}) => {
+test('C9: salvar a capa, 500: sem gravar, a mensagem de antes; gravada, segue como sucesso', async ({ page }) => {
   test.slow();
   const { m, c, v } = await abrirComCapa(page, { capas: (c, v) => void c.por(v) });
   const antiga = c.da(v.id)!.id;
   await mostraCapa(page, antiga);
   await abrirDialogo(page);
-  await botao(page, 'remover-capa').click();
-  falhar(m, REMOVER, '500 erro_interno', false);
-  await confirmar(page);
-  expect.soft(await dito(page)).toBe(DE_ANTES);
-  await page.getByTestId('cancelar').last().click();
-  if ((await dialogo(page).count()) === 0) await abrirDialogo(page);
   await escolherCidade(page);
   await mapaPronto(page);
   falhar(m, SALVAR, '500 erro_interno', false);
@@ -733,4 +1009,104 @@ test('C9: capa, 500: sem gravar, a mensagem de antes; gravada, segue como sucess
   await expect(dialogo(page)).toHaveCount(0, { timeout: 15_000 });
   await mostraCapa(page, c.da(v.id)!.id);
   expect(c.da(v.id)!.id).not.toBe(antiga);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 2, D9 e D10.
+
+async function abrirRemoverCapa(page: Page) {
+  const { m, c, v } = await abrirComCapa(page, { capas: (c, v) => void c.por(v) });
+  const antiga = c.da(v.id)!.id;
+  await mostraCapa(page, antiga);
+  await abrirDialogo(page);
+  await botao(page, 'remover-capa').click();
+  await esperarLeitura(page);
+  return { m, c, v, antiga, lidas: m.contar(VIAGEM) };
+}
+for (const falha of ['500 erro_interno', '502 com HTML'] as const) {
+  test(`D9: remover a capa, ${falha}, mas removeu: relê a viagem e termina como sucesso`, async ({ page }) => {
+    const { m, c, v, lidas } = await abrirRemoverCapa(page);
+    await vigiarTela(page);
+    falhar(m, REMOVER, falha, true);
+    await confirmar(page);
+    await mostraCapa(page, 'praia');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    await esperarLeitura(page);
+    expect(m.contar(VIAGEM), 'releu a viagem').toBeGreaterThan(lidas);
+    expect((await vistos(page)).mensagens.join()).not.toMatch(SEM_FALHA);
+    expect((await mensagens(page)).join()).not.toMatch(SEM_FALHA);
+    expect(c.da(v.id)).toBeNull();
+    expect(await m.contarEnviadosDepois(REMOVER)).toBe(1);
+  });
+
+  test(`D9: remover a capa, ${falha}, sem remover: relê a viagem, com a mensagem da resposta perdida, e a capa fica`, async ({
+    page,
+  }) => {
+    test.slow();
+    const texto = await comparar(page, falha, async (p, f) => {
+      const { m, c, v, antiga, lidas } = await abrirRemoverCapa(p);
+      falhar(m, REMOVER, f, false);
+      await confirmar(p);
+      const texto = await dito(p);
+      expect(m.contar(VIAGEM), 'releu a viagem').toBeGreaterThan(lidas);
+      await mostraCapa(p, antiga);
+      expect(c.da(v.id)!.id).toBe(antiga);
+      expect(await m.contarEnviadosDepois(REMOVER)).toBe(1);
+      return texto;
+    });
+    expect(texto).not.toBe(DE_ANTES);
+  });
+}
+
+const MEU_NOME = /^PATCH \/api\/me$/;
+const TIRAR_MEMBRO = /^DELETE \/api\/viagens\/[^/]+\/membros\/[^/]+$/;
+const aposAcao = async (page: Page, m: Mundo, pedido: RegExp, chegou: (number | 'abortado')[]) => {
+  await esperarLeitura(page);
+  expect(chegou, 'o 500 chegou à página').toEqual([500]);
+  expect((await vistos(page)).mensagens.filter((x) => x.startsWith('erro:'))).toEqual([]);
+  expect((await mensagens(page)).join()).not.toMatch(SEM_FALHA);
+  expect(await m.contarEnviadosDepois(pedido), 'não repete sozinho').toBe(1);
+};
+
+test(`D10: trocar o próprio nome, 500 erro_interno, mas gravou: relê e termina como sucesso ${NO_IPHONE}`, async ({
+  page,
+}) => {
+  const m = await simularViagemLugar(page);
+  await page.goto(naIphone(page) ? '/viagens/v1' : '/admin/viagens/v1');
+  await naViagem(page, 'Praia');
+  await esperarLeitura(page);
+  await abrirConta(page);
+  await page.getByTestId('editar-meu-nome').click();
+  await page.getByTestId('campo-meu-nome').fill('Aninha');
+  const chegou = recebidos(page, MEU_NOME);
+  const lidas = m.contar(/^GET \/api\/me$/);
+  await vigiarTela(page);
+  falhar(m, MEU_NOME, '500 erro_interno', true);
+  await page.getByTestId('salvar-meu-nome').click();
+  await expect(page.getByTestId('status')).toHaveText('Conectado como Aninha');
+  await expect(page.getByTestId('campo-meu-nome')).toHaveCount(0);
+  await aposAcao(page, m, MEU_NOME, chegou);
+  expect(m.contar(/^GET \/api\/me$/), 'releu').toBeGreaterThan(lidas);
+});
+
+test(`D10: remover um membro, 500 erro_interno, mas gravou: relê e termina como sucesso ${NO_IPHONE}`, async ({
+  page,
+}) => {
+  const m = await simularViagemLugar(page);
+  await page.goto(naIphone(page) ? '/viagens/v1/grupo' : '/admin/viagens/v1/grupo');
+  await abrirMembro(page, 'bia');
+  await page.getByTestId('remover-bia').click();
+  await expect(page.getByTestId('confirmar')).toBeVisible();
+  await esperarLeitura(page);
+  const chegou = recebidos(page, TIRAR_MEMBRO);
+  const lidas = m.contar(VIAGEM);
+  await vigiarTela(page);
+  falhar(m, TIRAR_MEMBRO, '500 erro_interno', true);
+  await confirmar(page);
+  await expect(page.getByTestId('membro-bia')).toHaveCount(0);
+  await expect(page.getByTestId('membro-ana')).toBeVisible();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await aposAcao(page, m, TIRAR_MEMBRO, chegou);
+  expect(m.contar(VIAGEM), 'releu').toBeGreaterThan(lidas);
+  expect(m.viagemPorId('v1')!.ativos).toEqual(['ana']);
 });
