@@ -660,6 +660,20 @@ for (const chave of ['viagem', 'sair'] as const)
     await semPergunta(page);
   });
 
+test('P631: do checklist a Lugares com os três alterados: pergunta só pelo checklist, e "Descartar" mantém lugar e reserva', async ({
+  page,
+}) => {
+  await abrir(page, 'lugar');
+  await osTres(page);
+  await page.getByTestId('aba-lugares').click();
+  await perguntou(page, NO_ITEM);
+  await page.getByTestId('confirmar').click();
+  await noCaminho(page, FORMULARIOS.lugar.caminho);
+  await semPergunta(page);
+  await comTexto(page, 'lugar');
+  await expect(campo(page, 'detalhes')).toHaveValue(TEXTO);
+});
+
 test('P631: excluir a viagem com os três alterados: a confirmação cita os três, e cancelar os mantém', async ({
   page,
 }) => {
