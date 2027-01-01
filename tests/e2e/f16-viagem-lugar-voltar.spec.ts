@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { LISTA } from './f03-tela-apoio';
 import type { MundoF10 } from './f10-apoio';
 import { descoberto } from './f16-apoio';
-import { abrirBarra, abrirConta, abrirReserva, esperarLeitura } from './f16-navegar';
+import { abrirBarra, abrirConta, abrirReserva, escolherViagem, esperarLeitura } from './f16-navegar';
 import { naViagem, noCaminho, pergunta, recusarAvisos, RESERVAS, semPergunta, TEXTO } from './f16-texto-apoio';
 import {
   comTexto,
@@ -245,11 +245,17 @@ const juntas = (page: Page) =>
   });
 
 /** Lugar alterado e, em Reservas, o detalhe aberto. Entradas: lista, Visão geral, Lugares, Reservas e o detalhe. */
-async function comDetalheELugar(page: Page) {
+async function comDetalheELugar(page: Page, outra?: string) {
   // Atualizar fica na lista: precisa dela ao lado do painel, também no WebKit.
   await page.setViewportSize({ width: 1280, height: 800 });
   const avisos = recusarAvisos(page);
   const m = await simularViagemLugar(page);
+  if (outra)
+    m.reserva(m.viagemPorId('v1')!, m.pessoas.get('ana')!, {
+      id: outra,
+      titulo: 'Hotel',
+      inicio: { local: '2027-02-09T10:00', fuso: 'Europe/London' },
+    });
   await FORMULARIOS.lugar.entrar(page);
   await digitarNo(page, 'lugar');
   await page.getByTestId('aba-reservas').click();
@@ -336,6 +342,213 @@ test(`P627: o mesmo com "Sua conta" aberta por cima: a volta só fecha a conta, 
   await semPergunta(page);
   await emReservas(page);
   await descoberto(page.getByText(EXCLUIDA).filter({ visible: true }), 'mensagem');
+  expect(avisos.vistos).toBe(0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// P633: a pessoa volta até fora da viagem, o navegador ignora o pedido do app para desfazer, e outra ação chega antes de
+// 1 s. Tudo dentro da página e medido nela: pelos cliques do Playwright, uma máquina lenta passaria do prazo.
+
+interface Presa {
+  __presa: { retida: boolean; entregar: () => void };
+}
+/** Atualizar, com a resposta da lista de reservas (já sem nenhuma) presa na página até a ação a entregar. */
+async function releituraPresa(page: Page, m: MundoF10) {
+  await page.evaluate(() => {
+    const x: Presa['__presa'] = { retida: false, entregar: () => undefined };
+    (window as unknown as Presa).__presa = x;
+    const entregue = new Promise<void>((ok) => (x.entregar = ok));
+    const original = window.fetch;
+    window.fetch = async (alvo, opcoes) => {
+      const resposta = await original(alvo, opcoes);
+      if (new URL(resposta.url).pathname.endsWith('/reservas')) {
+        x.retida = true;
+        await entregue;
+      }
+      return resposta;
+    };
+  });
+  m.reservas = [];
+  await page.getByTestId('atualizar').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as Presa).__presa.retida)).toBe(true);
+}
+
+/**
+ * Anda cada uma das `voltas` (a seguinte, depois de a anterior chegar), ignora os primeiros `engolir` pedidos de histórico
+ * do app e, com a pergunta na tela, entrega a releitura presa ou toca em "Continuar editando" e em `tocar`.
+ */
+async function agirNoDesfazer(page: Page, o: { voltas: number[]; engolir: number; tocar: string | 'releitura' }) {
+  const ms = await page.evaluate(async ({ voltas, engolir, tocar }) => {
+    const h = History.prototype;
+    const { go, back, forward } = h;
+    let engolidos = 0;
+    let pediu = 0;
+    const passar = (original: () => void) => {
+      if (engolidos >= engolir) return original();
+      engolidos++;
+      pediu ||= performance.now();
+    };
+    h.go = (n) => passar(() => go.call(history, n));
+    h.back = () => passar(() => back.call(history));
+    h.forward = () => passar(() => forward.call(history));
+
+    const ate = async (nome: string, pronto: () => unknown) => {
+      const inicio = performance.now();
+      while (!pronto()) {
+        if (performance.now() - inicio > 5000) throw new Error(`agirNoDesfazer: não aconteceu: ${nome}`);
+        await new Promise((ok) => setTimeout(ok, 5));
+      }
+    };
+    const visivel = (id: string) => {
+      const e = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      return e?.checkVisibility({ visibilityProperty: true }) ? e : null;
+    };
+    for (const n of voltas) {
+      let andou = false;
+      window.addEventListener('popstate', () => (andou = true), { once: true, capture: true });
+      go.call(history, -n);
+      await ate('a volta', () => andou);
+    }
+    await ate('o app pedir para desfazer', () => engolidos > 0);
+    await ate('a pergunta', () => visivel('cancelar'));
+    if (tocar === 'releitura') (window as unknown as Presa).__presa.entregar();
+    else {
+      visivel('cancelar')!.click();
+      await ate('a pergunta fechar', () => !document.querySelector('dialog[open]'));
+      await ate(tocar, () => visivel(tocar));
+      visivel(tocar)!.click();
+    }
+    return performance.now() - pediu;
+  }, o);
+  expect(ms, 'ms do pedido do app até a ação: acima de 1 s, a máquina demorou e o teste não prova nada').toBeLessThan(
+    1000,
+  );
+}
+/** Confere quando o app termina e de novo um pouco depois: o defeito aparecia 1 s depois da ação. */
+async function eContinua(page: Page, conferir: () => Promise<unknown>) {
+  await conferir();
+  await page.waitForTimeout(1200);
+  await conferir();
+}
+const umaPergunta = async (page: Page) => {
+  await emReservas(page);
+  await expect(pergunta(page)).toHaveCount(1);
+  await expect(pergunta(page)).toContainText('no lugar');
+};
+/** Volta, uma entrada por vez, até a pergunta aparecer, sem sair da viagem nem perder o texto. */
+async function voltarAtePerguntar(page: Page) {
+  for (let i = 0; i < 8 && !(await pergunta(page).count()); i++) {
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(300);
+    await naViagem(page, 'Praia');
+    await comTexto(page, 'lugar');
+  }
+  await expect(pergunta(page)).toHaveCount(1);
+  await expect(pergunta(page)).toContainText('no lugar');
+}
+
+test(`P633: o desfazer é ignorado, e a releitura exclui a reserva aberta: texto, uma pergunta só, mensagem e endereço de Reservas; "Descartar" leva à lista ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  const { m, avisos } = await comDetalheELugar(page);
+  await releituraPresa(page, m);
+  await agirNoDesfazer(page, { voltas: [4], engolir: 1, tocar: 'releitura' });
+  await eContinua(page, () => umaPergunta(page));
+  await expect(page.getByText(EXCLUIDA)).toBeVisible();
+  await page.getByTestId('confirmar').click();
+  await noCaminho(page, '/admin');
+  await expect(page.getByTestId('titulo-viagem')).toHaveCount(0);
+  await semPergunta(page);
+  expect(avisos.vistos).toBe(0);
+});
+
+test(`P633: o desfazer é ignorado, e a pessoa continua editando e abre outra reserva: o detalhe abre, o texto fica, e voltar até o fim pergunta de novo ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  const { avisos } = await comDetalheELugar(page, 'hotel');
+  await agirNoDesfazer(page, { voltas: [4], engolir: 1, tocar: 'abrir-reserva-hotel' });
+  await eContinua(page, async () => {
+    await expect
+      .poll(() => new URL(page.url()).pathname + new URL(page.url()).search)
+      .toBe(`${RESERVAS}?reserva=hotel`);
+    await naViagem(page, 'Praia');
+    await expect(page.getByTestId('editar-reserva-hotel')).toBeVisible();
+    await comTexto(page, 'lugar');
+    await expect(pergunta(page)).toHaveCount(0);
+  });
+  await voltarAtePerguntar(page);
+  expect(avisos.vistos).toBe(0);
+});
+
+test(`P633: o desfazer é ignorado, e a pessoa continua editando e toca em Nova reserva: o formulário abre, e o texto do lugar fica ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  const { avisos } = await comDetalheELugar(page);
+  await agirNoDesfazer(page, { voltas: [4], engolir: 1, tocar: 'nova-reserva' });
+  await eContinua(page, async () => {
+    await emReservas(page);
+    await expect(page.getByTestId('form-reserva')).toBeVisible();
+    await expect(page.getByTestId('campo-titulo')).toHaveValue('');
+    await expect(pergunta(page)).toHaveCount(0);
+  });
+  expect(avisos.vistos).toBe(0);
+});
+
+test(`P633: com # no endereço, o desfazer é ignorado, e a pessoa vai à Visão geral: voltar devolve o endereço com # e o texto ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const avisos = recusarAvisos(page);
+  await simularViagemLugar(page);
+  await FORMULARIOS.lugar.entrar(page);
+  await page.evaluate(() => void (location.hash = 'x'));
+  await digitarNo(page, 'lugar');
+  const endereco = page.url();
+  expect(endereco).toMatch(/\/lugares#x$/);
+  await agirNoDesfazer(page, { voltas: [3], engolir: 1, tocar: 'aba-geral' });
+  await eContinua(page, async () => {
+    await noCaminho(page, GERAL);
+    await naViagem(page, 'Praia');
+    await expect(page.getByTestId('secao-geral')).toBeVisible();
+    await expect(pergunta(page)).toHaveCount(0);
+  });
+  await page.evaluate(() => history.back());
+  await expect.poll(() => page.url()).toBe(endereco);
+  await expect(page.getByTestId('lugar-nome')).toBeVisible();
+  await comTexto(page, 'lugar');
+  await semPergunta(page);
+  expect(avisos.vistos).toBe(0);
+});
+
+test(`P633: voltar até outra viagem e mais uma vez, com dois pedidos ignorados, e a releitura exclui a reserva: o texto fica, e "Descartar" abre a outra viagem ${NOS_DOIS}`, async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const avisos = recusarAvisos(page);
+  const m = await simularViagemLugar(page);
+  // Entradas: lista, Serra, Visão geral da Praia, Lugares, Reservas e o detalhe.
+  await page.goto('/admin');
+  for (const [id, nome] of [
+    ['v2', 'Serra'],
+    ['v1', 'Praia'],
+  ] as const) {
+    await escolherViagem(page, id);
+    await naViagem(page, nome);
+    await esperarLeitura(page);
+  }
+  await page.getByTestId('aba-lugares').click();
+  await digitarNo(page, 'lugar');
+  await page.getByTestId('aba-reservas').click();
+  await abrirReserva(page, 'voo');
+  await esperarLeitura(page);
+  await releituraPresa(page, m);
+  await agirNoDesfazer(page, { voltas: [4, 1], engolir: 2, tocar: 'releitura' });
+  await eContinua(page, () => umaPergunta(page));
+  await expect(page.getByText(EXCLUIDA)).toBeVisible();
+  await page.getByTestId('confirmar').click();
+  await naViagem(page, 'Serra');
+  await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/admin\/viagens\/v2/);
+  await semPergunta(page);
   expect(avisos.vistos).toBe(0);
 });
 
