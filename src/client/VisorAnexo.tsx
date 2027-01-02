@@ -1,13 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { textos } from '../shared/textos';
 import { Camada } from './camadas';
+import { Icone } from './icones';
 import { soltarCanvas, type DocumentoPdf, type MedidaDaPagina, type PaginaDesenhada } from './leitorPdf';
+import { BotaoRedondo, useMensagens, useTrava } from './ui';
 
 const ta = textos.reservas.anexos;
 
-/** Um anexo pronto para aparecer. Quem abriu chama `fechar` ao tirá-lo da tela. */
-export type ConteudoDoVisor = { nome: string; fechar: () => void } & (
+/**
+ * Um anexo pronto para aparecer. Quem abriu chama `fechar` ao tirá-lo da tela. `arquivo`: os bytes abertos, com o nome e o
+ * tipo do anexo, prontos para o menu de compartilhar.
+ */
+export type ConteudoDoVisor = { nome: string; arquivo: File; fechar: () => void } & (
   { tipo: 'imagem'; imagem: HTMLImageElement } | { tipo: 'pdf'; documento: DocumentoPdf }
 );
 
@@ -143,8 +148,42 @@ function Paginas({ documento }: { documento: DocumentoPdf }) {
   );
 }
 
+/** O aparelho abre o menu de compartilhar com este arquivo? */
+const aceita = (arquivo: File) =>
+  typeof navigator.share === 'function' &&
+  typeof navigator.canShare === 'function' &&
+  navigator.canShare({ files: [arquivo] });
+
 /** Mostra um anexo na tela toda, por cima do detalhe da reserva. */
 export function VisorAnexo({ conteudo, aoFechar }: { conteudo: ConteudoDoVisor; aoFechar: () => void }) {
+  const { erro } = useMensagens();
+  // Um segundo toque com o menu aberto não faz nada.
+  const { rodar, vivo } = useTrava();
+  const { arquivo } = conteudo;
+  const podeCompartilhar = useMemo(() => aceita(arquivo), [arquivo]);
+  const falhou = useRef(false);
+
+  // O menu precisa abrir direto no toque, sem esperar nada antes: é a regra do iPhone.
+  function compartilhar() {
+    void rodar(async () => {
+      falhou.current = false;
+      erro(null);
+      try {
+        await navigator.share({ files: [arquivo] });
+      } catch (e) {
+        if (!vivo.current || (e instanceof Error && e.name === 'AbortError')) return;
+        falhou.current = true;
+        erro(textos.erros.naoCompartilhouAnexo);
+      }
+    });
+  }
+
+  function fechar() {
+    // O erro é deste arquivo: não fica na tela de baixo.
+    if (falhou.current) erro(null);
+    aoFechar();
+  }
+
   return (
     <Camada
       tipo="visor"
@@ -152,7 +191,14 @@ export function VisorAnexo({ conteudo, aoFechar }: { conteudo: ConteudoDoVisor; 
       testid="visor-anexo"
       testidFechar="fechar-visor"
       foraFecha={false}
-      aoFechar={aoFechar}
+      aoFechar={fechar}
+      acao={
+        podeCompartilhar && (
+          <BotaoRedondo rotulo={ta.compartilhar} data-testid="compartilhar-anexo" onClick={compartilhar}>
+            <Icone nome="share-ios" />
+          </BotaoRedondo>
+        )
+      }
     >
       {conteudo.tipo === 'imagem' ? <Imagem imagem={conteudo.imagem} /> : <Paginas documento={conteudo.documento} />}
     </Camada>

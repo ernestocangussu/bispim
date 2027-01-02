@@ -158,13 +158,13 @@ const lerDono = ({ dono, ler }: Lojas, seguir: (d: Dono | null) => void) =>
   ler(dono.get('dono') as IDBRequest<Dono | undefined>, (d) => seguir(d ?? null));
 
 /** Só para gravar. Uma `fronteira` no futuro é de antes de o relógio andar para trás: passa a ser a hora de agora. */
-const lerFronteira = ({ dono, ler }: Lojas, seguir: (f: Fronteira | null) => void) =>
+const lerFronteira = ({ dono, ler }: Lojas, seguir: (f: Fronteira | null, regravada: boolean) => void) =>
   ler(dono.get(FRONTEIRA) as IDBRequest<Fronteira | undefined>, (f) => {
     const agora = Date.now();
-    if (!f || f.em <= agora) return seguir(f ?? null);
+    if (!f || f.em <= agora) return seguir(f ?? null, false);
     const nova: Fronteira = { ...f, em: agora };
     dono.put(nova, FRONTEIRA);
-    seguir(nova);
+    seguir(nova, true);
   });
 
 const gravarFronteira = ({ dono }: Lojas, f: Fronteira) => void dono.put(f, FRONTEIRA);
@@ -328,17 +328,20 @@ export const apagarVencidas = (hoje: string) =>
 
 /**
  * A pessoa tocou em Sair em `em`: esconde tudo com a marca `saida` e anota a saída, mesmo com o banco vazio. Se outra aba
- * anotou algo mais novo, é ela que vale. Devolve se um Sair anterior, sem resposta, ainda pode encerrar a sessão.
+ * anotou algo mais novo, é ela que vale. Se a anotação estava no futuro, o relógio andou para trás: ela é de antes deste
+ * toque, e a saída fica com a hora regravada. Devolve a hora que ficou e se um Sair anterior, sem resposta, ainda pode
+ * encerrar a sessão.
  */
 export const marcarSaida = (saida: string, em: number) =>
   transacao(
     'readwrite',
-    false,
+    { em, perdida: false },
     (l, devolver) => {
-      lerFronteira(l, (f) => {
-        if (f && f.em > em) return;
-        devolver(!!f?.saindo && em <= valeDepoisDe(f, 'mesma-conta'));
-        gravarFronteira(l, { em, saindo: true });
+      lerFronteira(l, (f, regravada) => {
+        if (f && f.em > em && !regravada) return;
+        const ficou = f && regravada ? Math.max(f.em, em) : em;
+        devolver({ em: ficou, perdida: !!f?.saindo && ficou <= valeDepoisDe(f, 'mesma-conta') });
+        gravarFronteira(l, { em: ficou, saindo: true });
         lerDono(l, (dono) => {
           if (dono) l.dono.put({ ...dono, saida } satisfies Dono, 'dono');
         });

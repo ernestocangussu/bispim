@@ -2995,6 +2995,7 @@
     background: var(--card);
   }
   .visor > .camada-caixa > .camada-topo h2 {
+    flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
     font-size: 1.0625rem;
