@@ -18,7 +18,7 @@ interface Props {
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   noComputador: boolean;
   aoSair: () => void;
-  aoTrocarNome: (nome: string) => void;
+  aoTrocarNome: (conta: string, nome: string) => void;
   aoFechar: () => void;
 }
 

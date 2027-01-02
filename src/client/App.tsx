@@ -471,9 +471,12 @@ export function App() {
   const mensagemErro =
     erro && avisoRecuperar && erro !== avisoRecuperar ? `${erro} ${avisoRecuperar}` : (erro ?? avisoRecuperar);
 
-  function trocarNome(novo: string) {
+  /** `conta`: quem pediu a troca. A resposta pode chegar depois de ela sair, com outra conta na tela (P700). */
+  function trocarNome(conta: string, novo: string) {
     setEstado((atual) =>
-      atual.tipo === 'pronto' && atual.usuario ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo } } : atual,
+      atual.tipo === 'pronto' && atual.usuario?.id === conta
+        ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo } }
+        : atual,
     );
   }
 

@@ -28,7 +28,7 @@ interface Props {
   relendo: boolean;
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   aoSair: () => void;
-  aoTrocarNome: (nome: string) => void;
+  aoTrocarNome: (conta: string, nome: string) => void;
   /** O app ainda pode abrir sozinho a viagem atual ou a próxima? */
   podeAbrir: () => boolean;
   aoDecidirAbertura: () => void;
