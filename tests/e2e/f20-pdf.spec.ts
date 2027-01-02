@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { comAnexos, pagina, paginaDesenhada, pareceCom } from './f16-anexos-apoio';
+import { comAnexos, corDaPagina, desenho, pagina, paginaDesenhada, pareceCom } from './f16-anexos-apoio';
 import { AGORA } from './f16-apoio';
 import { abrirConta } from './f16-navegar';
 import { abrirApp, comCasa, guardados, LEITOR, semInternet, verGuardados } from './f20-apoio';
@@ -22,9 +22,9 @@ test.describe('C30: falta uma parte da primeira página', () => {
     ['o decodificador da imagem JPEG 2000', so1('jp2'), /\/wasm\//, 8, [1]],
     ['o decodificador da imagem JBIG2', so1('jbig2'), /\/wasm\//, 8, [1]],
     ['a fonte', so1('fonte'), OUTRAS_LETRAS, 8, [1]],
-    ['o mapa de letras', pdfComCmap(), /\/cmaps\//, 1, [1]],
+    ['o mapa de letras', pdfComCmap(8), /\/cmaps\//, 8, [1]],
     ['nada: PDF completo, com imagem, molde e fonte', so1('jp2', 'molde', 'fonte'), null, 8, []],
-    ['nada: PDF completo, com mapa de letras', pdfComCmap(), null, 1, []],
+    ['nada: PDF completo, com mapa de letras', pdfComCmap(8), null, 8, []],
   ];
   for (const [nome, arquivo, falta, paginas, comAviso] of CASOS)
     test(`C30: falta ${nome}: ao abrir, ${comAviso.length ? 'a página 1 aparece com o aviso embaixo' : 'nenhum aviso'}, e o mesmo ao rolar até o fim e voltar`, async ({
@@ -42,6 +42,8 @@ test.describe('C30: falta uma parte da primeira página', () => {
       const pagina1 = async () => {
         if (falta && nome.includes('mapa')) {
           await expect(pagina(page, 1).locator('canvas')).toBeVisible({ timeout: 20_000 });
+          await expect.poll(() => desenho(pagina(page, 1)), 'página 1 desenhada').not.toBeNull();
+          pareceCom((await desenho(pagina(page, 1)))!.quadro, corDaPagina(1), 'página 1');
           return;
         }
         await paginaDesenhada(page, 1);
@@ -61,6 +63,9 @@ test.describe('C30: falta uma parte da primeira página', () => {
         await pagina(page, n).scrollIntoViewIfNeeded();
         await paginaDesenhada(page, n);
       }
+      await expect
+        .poll(() => desenho(pagina(page, 1)), 'montagem: no fim, a página 1 não está mais desenhada')
+        .toBeNull();
       await pagina(page, 1).scrollIntoViewIfNeeded();
       await pagina1();
       await page.waitForTimeout(800); // tempo de um aviso a mais aparecer, ou de o certo sumir

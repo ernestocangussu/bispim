@@ -404,6 +404,15 @@ let saida: Saida | null = null;
 /** Cada toque em Sair. Uma conferência da saída anterior não mexe na seguinte. */
 let saidas = 0;
 
+/** Grava a marca. Com a hora regravada pelo banco, é dela que se conta. Devolve se um Sair anterior ficou sem resposta. */
+async function marcar(esta: Saida): Promise<boolean> {
+  const pedida = esta.em;
+  const { em, perdida } = await marcarSaida(esta.marca, pedida);
+  // Uma gravação atrasada não troca a hora da seguinte, mais nova.
+  if (em > pedida && em > esta.em) esta.em = em;
+  return perdida;
+}
+
 /** A pessoa tocou em Sair: esconde já, e a promessa termina com a marca gravada, ou sem poder gravá-la. Nunca rejeita. */
 export async function comecarSaida(): Promise<number> {
   const numero = ++saidas;
@@ -420,7 +429,7 @@ export async function comecarSaida(): Promise<number> {
   esconder();
   controle.abort();
   esta.marcou = await deuCertoLogo(
-    marcarSaida(esta.marca, esta.em).then((perdida) => {
+    marcar(esta).then((perdida) => {
       esta.outraPerdida = perdida;
     }),
   );
@@ -432,7 +441,7 @@ export async function comecarSaida(): Promise<number> {
 export async function renovarSaida(numero: number): Promise<void> {
   if (numero !== saidas || !saida) return;
   saida.em = Date.now();
-  const gravou = deuCertoLogo(marcarSaida(saida.marca, saida.em));
+  const gravou = deuCertoLogo(marcar(saida));
   // O banco que não respondeu ao toque não segura a saída outra vez.
   if (saida.marcou) await gravou;
 }

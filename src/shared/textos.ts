@@ -90,6 +90,7 @@ export const textos = {
     naoCopiouLocalizador: 'Não foi possível copiar. Selecione o localizador e copie.',
     naoCopiouLink: 'Não foi possível copiar. Selecione o link e copie.',
     naoCompartilhouLink: 'Não foi possível compartilhar. Copie o link.',
+    naoCompartilhouAnexo: 'Não foi possível compartilhar',
   },
   recuperacao: {
     perdiAcesso: 'Perdi meu passkey',
@@ -667,6 +668,7 @@ export const textos = {
       abrindo: 'Abrindo…',
       abrirO: (nome: string) => `Abrir ${nome}`,
       abrindoO: (nome: string) => `Abrindo ${nome}`,
+      compartilhar: 'Salvar ou compartilhar',
       pagina: (n: number, total: number) => `Página ${n} de ${total}`,
       naoAbriu: 'Não foi possível abrir este arquivo. Abra no computador.',
       comSenha: 'Este PDF tem senha. Abra no computador.',

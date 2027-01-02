@@ -686,6 +686,85 @@ test.describe('C28: o relógio do iPhone volta 1 hora', () => {
     });
   });
 
+  test('P722: Sair com a hora gravada no futuro: a marca e a hora de agora vão para o banco, juntas, antes de o pedido partir; com o app fechado aí, nada aparece', async ({
+    context,
+    baseURL,
+  }) => {
+    await comRelogio(context);
+    // Anota, na ordem, o que fica gravado (ao terminar a transação) e o pedido de Sair, que nunca sai do aparelho.
+    await context.addInitScript(() => {
+      const w = window as unknown as { __ordem: { o: string; valor?: unknown; em: number }[] };
+      w.__ordem = [];
+      const transacoes = new WeakMap<IDBTransaction, Record<string, unknown>>();
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (valor: unknown, chave?: IDBValidKey) {
+        if (this.name === 'dono') {
+          let t = transacoes.get(this.transaction);
+          if (!t) {
+            const nova: Record<string, unknown> = {};
+            t = nova;
+            transacoes.set(this.transaction, nova);
+            this.transaction.addEventListener('complete', () =>
+              w.__ordem.push({ o: 'gravado', valor: nova, em: Date.now() }),
+            );
+          }
+          t[String(chave)] = structuredClone(valor);
+        }
+        return chave === undefined ? put.call(this, valor) : put.call(this, valor, chave);
+      };
+      const pedir = window.fetch;
+      window.fetch = (alvo, opcoes) => {
+        const url = alvo instanceof Request ? alvo.url : String(alvo);
+        if (!url.includes('/api/auth/sign-out')) return pedir.call(window, alvo, opcoes);
+        w.__ordem.push({ o: 'pedido de Sair', em: Date.now() });
+        return new Promise<Response>(() => {});
+      };
+    });
+    await comCasa(context, baseURL!, async (x) => {
+      x.m.entrarComo(null);
+      x.c.quemEntra = () => x.ana;
+      const page = await abrirApp(x);
+      await page.getByTestId('entrar').click();
+      await guardados(x.parada, todos(x));
+      await abrirConta(page);
+      await voltarRelogio1h(x);
+      // A hora desta página: o relógio simulado de cada aba pode diferir do de outra em uns 100 ms.
+      const agora = () => page.evaluate(() => Date.now());
+      const toque = await agora();
+      expect((await fronteira(x))!.em, 'premissa: a hora gravada está no futuro').toBeGreaterThan(toque + 1_800_000);
+      expect(await marca(x), 'premissa: sem marca').toBeNull();
+      type Passo = { o: string; valor?: { dono?: { saida: string | null }; fronteira?: { em: number } }; em: number };
+      const ordem = () =>
+        page.evaluate(() => (window as unknown as { __ordem: unknown[] }).__ordem) as Promise<Passo[]>;
+      await page.evaluate(() => void ((window as unknown as { __ordem: unknown[] }).__ordem.length = 0));
+      await page.getByTestId('sair').click();
+      await expect.poll(async () => (await ordem()).some((p) => p.o === 'pedido de Sair')).toBe(true);
+
+      const passos = await ordem();
+      const pedido = passos.findIndex((p) => p.o === 'pedido de Sair');
+      const primeira = passos[0]!;
+      expect(primeira.o, 'a primeira coisa depois do toque é gravar').toBe('gravado');
+      expect(primeira.valor?.dono?.saida, 'já no toque, com a marca').toBeTruthy();
+      expect(primeira.valor?.fronteira, 'e com a hora, na mesma transação').toBeTruthy();
+      for (const p of passos.slice(0, pedido).filter((p) => p.valor?.fronteira)) {
+        expect(p.valor!.fronteira, 'saindo').toMatchObject({ saindo: true });
+        expect(p.valor!.fronteira!.em, 'a hora de agora').toBeGreaterThanOrEqual(toque);
+        expect(p.valor!.fronteira!.em, 'a hora de agora').toBeLessThanOrEqual(passos[pedido]!.em);
+      }
+      // O mesmo, lido do banco, com o pedido ainda no aparelho.
+      expect(x.c.contar(SAIR), 'o pedido não partiu').toBe(0);
+      expect(await marca(x), 'marca no banco').not.toBeNull();
+      const f = (await fronteira(x))!;
+      expect(f.saindo).toBe(true);
+      expect(f.em, 'regravada com a hora de agora').toBeGreaterThanOrEqual(toque);
+      expect(f.em, 'regravada com a hora de agora').toBeLessThanOrEqual(await agora());
+
+      await page.close();
+      await nadaSemInternet(x, 'o app fechou antes de o pedido partir');
+      expect(x.c.contar(SAIR)).toBe(0);
+    });
+  });
+
   test('C28: depois de entrar: a mesma conta, com a sessão aberta, continua vendo tudo e guarda o anexo novo', async ({
     context,
     baseURL,

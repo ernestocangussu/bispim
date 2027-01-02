@@ -176,6 +176,8 @@ interface CamadaProps {
   pergunta?: boolean;
   /** false: voltar não troca de tela nem fecha a camada; ela espera uma resposta. */
   voltarFecha?: boolean;
+  /** Um botão no alto, ao lado do X. */
+  acao?: ReactNode;
   /** `data-testid` do X. */
   testidFechar?: string;
   /** Esc, voltar, tocar fora ou X. Quem abriu decide se fecha. */
@@ -205,6 +207,7 @@ export function Camada({
   alca = false,
   pergunta = false,
   voltarFecha = true,
+  acao,
   testidFechar = 'fechar-folha',
   aoFechar,
   espera,
@@ -319,6 +322,7 @@ export function Camada({
       <div className="camada-caixa">
         <header className={tipo === 'menu' ? 'so-leitor' : 'camada-topo'}>
           <h2 id={`${id}-titulo`}>{titulo}</h2>
+          {acao}
           {(tipo === 'folha' || tipo === 'lateral' || tipo === 'visor') && (
             <BotaoRedondo
               rotulo={textos.botoes.fechar}

@@ -4,10 +4,8 @@ import { abrirPdf } from './leitorPdf';
 import { modoDeAbrir } from './visor';
 import type { ConteudoDoVisor } from './VisorAnexo';
 
-async function abrirImagem(nome: string, conteudo: Blob): Promise<ConteudoDoVisor> {
-  // O tipo vem da lista de aceitos, pela extensão: um SVG com outro nome não é lido como SVG.
-  const tipo = tipoDoArquivo(nome);
-  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo ? TIPOS_ARQUIVO[tipo].contentType : '' }));
+async function abrirImagem(nome: string, arquivo: File): Promise<ConteudoDoVisor> {
+  const url = URL.createObjectURL(arquivo);
   const imagem = new Image();
   const fechar = () => {
     URL.revokeObjectURL(url);
@@ -21,11 +19,14 @@ async function abrirImagem(nome: string, conteudo: Blob): Promise<ConteudoDoViso
     fechar();
     throw e;
   }
-  return { tipo: 'imagem', nome, imagem, fechar };
+  return { tipo: 'imagem', nome, arquivo, imagem, fechar };
 }
 
 export async function abrirConteudo(nome: string, conteudo: Blob, sinal: AbortSignal): Promise<ConteudoDoVisor> {
-  if (modoDeAbrir(nome) === 'imagem') return abrirImagem(nome, conteudo);
+  // O tipo vem da lista de aceitos, pela extensão: um SVG com outro nome não é lido como SVG.
+  const tipo = tipoDoArquivo(nome);
+  const arquivo = new File([conteudo], nome, { type: tipo ? TIPOS_ARQUIVO[tipo].contentType : '' });
+  if (modoDeAbrir(nome) === 'imagem') return abrirImagem(nome, arquivo);
   const documento = await abrirPdf(conteudo, document.documentElement.clientWidth, sinal);
-  return { tipo: 'pdf', nome, documento, fechar: documento.fechar };
+  return { tipo: 'pdf', nome, arquivo, documento, fechar: documento.fechar };
 }

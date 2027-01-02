@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { simularF03, type MundoF03 } from './f03-tela-apoio';
 import { recuperacaoSimulada } from './f16-apoio';
 
@@ -15,6 +15,25 @@ export const JPG = b64(
 export const HEIC = b64(
   'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAQAAAADAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHBjE4h7kWVTcCAgYAgogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAAwAAAAAW1kYXQAAAAAAAAAQAAAACwoAa+i+kaBfP/9iT//8cfsvuY6PsNrRPgMK+9GZ//fEU/p/9A+bgcJmptUfg==',
 );
+/**
+ * Se este navegador abre HEIC, perguntado a ele, e não pelo nome do motor: o WebKit do Mac abre, o do Linux (CI) não. A resposta
+ * fica anotada no teste. Chame com a página já aberta.
+ */
+export async function abreHeic(page: Page): Promise<boolean> {
+  const sabe = await page.evaluate(
+    async (bytes) => {
+      const i = new Image();
+      i.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/heic' }));
+      return i.decode().then(
+        () => i.naturalWidth === 64,
+        () => false,
+      );
+    },
+    [...HEIC],
+  );
+  test.info().annotations.push({ type: 'HEIC', description: sabe ? 'o navegador abre' : 'o navegador não abre' });
+  return sabe;
+}
 /** Quadrado 64 × 64 vermelho em JPEG 2000: o navegador não abre sozinho, só o leitor de PDF. */
 const JP2 = b64(
   'AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAQAAAAEAAAwcHAAAAAAAPY29scgEAAAAAABAAAAC6anAyY/9P/1EALwAAAAAAQAAAAEAAAAAAAAAAAAAAAEAAAABAAAAAAAAAAAAAAwcBAQcBAQcBAf9SAAwAAAABAAUEBAAB/1wAE0BASEhQSEhQSEhQSEhQSEhQ/2QAJQABQ3JlYXRlZCBieSBPcGVuSlBFRyB2ZXJzaW9uIDIuNS40/5AACgAAAAAAMwAB/5PPtBQB1PtUf8+0EAiFn1PPtBAIhZ9TgICAgICAgICAgICAgICA/9k=',

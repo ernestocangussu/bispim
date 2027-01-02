@@ -119,10 +119,13 @@ function montar(conteudos: string[]): Buffer {
 export const pdfDe = (...paginas: Peca[][]) =>
   montar(paginas.map((ps, i) => [padrao(i + 1), ...ps.map((p) => PECAS[p])].join(' ')));
 
-/** Uma página com o texto em japonês, numa letra que não vem no arquivo. */
-export const pdfComCmap = () => {
+/** O texto em japonês na primeira página, numa letra que não vem no arquivo; as outras, se houver, são as de `pdf()`. */
+export const pdfComCmap = (paginas = 1) => {
   const cor = corDaPagina(1).map((c) => (c / 255).toFixed(4));
-  return montar([`BT 0 g /Asiatica 40 Tf 60 700 Td <93FA967B93FA967B> Tj ET ${cor.join(' ')} rg 100 360 395 200 re f`]);
+  return montar([
+    `BT 0 g /Asiatica 40 Tf 60 700 Td <93FA967B93FA967B> Tj ET ${cor.join(' ')} rg 100 360 395 200 re f`,
+    ...Array.from({ length: paginas - 1 }, (_, i) => padrao(i + 2)),
+  ]);
 };
 
 /** Uma página em que a cor do quadro e o degradê do pé (laranja até a metade, depois azul) saem de funções PostScript. */
