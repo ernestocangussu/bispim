@@ -3,6 +3,7 @@ import { textos } from '../shared/textos';
 import { Camada, Confirmacao } from './camadas';
 import { CodigoNaTela, RecuperadaEm, type CodigoDaConta } from './CodigoDaConta';
 import type { Usuario } from './conta';
+import { ChaveGuardar } from './TelaGuardados';
 import { MeuNome } from './MeuNome';
 import { gerarCodigo } from './recuperacao';
 import { Avatar, Botao, Link, useLargo } from './ui';
@@ -17,7 +18,7 @@ interface Props {
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   noComputador: boolean;
   aoSair: () => void;
-  aoTrocarNome: (nome: string) => void;
+  aoTrocarNome: (conta: string, nome: string) => void;
   aoFechar: () => void;
 }
 
@@ -79,6 +80,9 @@ export function SuaConta(props: Props) {
           <Botao tipo="perigo" icone="log-out" data-testid="sair" disabled={ocupado} onClick={props.aoSair}>
             {textos.botoes.sair}
           </Botao>
+
+          {/* Do aparelho, e não da conta. Por último: o resumo cresce, e não pode tirar Sair da tela. */}
+          {!props.noComputador && <ChaveGuardar conta={usuario.id} />}
         </div>
       )}
       {perguntando && (

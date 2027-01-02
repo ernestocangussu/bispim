@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Page } from 'konsta/react';
 import { textos } from '../shared/textos';
 import { Admin } from './Admin';
@@ -8,6 +8,7 @@ import type { Usuario } from './conta';
 import { DetalheViagem } from './DetalheViagem';
 import { quantosFaltam } from './envios';
 import { antesDeSair, aoContinuarEditando } from './guarda';
+import { guardarAnexosSozinho } from './guardar-anexos';
 import { Icone } from './icones';
 import { Inicio } from './Inicio';
 import { guardarLeitorSozinho } from './leitor-guardado';
@@ -27,7 +28,7 @@ interface Props {
   relendo: boolean;
   executar: (acao: () => Promise<void>) => Promise<boolean>;
   aoSair: () => void;
-  aoTrocarNome: (nome: string) => void;
+  aoTrocarNome: (conta: string, nome: string) => void;
   /** O app ainda pode abrir sozinho a viagem atual ou a próxima? */
   podeAbrir: () => boolean;
   aoDecidirAbertura: () => void;
@@ -83,8 +84,17 @@ export function Casca(props: Props) {
   useEffect(() => aoContinuarEditando(() => setContaAberta(false)), []);
 
   const admin = rota.tipo === 'admin' || rota.tipo === 'admin-nova' || rota.tipo === 'admin-viagem';
-  // Só o iPhone mostra PDF no app.
-  useEffect(() => (admin ? undefined : guardarLeitorSozinho()), [admin]);
+  // Só o iPhone mostra PDF no app, e só ele guarda reservas e anexos. Depois da primeira leitura, com ou sem sucesso: antes
+  // dela, a rede é da primeira tela.
+  const [leu, setLeu] = useState(false);
+  const aoTerminarDeLer = useCallback(() => setLeu(true), []);
+  const guarda = leu && !admin;
+  useEffect(() => (guarda ? guardarLeitorSozinho() : undefined), [guarda]);
+  const nome = useRef(usuario.nome);
+  useLayoutEffect(() => {
+    nome.current = usuario.nome;
+  });
+  useEffect(() => (guarda ? guardarAnexosSozinho(usuario.id, () => nome.current) : undefined), [guarda, usuario.id]);
 
   const viagem = rota.tipo === 'viagem' && !convite ? rota.id : null;
   const secao: SecaoNoIphone = rota.tipo !== 'viagem' || rota.secao === 'geral' ? 'roteiro' : rota.secao;
@@ -211,12 +221,18 @@ export function Casca(props: Props) {
               usuario={usuario}
               aoMudar={noop}
               aoLer={setLida}
+              aoTerminarDeLer={aoTerminarDeLer}
             />
           ) : (
             <>
               {avisos}
               {convite || (
-                <Inicio usuario={usuario} podeAbrir={props.podeAbrir} aoDecidirAbertura={props.aoDecidirAbertura} />
+                <Inicio
+                  usuario={usuario}
+                  podeAbrir={props.podeAbrir}
+                  aoDecidirAbertura={props.aoDecidirAbertura}
+                  aoTerminarDeLer={aoTerminarDeLer}
+                />
               )}
             </>
           )}

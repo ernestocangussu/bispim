@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { textos } from '../shared/textos';
 import { entrar, ErroCancelado, ErroCodigoInvalido } from './conta';
+import { esconderNaDuvida } from './guardar-anexos';
 import { consultarCodigo, recuperarConta } from './recuperacao';
 import { Botao, Campo } from './ui';
 
@@ -39,7 +40,7 @@ export function TelaRecuperar({ codigoDoLink, ocupado, executar, aoFechar }: Pro
     let cancelou = false;
     const concluiu = await executar(async () => {
       try {
-        await recuperarConta();
+        await recuperarConta(esconderNaDuvida);
       } catch (erro) {
         // A consulta venceu ou o código foi usado ou trocado: volta para o campo.
         if (erro instanceof ErroCodigoInvalido) setNome(null);
@@ -54,7 +55,12 @@ export function TelaRecuperar({ codigoDoLink, ocupado, executar, aoFechar }: Pro
   const botaoEntrar = oferecerEntrar && (
     <>
       <p>{textos.recuperacao.tenteEntrar}</p>
-      <Botao tipo="suave" data-testid="entrar" disabled={ocupado} onClick={() => void executar(entrar, aoFechar)}>
+      <Botao
+        tipo="suave"
+        data-testid="entrar"
+        disabled={ocupado}
+        onClick={() => void executar(() => entrar(esconderNaDuvida), aoFechar)}
+      >
         {textos.botoes.entrar}
       </Botao>
     </>

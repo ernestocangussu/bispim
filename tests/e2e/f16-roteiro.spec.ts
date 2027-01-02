@@ -4,6 +4,7 @@ import { SEM_REDE, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { AGORA, alcancavel, descoberto, irEVoltar, recuperacaoSimulada, rolagem } from './f16-apoio';
 import { contrastes } from './f16-contraste';
 import { esperarLeitura, esperarParada } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F16, PR 2c: a aba Roteiro do iPhone (C13 a C18, C34 na capa padrão, C41, B2, B6, B7, B9), um caso de cada na tela. As
@@ -330,6 +331,7 @@ test('C17: tocar num dia da faixa leva a ele, mesmo entre os anteriores; ao rola
 test('C18: "A seguir" ignora o voo só do Bruno, diz quanto falta, muda na virada do minuto e quando o horário passa, sem pedido', async ({
   page,
 }) => {
+  await semFundo(page);
   const m = await abrir(page);
   const a = page.getByTestId('a-seguir');
   await expect(a).toContainText(/A seguir, em 2 h 15 min.*Museu/s);
@@ -361,6 +363,7 @@ for (const abertos of [false, true])
   test(`C16: à meia-noite, sem pedido: "Dia 5 de 10", hoje é o 16, e o 15 ${abertos ? 'continua na lista, com os anteriores abertos' : 'vai para os anteriores'}`, async ({
     page,
   }) => {
+    await semFundo(page);
     const m = await abrir(page, { agora: new Date('2027-06-15T23:50:00-03:00') });
     if (abertos) await page.getByTestId('dias-anteriores').click();
     await page.waitForLoadState('networkidle');
@@ -385,6 +388,7 @@ for (const abertos of [false, true])
 test('C18/C38: voltar ao app depois de parado refaz as contas na hora: antes de 60 s, sem pedido; no dia seguinte, antes de a releitura chegar', async ({
   page,
 }) => {
+  await semFundo(page);
   const m = await abrir(page, { agora: new Date('2027-06-15T12:00:20-03:00') });
   const a = page.getByTestId('a-seguir');
   await page.waitForLoadState('networkidle');
@@ -621,6 +625,7 @@ for (const caso of ['a data mudada por outra pessoa', 'link direto, com o cartã
 test('Releitura em que só as reservas falham: o aviso de tela desatualizada e "A seguir" aparecem, com 8 px ou mais entre eles', async ({
   page,
 }) => {
+  await semFundo(page);
   const m = await abrir(page);
   m.regra(LISTA, SEM_REDE);
   await irEVoltar(page, () => page.clock.fastForward(61_000));
@@ -786,6 +791,7 @@ test('Item 6: viagem sem reservas: capa e a mensagem de vazio das Reservas, sem 
 test('Item 6: as reservas não carregaram: capa, a mensagem e carregar-reservas, e não o vazio; ele traz o roteiro', async ({
   page,
 }) => {
+  await semFundo(page);
   const m = await abrir(page, {
     preparo: (m) => {
       cena(m);

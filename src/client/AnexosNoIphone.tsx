@@ -1,41 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { TIPOS_ARQUIVO, tipoDoArquivo } from '../shared/reserva';
 import { textos } from '../shared/textos';
 import { baixarAnexo, ErroApi, ErroSemConexao, mensagemDe, servidorResponde, type AnexoReserva } from './api';
+import { abrirConteudo } from './conteudo-do-anexo';
+import { lerCopia } from './guardar-anexos';
 import { Icone } from './icones';
-import { abrirPdf, carregarLeitor, ErroLeitor, ErroPdfComSenha, largarLeitorPreso } from './leitorPdf';
+import { carregarLeitor, ErroLeitor, ErroPdfComSenha, largarLeitorPreso } from './leitorPdf';
 import { Botao, seletorDe, useFoco, useMensagens, useTrava } from './ui';
 import { telaSemConta } from './useReservas';
 import { modoDeAbrir } from './visor';
 import { VisorAnexo, type ConteudoDoVisor } from './VisorAnexo';
 
 const ta = textos.reservas.anexos;
-
-async function abrirImagem(nome: string, conteudo: Blob): Promise<ConteudoDoVisor> {
-  // O tipo vem da lista de aceitos, pela extensão: um SVG com outro nome não é lido como SVG.
-  const tipo = tipoDoArquivo(nome);
-  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo ? TIPOS_ARQUIVO[tipo].contentType : '' }));
-  const imagem = new Image();
-  const fechar = () => {
-    URL.revokeObjectURL(url);
-    imagem.removeAttribute('src');
-  };
-  imagem.alt = nome;
-  imagem.src = url;
-  try {
-    await imagem.decode();
-  } catch (e) {
-    fechar();
-    throw e;
-  }
-  return { tipo: 'imagem', nome, imagem, fechar };
-}
-
-async function abrirConteudo(nome: string, conteudo: Blob, sinal: AbortSignal): Promise<ConteudoDoVisor> {
-  if (modoDeAbrir(nome) === 'imagem') return abrirImagem(nome, conteudo);
-  const documento = await abrirPdf(conteudo, document.documentElement.clientWidth, sinal);
-  return { tipo: 'pdf', nome, documento, fechar: documento.fechar };
-}
 
 /** A lista pode ser longa, e o botão tocado, estar longe do aviso. */
 const mostrarInteiro = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
@@ -51,7 +26,10 @@ interface Props {
   reler: () => Promise<unknown>;
 }
 
-/** Os anexos de uma reserva no iPhone: cada um abre dentro do app, por cima do detalhe. Nada deles fica guardado. */
+/**
+ * Os anexos de uma reserva no iPhone: cada um abre dentro do app, por cima do detalhe. O que já está guardado no
+ * iPhone (guardar-anexos.ts) abre dali, mesmo com internet.
+ */
 export function AnexosNoIphone({ conta, viagemId, reservaId, anexos, tentativas, reler }: Props) {
   const { erro, aviso } = useMensagens();
   const { ocupado, rodar } = useTrava();
@@ -124,7 +102,8 @@ export function AnexosNoIphone({ conta, viagemId, reservaId, anexos, tentativas,
           carregarLeitor().catch((e: unknown) => {
             if (e instanceof ErroSemConexao) download.abort(e);
           });
-        const arquivo = await baixarAnexo(conta, viagemId, reservaId, a.id, download.signal);
+        const copia = await lerCopia(conta, a.id);
+        const arquivo = copia ?? (await baixarAnexo(conta, viagemId, reservaId, a.id, download.signal));
         download.signal.throwIfAborted();
         tentativas.delete(a.id);
         const conteudo = await abrirConteudo(a.nome, arquivo, controle.signal);

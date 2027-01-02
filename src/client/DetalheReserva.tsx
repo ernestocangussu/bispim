@@ -13,7 +13,7 @@ import { Botao, useMensagens, useVivo } from './ui';
 const tr = textos.reservas;
 
 /** Origem e destino, ou o único dos dois que há. null sem nenhum. */
-export const trajetoDe = (r: Reserva) =>
+export const trajetoDe = (r: Pick<Reserva, 'origem' | 'destino'>) =>
   r.origem && r.destino ? tr.trajeto(r.origem, r.destino) : (r.origem ?? r.destino);
 
 export const nomeNaReserva = (p: PessoaReserva) => (p.ativo ? p.nome : tr.exMembro(p.nome));

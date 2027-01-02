@@ -76,6 +76,12 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
     );
 
   const violacoes = await vigiarCsp(page);
+  // Antes de abrir: o arquivo vem pelo toque ou, sozinho, para ficar no iPhone (F20), o que acontecer primeiro.
+  const respostas: { anexo: string; cache: string | undefined }[] = [];
+  page.on('response', (x) => {
+    const anexo = /\/anexos\/([^/?]+)$/.exec(x.url())?.[1];
+    if (anexo) respostas.push({ anexo, cache: x.headers()['cache-control'] });
+  });
   await page.goto(`/viagens/${viagem}/reservas`);
   await controlada(page);
   await page.reload();
@@ -83,10 +89,6 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
   await expect(detalhe(page)).toBeVisible();
   expect(await guardados(page), 'controle: o service worker guardou o app').toContain('/');
 
-  const respostas: (string | undefined)[] = [];
-  page.on('response', (x) => {
-    if (/\/anexos\//.test(x.url())) respostas.push(x.headers()['cache-control']);
-  });
   await page.getByTestId(`abrir-anexo-${ids[0]}`).click();
   await paginaDesenhada(page, 1);
   await pagina(page, 2).scrollIntoViewIfNeeded();
@@ -98,8 +100,8 @@ test('C21/Esclarecimento 9: com o servidor e o service worker de verdade, PDF e 
   await page.getByTestId('fechar-visor').click();
   await expect(visor(page)).toHaveCount(0);
 
-  expect(respostas.length).toBe(2);
-  for (const c of respostas) expect(c).toContain('no-store');
+  expect([...new Set(respostas.map((x) => x.anexo))].sort(), 'os dois vieram do servidor').toEqual([...ids].sort());
+  for (const x of respostas) expect(x.cache).toContain('no-store');
   await page.waitForTimeout(500);
   expect((await guardados(page)).filter((u) => u.startsWith('/api/') || /anexos|blob/.test(u))).toEqual([]);
   // E nem no cache do navegador: só o que está guardado responderia a `only-if-cached`.

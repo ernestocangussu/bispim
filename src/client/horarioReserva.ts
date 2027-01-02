@@ -6,8 +6,10 @@ import type { PontaReserva, Reserva } from './api';
 import { diaCurto, formatarData } from './datas';
 
 /** Grupos pelo dia local do início, em ordem de data local; dentro do grupo, a ordem da API. */
-export function agruparPorDia(lista: Reserva[]): { dia: string; reservas: Reserva[] }[] {
-  const grupos = new Map<string, Reserva[]>();
+export function agruparPorDia<R extends Pick<Reserva, 'inicio'>>(
+  lista: readonly R[],
+): { dia: string; reservas: R[] }[] {
+  const grupos = new Map<string, R[]>();
   for (const r of lista) {
     const dia = r.inicio.local.slice(0, 10);
     const grupo = grupos.get(dia);

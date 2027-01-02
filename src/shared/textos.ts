@@ -703,6 +703,47 @@ export const textos = {
           : `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`,
     },
   },
+  // O que fica no iPhone para consultar sem internet (F20).
+  guardados: {
+    titulo: 'Reservas e anexos guardados',
+    deQuem: (nome: string) => `Conta de ${nome}`,
+    atualizado: (quando: string) => `Atualizado em ${quando}`,
+    sessaoEncerrada: (nome: string) => `Sessão encerrada. As reservas e os anexos de ${nome} continuam neste iPhone.`,
+    semAtualizar: 'Sessão encerrada. Entre de novo para atualizar.',
+    nada: 'Nada guardado neste iPhone.',
+    naoLida: 'As reservas desta viagem ainda não estão neste iPhone.',
+    semReservas: 'Sem reservas.',
+    noIphone: 'Neste iPhone',
+    falta: 'Ainda não está neste iPhone',
+    naoAbre: 'O app não abre este tipo de arquivo no iPhone',
+    sumiu: 'Este arquivo não está mais neste iPhone.',
+    semLeitor: 'O leitor de PDF ainda não está neste iPhone. Conecte à internet e tente de novo.',
+    chave: 'Guardar neste iPhone',
+    paraQue: 'Reservas e anexos das viagens atuais e futuras, para ver sem internet. Desligar apaga tudo deste iPhone.',
+    apagar: {
+      titulo: 'Apagar deste iPhone?',
+      efeito:
+        'Parece que não há internet agora. As reservas e os anexos só voltam com internet, ao ligar a chave de novo.',
+      botao: 'Apagar',
+    },
+    naoDesligou: 'Não foi possível apagar o que está neste iPhone. Tente de novo.',
+    naoLigou: 'Não foi possível guardar neste iPhone. Tente de novo.',
+    resumo: {
+      pronto: (n: number) =>
+        n === 1 ? 'Tudo pronto para usar sem internet: 1 anexo.' : `Tudo pronto para usar sem internet: ${n} anexos.`,
+      semEspaco: 'Sem espaço neste iPhone.',
+      noIphone: (n: number, total: number) => `${n} de ${total} ${total === 1 ? 'anexo' : 'anexos'} neste iPhone.`,
+      faltam: (n: number) => (n === 1 ? 'Falta 1 anexo.' : `Faltam ${n} anexos.`),
+      baixando: 'Baixando…',
+      naoLidas: 'Falta ler as reservas de uma viagem.',
+      semLeitor: 'Falta o leitor de PDF.',
+      nenhum: 'Nenhum anexo para guardar.',
+      semSuporte: (n: number) =>
+        n === 1
+          ? '1 arquivo .pkpass fica de fora: o app não o abre no iPhone.'
+          : `${n} arquivos .pkpass ficam de fora: o app não os abre no iPhone.`,
+    },
+  },
   lugares: {
     titulo: 'Lugares',
     novo: 'Novo lugar',

@@ -32,6 +32,7 @@ import { formatarData, periodoPorExtenso } from './datas';
 import { DialogoCapa, type CapaEscolhida } from './DialogoCapa';
 import { FormViagem, type DadosDoForm } from './FormViagem';
 import { antesDeDescartar } from './guarda';
+import { BotaoGuardados, useDemorou } from './TelaGuardados';
 import { Icone } from './icones';
 import { TextoNaoSalvo } from './PerguntaDeDescarte';
 import { ReservasNoIphone } from './ReservasNoIphone';
@@ -69,6 +70,8 @@ interface Props {
   aoMudar: () => void;
   /** A viagem foi lida agora (ex.: o nome dela, para o topo do iPhone). */
   aoLer?: (viagem: Viagem) => void;
+  /** No iPhone: a primeira leitura da viagem e das reservas terminou, com ou sem sucesso. */
+  aoTerminarDeLer?: () => void;
 }
 
 interface Atual {
@@ -161,7 +164,7 @@ function LinkDoConvite({
 }
 
 /** Uma viagem aberta: dados, membros, convites e as ações de cada papel. Use `key` com a conta e o id. */
-export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLer }: Props) {
+export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLer, aoTerminarDeLer }: Props) {
   const { erro, aviso } = useMensagens();
   // A conta que esta tela mostra (P64): vai em todo pedido. Com `key` pela conta, não muda durante a vida da tela.
   const conta = usuario.id;
@@ -481,6 +484,12 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
         );
   useReleitura(leitura, relerTudo);
 
+  const naoAbriu = !atual && falhou;
+  useEffect(() => {
+    if (naoAbriu) aoTerminarDeLer?.();
+  }, [naoAbriu, aoTerminarDeLer]);
+  const demorou = useDemorou(!admin && !atual && !falhou);
+
   if (!atual) {
     const semViagem = falhou ? (
       <Botao
@@ -500,7 +509,10 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
       <>
         {null}
         {avisos}
-        <section aria-busy={lendo > 0 || !falhou || undefined}>{semViagem}</section>
+        <section aria-busy={lendo > 0 || !falhou || undefined} className="pilha-curta">
+          {semViagem}
+          {(falhou || demorou) && <BotaoGuardados conta={conta} />}
+        </section>
       </>
     );
   }
@@ -1042,6 +1054,7 @@ export function DetalheViagem({ id, admin, secao, avisos, usuario, aoMudar, aoLe
             conta={conta}
             membros={v.membros}
             aoLer={setReservasLidasEm}
+            aoTerminarDeLer={aoTerminarDeLer}
             aoPerderViagem={() => {
               void reler();
             }}

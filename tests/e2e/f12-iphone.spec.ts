@@ -5,6 +5,7 @@ import { abrirRoteiroNoIphone, doDia, esperarNavegar, naOrdem } from './f12-apoi
 import { SEM_REDE } from './f14-tela-apoio';
 import { alcancavel, irEVoltar, rolagem } from './f16-apoio';
 import { esperarLeitura, voltarALista } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F12, no iPhone, com a API simulada: a viagem abre no Roteiro (C11) e cada dia é uma lista só, na ordem gravada (PR 2,
@@ -93,6 +94,7 @@ for (const eu of ['ana', 'bia'] as const)
 test('P2-1: ao voltar ao app depois de 60 s, a ordem é relida com as reservas e os lugares, uma vez cada', async ({
   page,
 }) => {
+  await semFundo(page);
   const { m } = await abrirRoteiroNoIphone(page);
   await naOrdem(page, DIA, INICIAL);
   m.ordens.v1 = ordem('museu cafe teatro praca');
@@ -172,6 +174,7 @@ test('P335: ao abrir, com a leitura da ordem presa: as reservas já aparecem; os
 test('P263: ao abrir, só as reservas falham: o Roteiro mostra só o erro, e a aba Lugares funciona; tentar de novo traz os dois', async ({
   page,
 }) => {
+  await semFundo(page);
   await abrirRoteiroNoIphone(page, { mais: (m) => m.regra(LISTA, SEM_REDE) });
   const deNovo = page.getByTestId('carregar-reservas').filter({ visible: true });
   await expect(deNovo).toBeVisible();

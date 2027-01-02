@@ -5,7 +5,7 @@ import { EditorDeNome } from './EditorDeNome';
 
 interface Props {
   usuario: Usuario;
-  aoTrocar: (nome: string) => void;
+  aoTrocar: (conta: string, nome: string) => void;
 }
 
 /** A pessoa troca o próprio nome. Vale para a conta inteira, não para uma viagem. */
@@ -31,11 +31,11 @@ export function MeuNome({ usuario, aoTrocar }: Props) {
       }
       if (atual.nome !== nome) {
         // Não gravou, ou outro aparelho trocou: a tela passa a mostrar o nome que o servidor tem.
-        aoTrocar(atual.nome);
+        aoTrocar(usuario.id, atual.nome);
         throw new ErroApi(textos.nomes.naoConfirmou(atual.nome), 0);
       }
     }
-    aoTrocar(nome);
+    aoTrocar(usuario.id, nome);
   }
 
   return (

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { SEM_REDE, simularF14, VIAGENS, viagemGet, type Mundo } from './f14-tela-apoio';
 import { AGORA, DATAS, irEVoltar, recuperacaoSimulada, viagensDe } from './f16-apoio';
 import { abrirLista, naBarra } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // P120 (F16, esclarecimentos de 19/12): a lista de viagens segue a regra da Releitura: ao voltar ao app depois de 60 s,
@@ -10,6 +11,7 @@ import { expect, test } from './helpers';
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 
 async function montar(page: Page, quais: Parameters<typeof viagensDe>[1]) {
+  await semFundo(page);
   await page.clock.install({ time: AGORA });
   const m = await simularF14(page, (m) => void viagensDe(m, quais));
   await recuperacaoSimulada(page, true);

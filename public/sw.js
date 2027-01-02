@@ -96,11 +96,13 @@ self.addEventListener('activate', (evento) => {
 
 /**
  * Páginas: a rede tem 3 s para trazer a tela com todos os arquivos dela. Sem isso, vale a guardada, e a nova continua
- * chegando para a próxima vez. Mostrar a nova antes dos arquivos deixaria o app em branco se a rede caísse ali.
+ * chegando para a próxima vez. Mostrar a nova antes dos arquivos deixaria o app em branco se a rede caísse ali. Com o
+ * servidor em erro (5xx), também vale a guardada.
  */
 function navegar(evento) {
   const daRede = fetch(evento.request);
   const completa = daRede.then(async (resposta) => {
+    if (resposta.status >= 500) throw new Error('Servidor com erro');
     if (!ehTela(resposta)) return resposta;
     try {
       await guardarTela(resposta.clone());
@@ -132,16 +134,16 @@ function entregarArquivo(evento, caminho) {
   if (versaoDoLeitor && pedido.cache === 'reload') return;
 
   const responder = async () => {
+    // Só o cache deste arquivo, e nunca `caches.match`, que espera por todos: no Chromium, fechar a página no meio de uma
+    // gravação pode prender o cache do leitor até o navegador fechar, e o app inteiro ficava em branco (P708).
+    const cache = await caches.open(versaoDoLeitor ? CACHE_LEITOR + versaoDoLeitor : CACHE).catch(() => undefined);
     // Depois de uma falha, o app pede o leitor com `?1`, `?2`... no endereço: é o mesmo arquivo.
-    const guardado = await caches.match(pedido, { ignoreSearch: versaoDoLeitor !== undefined });
+    const guardado = await cache?.match(pedido, { ignoreSearch: versaoDoLeitor !== undefined });
     if (guardado) return guardado;
     const resposta = await fetch(pedido);
-    if (ehArquivo(resposta)) {
+    if (cache && ehArquivo(resposta)) {
       const copia = resposta.clone();
-      const guardar = versaoDoLeitor
-        ? caches.open(CACHE_LEITOR + versaoDoLeitor).then((cache) => cache.put(caminho, copia))
-        : caches.open(CACHE).then((cache) => cache.put(pedido, copia));
-      evento.waitUntil(guardar.catch(() => {}));
+      evento.waitUntil(cache.put(versaoDoLeitor ? caminho : pedido, copia).catch(() => {}));
     }
     return resposta;
   };

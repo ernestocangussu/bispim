@@ -7,11 +7,13 @@ interface Props {
   principal: RefObject<HTMLElement | null>;
   /** Ainda não se sabe se há sessão. */
   carregando: boolean;
+  /** As reservas e os anexos guardados no iPhone: aparecem também enquanto carrega. */
+  guardados: ReactNode;
   children: ReactNode;
 }
 
 /** Tela sem sessão: entrar, criar conta com convite e recuperar a conta. */
-export function Entrada({ principal, carregando, children }: Props) {
+export function Entrada({ principal, carregando, guardados, children }: Props) {
   return (
     <Page>
       <main ref={principal} tabIndex={-1} className="entrada">
@@ -27,6 +29,7 @@ export function Entrada({ principal, carregando, children }: Props) {
         ) : (
           children
         )}
+        {guardados}
       </main>
     </Page>
   );

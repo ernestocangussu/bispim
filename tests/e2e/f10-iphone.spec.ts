@@ -5,6 +5,7 @@ import { SEM_REDE, VIAGENS, viagemGet } from './f14-tela-apoio';
 import { abrirIphone, bloco, cartao, IPHONE, IPHONE_LUGARES, J, LER, VISITAR, type MundoF10 } from './f10-apoio';
 import { alcancavel, descoberto, irEVoltar, rolagem } from './f16-apoio';
 import { contarPedidosApi, esperarLeitura } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F10, PR 2 (C15 a C20): os lugares no Roteiro e na aba Lugares do iPhone, com a API simulada. Em que dia cada lugar entra,
@@ -151,6 +152,7 @@ const cheia = (m: MundoF10) => {
 test('C17/C41: Lugares fica entre Reservas e Gastos, com endereço próprio; cada aba mantém a rolagem, sem reler nada', async ({
   page,
 }) => {
+  await semFundo(page);
   const { m } = await abrirIphone(page, { mais: cheia });
   expect(await page.locator('[data-testid^="aba-"]').evaluateAll((es) => es.map((e) => e.dataset.testid))).toEqual([
     'aba-roteiro',
@@ -256,6 +258,8 @@ for (const [onde, caminho, casos] of [
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C19: releitura', () => {
+  test.beforeEach(({ page }) => semFundo(page));
+
   const fora = (page: Page, segundos: number, fazer: () => void = () => undefined) =>
     irEVoltar(page, async () => {
       fazer();

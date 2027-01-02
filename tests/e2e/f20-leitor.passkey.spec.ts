@@ -1,11 +1,10 @@
-import { readdirSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
 import type { Browser, Page } from '@playwright/test';
 import { api, criarViagem, pessoaNova, type Gente } from './f14-convite-apoio';
 import { detalhe, pagina, paginaDesenhada, pareceCom, pdf } from './f16-anexos-apoio';
 import { linkDoLugar } from './f03-tela-apoio';
+import { arquivosDoLeitor } from './f20-apoio';
 import { expect, TEM_BANCO, test } from './helpers';
 
 // F20, PR 1 (C3 e C5), no app de verdade: o leitor de PDF fica guardado sozinho, e a falha dele não aparece. A conta é criada
@@ -17,15 +16,6 @@ test.skip(!TEM_BANCO, 'precisa do banco local dos testes');
 test.describe.configure({ timeout: 90_000 });
 
 const LEITOR = /^\/assets\/pdfjs-[^/]+\//;
-/** Os arquivos do leitor no build que o servidor dos testes entrega. */
-function arquivosDoLeitor(): string[] {
-  const raiz = path.join(import.meta.dirname, '../../dist/client');
-  return readdirSync(path.join(raiz, 'assets'), { recursive: true, withFileTypes: true })
-    .filter((f) => f.isFile())
-    .map((f) => `/${path.relative(raiz, path.join(f.parentPath, f.name))}`)
-    .filter((f) => LEITOR.test(f))
-    .sort();
-}
 
 type Rede = 'boa' | 'cai' | 'presa' | '503';
 

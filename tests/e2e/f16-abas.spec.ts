@@ -13,6 +13,7 @@ import {
   irParaGrupo,
   voltarALista,
 } from './f16-navegar';
+import { semFundo } from './f20-fundo';
 import { expect, test } from './helpers';
 
 // F16, PRs 2a e 2c: abas Roteiro, Reservas e Grupo (C41), endereços e histórico do `?reserva=`, B5, "Suas viagens" no topo, menu de cada
@@ -342,6 +343,7 @@ test.describe('Endereço e histórico do detalhe (?reserva=)', () => {
   test('?reserva= com a lista de reservas falhando: não diz que a reserva não existe; quando a lista volta, o detalhe abre', async ({
     page,
   }) => {
+    await semFundo(page);
     const m = await montar(page);
     m.regra(LISTA, SEM_REDE);
     await page.goto('/viagens/praia/reservas?reserva=r1');
@@ -375,6 +377,7 @@ test.describe('Topo: "Suas viagens"', () => {
   test('O nome da viagem abre a folha com as viagens; tocar noutra abre essa, e voltar traz a anterior', async ({
     page,
   }) => {
+    await semFundo(page);
     const m = await montar(page);
     await page.goto('/viagens/praia/grupo');
     await titulo(page, 'Praia');

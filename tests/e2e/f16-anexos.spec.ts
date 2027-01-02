@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
-import { BAIXAR } from './f03-tela-apoio';
+import { BAIXAR, type MundoF03 } from './f03-tela-apoio';
 import { controleDaCsp, vigiarCsp } from './f14-apoio';
-import { ERRO_404, SEM_CONEXAO, SEM_REDE, type Resp } from './f14-tela-apoio';
+import { ERRO_404, SEM_CONEXAO, SEM_REDE, VIAGENS, type Resp } from './f14-tela-apoio';
 import {
   abrirDetalhe,
   COM_LEITOR,
@@ -32,6 +32,12 @@ test.use({ serviceWorkers: 'block' });
 const NAO_ABRE = 'Não foi possível abrir este arquivo. Abra no computador.';
 const erro = (page: Page) => page.getByTestId('erro');
 const leitores = (page: Page) => page.workers().length;
+/**
+ * F20: 3 s depois da primeira leitura, o app relê as viagens e baixa os anexos, e o que já está no iPhone abre sem pedido. Aqui, com
+ * a chave ligada, essa releitura fica a caminho: o anexo ainda não tem cópia, e todo download é o do toque. Chame com a tela
+ * já lida; a função devolvida a deixa chegar (o computador precisa da lista de viagens).
+ */
+const semCopiaAinda = (m: MundoF03) => m.segurar(VIAGENS);
 
 /** Depois de fechar: o visor sumiu, o detalhe ficou, o foco está no botão e a página é a mesma. */
 async function voltouAoDetalhe(page: Page, botao: ReturnType<Page['getByTestId']>, onde: string): Promise<void> {
@@ -158,6 +164,7 @@ test.describe('C21: abrir', () => {
     }) => {
       await page.emulateMedia({ reducedMotion: reduzir ? 'reduce' : 'no-preference' });
       const { m, botao } = await comAnexos(page, { 'um.pdf': pdf(), 'mapa.png': PNG });
+      semCopiaAinda(m);
       // Guarda o que há dentro do visor logo depois de pintado o primeiro quadro com ele na página, mesmo que nesse quadro
       // a animação de entrada ainda o deixe transparente.
       await page.evaluate(() => {
@@ -429,6 +436,7 @@ test.describe('Fechar e cancelar', () => {
         page,
       }) => {
         const { m, botao } = await comAnexos(page, { 'um.pdf': pdf() });
+        semCopiaAinda(m);
         let liberar!: () => void;
         let pedidos = 0;
         if (typeof padrao === 'string') {
@@ -473,6 +481,7 @@ test.describe('Fechar e cancelar', () => {
       }) => {
         await page.clock.install({ time: new Date('2027-01-11T12:00:00-03:00') });
         const { m, botao } = await comAnexos(page, { 'segredo.pdf': pdf() });
+        semCopiaAinda(m);
         const liberar = quando === 'durante a abertura' ? m.segurar(BAIXAR) : () => undefined;
         await botao('segredo.pdf').click();
         if (quando === 'com o visor aberto') await paginaDesenhada(page, 1);
@@ -512,6 +521,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
   for (const [rotulo, resp, vezes, esperado] of CASOS)
     test(`C23: ${rotulo}: a mesma mensagem do computador (F03), no detalhe, sem visor vazio`, async ({ page }) => {
       const { m, ids, botao } = await comAnexos(page, { 'um.pdf': pdf() });
+      const soltarLeitura = semCopiaAinda(m);
       const textos: string[] = [];
       for (let i = 0; i < vezes; i++) {
         m.regra(BAIXAR, resp);
@@ -537,6 +547,8 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
       await expect(erro(page)).toHaveCount(0);
 
       // A régua: o download do computador, com a mesma falha.
+      await page.goto('about:blank');
+      soltarLeitura();
       await page.goto('/admin/viagens/praia/reservas');
       await abrirReserva(page, 'voo');
       const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
@@ -553,6 +565,7 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
     page,
   }) => {
     const { m, ids, botao } = await comAnexos(page, { 'um.pdf': pdf() });
+    const soltarLeitura = semCopiaAinda(m);
     const ana = m.eu!;
     m.eu = null;
     await botao('um.pdf').click();
@@ -563,6 +576,8 @@ test.describe('C23: falhas ao buscar o arquivo', () => {
     expect(texto.length).toBeGreaterThan(5);
 
     m.entrarComo(ana);
+    await page.goto('about:blank');
+    soltarLeitura();
     await page.goto('/admin/viagens/praia/reservas');
     await abrirReserva(page, 'voo');
     await expect(page.getByTestId(`baixar-${ids['um.pdf']}`)).toBeVisible();
@@ -651,8 +666,9 @@ test('Esclarecimento 3: no computador (/admin) não há Abrir nem visor; o anexo
   const baixar = page.getByTestId(`baixar-${ids['um.pdf']}`);
   await expect(baixar).toBeVisible();
   await expect(page.locator('[data-testid^="abrir-anexo-"]')).toHaveCount(0);
+  const antes = m.contarEnviados(BAIXAR);
   const [d] = await Promise.all([page.waitForEvent('download'), baixar.click()]);
   expect(d.suggestedFilename()).toBe('um.pdf');
   await expect(visor(page)).toHaveCount(0);
-  expect(await m.contarEnviadosDepois(BAIXAR)).toBe(1);
+  expect(await m.contarEnviadosDepois(BAIXAR), 'um download, o do toque').toBe(antes + 1);
 });

@@ -5,6 +5,7 @@ import type { Alcance } from '../shared/checklist';
 import type { Cidade, DadosDaCapa, Enquadramento, TemaDaCapa } from '../shared/capa';
 import { ErroConta } from './conta';
 import { comPrazo, ESPERA_DA_LEITURA_MS, ESPERA_DO_TRECHO_MS, ESPERA_SEM_PROGRESSO_MS, PrazoVencido } from './prazo';
+import { comecarLeitura } from './rede';
 import type { Acerto, Gasto, GastoTirado, Moeda, Taxas, VersaoDoGasto } from '../shared/gasto';
 import type { TipoLugar } from '../shared/ponto-osm';
 import type { TipoArquivo, TipoReserva } from '../shared/reserva';
@@ -259,6 +260,7 @@ async function pedir<T>(
 ): Promise<T> {
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
+  const leu = metodo === 'GET' ? comecarLeitura() : () => {};
   const cabecalhos: Record<string, string> = {};
   // O navegador põe o do formulário, com a divisa das partes.
   const formulario = corpo instanceof FormData;
@@ -281,6 +283,7 @@ async function pedir<T>(
   try {
     lido = await (limiteMs === undefined ? enviar() : comPrazo(limiteMs, enviar));
   } catch (e) {
+    leu(false);
     // Falha de rede ou limite vencido, antes da resposta ou no meio do corpo.
     if (leitura) throw erroSemCorpo(veio.resposta, ouvinte);
     // Uma escrita pode ter sido gravada, a não ser que o status já diga que não.
@@ -288,11 +291,14 @@ async function pedir<T>(
     throw erroDaEscrita(veio.resposta.status, {}, ouvinte);
   }
   const { resposta, texto } = lido;
+  leu(resposta.status < 500 && resposta.status !== 429);
   if (!resposta.ok) throw (leitura ? erroDoStatus : erroDaEscrita)(resposta.status, lerCorpoErro(texto), ouvinte);
   if (resposta.status === 204) return undefined as T;
   try {
     return JSON.parse(texto) as T;
   } catch {
+    // A página de entrada de um Wi-Fi no lugar da resposta.
+    leu(false);
     throw leitura ? new ErroApi(textos.erros.generico, resposta.status) : new ErroRespostaPerdida();
   }
 }
@@ -731,8 +737,15 @@ export const buscarVoo = (conta: string, numero: string, data: string) =>
  * `anexo_indisponivel` chega como ErroApi com esse código: a tela escolhe o texto pelo número de tentativas.
  * Cancelado por `sinal`, o pedido para e rejeita com o motivo do cancelamento, e não com um ErroApi.
  */
-export const baixarAnexo = (conta: string, id: string, reservaId: string, anexoId: string, sinal?: AbortSignal) =>
-  baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal });
+export const baixarAnexo = (
+  conta: string,
+  id: string,
+  reservaId: string,
+  anexoId: string,
+  sinal?: AbortSignal,
+  prioridade?: RequestPriority,
+) =>
+  baixar(conta, rotaAnexo(id, reservaId, anexoId), ESPERA_SEM_PROGRESSO_MS, { porProgresso: true, sinal, prioridade });
 
 /** O corpo aos pedaços, avisando a cada um. O tipo é o mesmo de `resposta.blob()`. */
 export async function lerComProgresso(resposta: Response, aoReceber: () => void): Promise<Blob> {
@@ -752,11 +765,16 @@ async function baixar(
   conta: string,
   caminho: string,
   limiteMs: number,
-  { porProgresso = false, sinal }: { porProgresso?: boolean; sinal?: AbortSignal } = {},
+  {
+    porProgresso = false,
+    sinal,
+    prioridade,
+  }: { porProgresso?: boolean; sinal?: AbortSignal; prioridade?: RequestPriority } = {},
 ): Promise<Blob> {
   sinal?.throwIfAborted();
   if (navigator.onLine === false) throw new ErroSemConexao();
   const ouvinte = sessaoNaTela;
+  const leu = comecarLeitura();
   const veio: { resposta?: Response } = {};
   const receber = async (signal: AbortSignal, renovar: () => void) => {
     const resposta = await fetch(caminho, {
@@ -764,6 +782,7 @@ async function baixar(
       cache: 'no-store',
       headers: { 'x-conta': conta },
       signal,
+      priority: prioridade,
     });
     veio.resposta = resposta;
     if (porProgresso) renovar();
@@ -773,8 +792,11 @@ async function baixar(
   let lido: Awaited<ReturnType<typeof receber>>;
   try {
     lido = await comPrazo(limiteMs, receber, sinal);
+    // Com resposta, mesmo de erro, há internet: um arquivo pode faltar só no servidor.
+    leu(true);
   } catch {
     sinal?.throwIfAborted();
+    leu(false);
     // A rede caiu ou travou, antes da resposta ou no meio do arquivo.
     throw erroSemCorpo(veio.resposta, ouvinte);
   }
