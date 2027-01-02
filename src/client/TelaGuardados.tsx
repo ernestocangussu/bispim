@@ -99,6 +99,7 @@ function Resumo({ dados, baixando, semEspaco }: { dados: Dados; baixando: boolea
   if (faltam > 0) {
     if (semEspaco) frases.push(t.semEspaco);
     frases.push(t.noIphone(arquivos, r.total), t.faltam(faltam));
+    if (!leitor && reservas.some((v) => v.anexos.some((a) => a.tipo === 'pdf'))) frases.push(t.semLeitor);
     if (baixando) frases.push(t.baixando);
   } else if (dados.viagens.some((v) => v.reservas === null)) frases.push(t.naoLidas);
   else if (r.total === 0) frases.push(t.nenhum);

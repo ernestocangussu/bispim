@@ -110,7 +110,8 @@ test.describe('C11: Sair', () => {
     ['429', 429],
     ['o pedido não chega ao servidor', 'cai'],
   ] as const)
-    test(`C11: Sair falha (${nome}) e a sessão continua: tudo volta, sem baixar de novo`, async ({
+    // Desde o PR 3a (C25), sem resposta o app não sabe se a saída valeu: volta sozinho em até 45 s. Recusada, volta na hora.
+    test(`C11 e C25: Sair falha (${nome}) e a sessão continua: tudo volta ${falha === 'cai' ? 'sozinho, em até 45 s' : 'na hora'}, sem baixar de novo`, async ({
       context,
       baseURL,
     }) => {
@@ -119,12 +120,16 @@ test.describe('C11: Sair', () => {
         const antes = await conteudo(x.parada);
         const de = x.c.pedidos.length;
         x.c.rede([SAIR, falha]);
+        const toque = Date.now();
         await tocarEmSair(page);
         await expect.poll(() => x.c.contar(SAIR)).toBe(1);
         await expect(page.getByTestId('erro')).toBeVisible();
         await expect(page.getByTestId('status')).toHaveText('Conectado como Ana Exemplo');
         await expect
-          .poll(async () => (await banco(x.parada)).dono, 'sem a marca de saída')
+          .poll(async () => (await banco(x.parada)).dono, {
+            message: 'sem a marca de saída',
+            timeout: falha === 'cai' ? 45_000 - (Date.now() - toque) : 5_000,
+          })
           .toMatchObject({
             conta: 'ana',
             saida: null,

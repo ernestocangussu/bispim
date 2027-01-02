@@ -212,7 +212,7 @@ test.describe('K5: faltou uma parte da página', () => {
   });
 
   for (const volta of [false, true])
-    test(`K5: o decodificador falha por erro já na primeira página: ela abre sem aviso; na página 2, ${volta ? 'com ele de volta, a imagem aparece, sem aviso' : 'se ele continua faltando, o desenho fica, com o aviso'}`, async ({
+    test(`K5: o decodificador falha por erro já na primeira página: ela abre com o aviso (F20, C30); na página 2, ${volta ? 'com ele de volta, a imagem aparece, sem aviso' : 'se ele continua faltando, o desenho fica, com o aviso'}`, async ({
       page,
     }) => {
       const { abrir } = await abrirPdf(page, pdfDe(['molde'], ['molde'], []));
@@ -228,15 +228,15 @@ test.describe('K5: faltou uma parte da página', () => {
       pareceCom((await paginaDesenhada(page, 1)).pe, BRANCO, 'montagem: a imagem da página 1 faltou');
       await ver(page, 2);
       pareceCom((await paginaDesenhada(page, 2)).pe, volta ? AZUL : BRANCO, 'página 2');
-      if (!volta) await expect(incompletas(page)).toHaveText([INCOMPLETA]);
+      await expect(incompletas(page)).toHaveText(volta ? [INCOMPLETA] : [INCOMPLETA, INCOMPLETA]);
       await ver(page, 3);
       await paginaDesenhada(page, 3);
       await page.waitForTimeout(500); // tempo de um aviso aparecer
-      expect(await paginasIncompletas(page)).toEqual(volta ? [] : [2]);
+      expect(await paginasIncompletas(page)).toEqual(volta ? [1] : [1, 2]);
       await expect(semImagem(page)).toHaveCount(0);
     });
 
-  test('K5: na primeira página, o erro de uma imagem é como antes: o PDF abre, sem nenhum dos dois avisos', async ({
+  test('K5: na primeira página, o erro de uma imagem não impede de abrir: o PDF abre, com o aviso só nela (F20, C30)', async ({
     page,
   }) => {
     // Presa na primeira página: "Sem conexão", em i14-leituras.spec.ts (L12).
@@ -245,7 +245,8 @@ test.describe('K5: faltou uma parte da página', () => {
     await abrir();
     await ver(page, 2);
     await paginaDesenhada(page, 2);
-    await expect(incompletas(page)).toHaveCount(0);
+    await expect(incompletas(page)).toHaveText([INCOMPLETA]);
+    expect(await paginasIncompletas(page)).toEqual([1]);
     await expect(semImagem(page)).toHaveCount(0);
   });
 });

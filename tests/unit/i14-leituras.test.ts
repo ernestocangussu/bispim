@@ -272,7 +272,6 @@ describe('L5: nenhuma gravação ganha prazo novo', () => {
     ['excluir lugar', () => api.excluirLugar!('ana', 'v1', 'l1', 1)],
     ['gravar ordem', () => api.gravarOrdem!('ana', 'v1', '2027-06-15', ['a'], 1)],
     ['tirar capa', () => api.tirarCapa!('ana', 'v1', 1)],
-    ['sair', () => conta.sair!()],
     ['gerar código', () => recuperacao.gerarCodigo!('ana')],
   ];
 
@@ -286,6 +285,27 @@ describe('L5: nenhuma gravação ganha prazo novo', () => {
     expect(pedidos[0]!.sinal?.aborted ?? false, nome).toBe(false);
     await passar(2 * S);
     expect(r.estado, `${nome}: ${String(r.valor)}`).toBe('certo');
+  });
+
+  // F20, PR 3a: Sair passou a ter limite de 20 s; vencido, vale como resposta perdida.
+  it('L5: sair: a resposta aos 19 s vale; sem ela, aos 20 s o pedido é interrompido, sem dar para saber se a saída valeu', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    servidor(inteira(19 * S));
+    const certo = seguir(conta.sair!());
+    await passar(19 * S + 100);
+    expect(pedidos.map((p) => p.chave)).toEqual(['POST /api/auth/sign-out']);
+    expect(certo.estado, String(certo.valor)).toBe('certo');
+
+    servidor({});
+    const r = seguir(conta.sair!());
+    await passar(20 * S - 100);
+    expect(r.estado, 'antes do limite').toBe('pendente');
+    expect(pedidos[1]!.sinal?.aborted ?? false).toBe(false);
+    await passar(200);
+    semConexao(r, 'sair');
+    expect(r.valor).toBeInstanceOf(conta.ErroSemResposta as unknown as new () => Error);
+    expect(pedidos[1]!.sinal?.aborted, 'o pedido é interrompido').toBe(true);
+    expect(pedidos, 'não insiste').toHaveLength(2);
   });
 
   it.each([

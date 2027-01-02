@@ -6,6 +6,40 @@ import type { AnexoReserva, Reserva, ResumoViagem } from './api';
 
 const DIA_MS = 86_400_000;
 
+/** A última vez que alguém saiu ou entrou neste aparelho. */
+export interface Fronteira {
+  /** Quando (ms, pelo relógio do aparelho). */
+  em: number;
+  /** A pessoa tocou em Sair, e não se sabe se valeu: o servidor ainda pode encerrar a sessão. */
+  saindo: boolean;
+}
+
+/** O que o servidor respondeu: de quem é a sessão, ou as listas a guardar. */
+export type TipoDeResposta = 'mesma-conta' | 'outra-conta' | 'sem-sessao' | 'listas';
+
+/** Com um Sair sem resposta, por quanto tempo "a sessão continua" ainda pode deixar de ser verdade. */
+const CARENCIA_MS = 30_000;
+
+/** O instante depois do qual uma resposta precisa ter sido pedida. Só quem diz que a sessão continua espera a carência. */
+export function valeDepoisDe(fronteira: Fronteira | null, tipo: TipoDeResposta): number {
+  if (!fronteira) return -Infinity;
+  const espera = fronteira.saindo && (tipo === 'mesma-conta' || tipo === 'listas');
+  return fronteira.em + (espera ? CARENCIA_MS : 0);
+}
+
+/**
+ * Uma resposta pedida em `pedidaEm` ainda diz a verdade em `agora`? Só se foi pedida depois da última saída ou entrada.
+ * `pedidaEm` null: não se sabe quando; no futuro: o relógio andou para trás no meio. Nos dois casos, não vale.
+ */
+export function respostaVale(
+  pedidaEm: number | null,
+  fronteira: Fronteira | null,
+  tipo: TipoDeResposta,
+  agora: number,
+): boolean {
+  return pedidaEm !== null && pedidaEm <= agora && pedidaEm > valeDepoisDe(fronteira, tipo);
+}
+
 type ComDatas = Pick<ResumoViagem, 'id' | 'dataInicio' | 'dataFim'>;
 
 /**

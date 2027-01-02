@@ -5,6 +5,7 @@ import { CodigoNaTela, RecuperadaEm, type CodigoDaConta } from './CodigoDaConta'
 import type { Usuario } from './conta';
 import { ChaveGuardar } from './TelaGuardados';
 import { MeuNome } from './MeuNome';
+import { anotarEntrada } from './guardar-anexos';
 import { gerarCodigo } from './recuperacao';
 import { Avatar, Botao, Link, useLargo } from './ui';
 
@@ -32,7 +33,7 @@ export function SuaConta(props: Props) {
 
   function gerar() {
     void executar(async () => {
-      setGerado(await gerarCodigo(usuario.id));
+      setGerado(await gerarCodigo(usuario.id, anotarEntrada));
       codigo.marcarGerado();
     });
   }

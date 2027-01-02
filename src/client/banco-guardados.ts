@@ -2,7 +2,16 @@
 // de fora dentro dela: o navegador a encerra sozinho, e o Safari é o mais rápido nisso. A conexão abre e fecha a cada vez:
 // o iPhone derruba a que fica aberta com o app em segundo plano.
 import type { AnexoReserva, Reserva, ResumoViagem } from './api';
-import { planejar, reduzir, viagensAGuardar, type ViagemGuardada } from './guardados';
+import {
+  planejar,
+  reduzir,
+  respostaVale,
+  valeDepoisDe,
+  viagensAGuardar,
+  type Fronteira,
+  type TipoDeResposta,
+  type ViagemGuardada,
+} from './guardados';
 
 const BANCO = 'bispim-guardados';
 const LOJAS = ['dono', 'viagens', 'anexos'] as const;
@@ -21,6 +30,9 @@ export interface Dono {
   saida: string | null;
 }
 const DUVIDA = 'duvida';
+
+/** Na loja `dono`, com esta chave: a última saída ou entrada. Existe com o banco vazio, e nada a apaga. */
+const FRONTEIRA = 'fronteira';
 
 /** Na loja `dono`, com esta chave, só se a pessoa desligou "Guardar neste iPhone". Vale para o aparelho. */
 const DESLIGADO = 'desligado';
@@ -145,6 +157,24 @@ async function transacao<T>(
 const lerDono = ({ dono, ler }: Lojas, seguir: (d: Dono | null) => void) =>
   ler(dono.get('dono') as IDBRequest<Dono | undefined>, (d) => seguir(d ?? null));
 
+/** Só para gravar. Uma `fronteira` no futuro é de antes de o relógio andar para trás: passa a ser a hora de agora. */
+const lerFronteira = ({ dono, ler }: Lojas, seguir: (f: Fronteira | null) => void) =>
+  ler(dono.get(FRONTEIRA) as IDBRequest<Fronteira | undefined>, (f) => {
+    const agora = Date.now();
+    if (!f || f.em <= agora) return seguir(f ?? null);
+    const nova: Fronteira = { ...f, em: agora };
+    dono.put(nova, FRONTEIRA);
+    seguir(nova);
+  });
+
+const gravarFronteira = ({ dono }: Lojas, f: Fronteira) => void dono.put(f, FRONTEIRA);
+
+/** null: a resposta valeu. Senão, não mexeu em nada, e este é o instante depois do qual outra precisa ser pedida. */
+export type Recusa = number | null;
+
+const recusar = (pedidaEm: number, f: Fronteira | null, tipo: TipoDeResposta): Recusa =>
+  respostaVale(pedidaEm, f, tipo, Date.now()) ? null : valeDepoisDe(f, tipo);
+
 /** Apaga as reservas, os anexos e de quem eles eram. */
 function esvaziar({ dono, viagens, anexos }: Lojas) {
   viagens.clear();
@@ -199,19 +229,26 @@ export interface Leitura {
   viagens: ResumoViagem[] | null;
   /** As reservas lidas, por viagem. Numa viagem que não está aqui, a leitura falhou: as dela ficam como estavam. */
   lidas: ReadonlyMap<string, Reserva[]>;
+  /** Quando a primeira das listas foi pedida. */
+  pedidaEm: number;
   agora: number;
 }
 
+/** `recusada`: as listas foram pedidas cedo demais (ver `Recusa`), e nada foi gravado. */
+export type Gravacao = { falta: Falta[] } | { recusada: number };
+
 /**
  * Grava as listas que acabaram de chegar e apaga o que elas já não têm, tudo junto. Devolve o que falta baixar; null se a
- * leitura já não vale.
+ * conta guardada já é outra, ou se a chave foi desligada.
  */
-export const gravarLeitura = ({ conta, nome, visto, viagens: novas, lidas, agora }: Leitura) =>
-  transacao<Falta[] | null>(
+export const gravarLeitura = ({ conta, nome, visto, viagens: novas, lidas, pedidaEm, agora }: Leitura) =>
+  transacao<Gravacao | null>(
     'readwrite',
     null,
     (l, devolver) => {
-      lerDono(l, (dono) => {
+      const gravar = (fronteira: Fronteira | null) => (dono: Dono | null) => {
+        const recusada = recusar(pedidaEm, fronteira, 'listas');
+        if (recusada !== null) return devolver({ recusada });
         if ((dono?.conta ?? null) !== (visto?.conta ?? null) || (dono?.saida ?? null) !== (visto?.saida ?? null))
           return;
         const daConta = dono?.conta === conta;
@@ -244,6 +281,7 @@ export const gravarLeitura = ({ conta, nome, visto, viagens: novas, lidas, agora
               for (const id of plano.apagar) l.anexos.delete(id);
               // O servidor respondeu a esta conta depois da marca de saída: a sessão continua.
               l.dono.put({ conta, nome, saida: null } satisfies Dono, 'dono');
+              if (fronteira?.saindo) gravarFronteira(l, { ...fronteira, saindo: false });
               const onde = new Map(
                 ficam.flatMap((v) =>
                   (v.reservas ?? []).flatMap((r) =>
@@ -251,11 +289,12 @@ export const gravarLeitura = ({ conta, nome, visto, viagens: novas, lidas, agora
                   ),
                 ),
               );
-              devolver(plano.baixar.map((a) => ({ ...a, ...onde.get(a.id)! })));
+              devolver({ falta: plano.baixar.map((a) => ({ ...a, ...onde.get(a.id)! })) });
             }),
           );
         });
-      });
+      };
+      lerFronteira(l, (f) => lerDono(l, gravar(f)));
     },
     true,
   );
@@ -287,23 +326,86 @@ export const apagarVencidas = (hoje: string) =>
     });
   });
 
-/** Põe ou tira (null) a marca que esconde tudo. */
-export const marcar = (saida: string | null) =>
-  transacao('readwrite', undefined, (l) => {
-    lerDono(l, (dono) => {
-      if (dono) l.dono.put({ ...dono, saida } satisfies Dono, 'dono');
+/**
+ * A pessoa tocou em Sair em `em`: esconde tudo com a marca `saida` e anota a saída, mesmo com o banco vazio. Se outra aba
+ * anotou algo mais novo, é ela que vale. Devolve se um Sair anterior, sem resposta, ainda pode encerrar a sessão.
+ */
+export const marcarSaida = (saida: string, em: number) =>
+  transacao(
+    'readwrite',
+    false,
+    (l, devolver) => {
+      lerFronteira(l, (f) => {
+        if (f && f.em > em) return;
+        devolver(!!f?.saindo && em <= valeDepoisDe(f, 'mesma-conta'));
+        gravarFronteira(l, { em, saindo: true });
+        lerDono(l, (dono) => {
+          if (dono) l.dono.put({ ...dono, saida } satisfies Dono, 'dono');
+        });
+      });
+    },
+    true,
+  );
+
+/** O servidor recusou a saída de `em`. Com `mostrar`, a marca dela também sai. Devolve false se outra aba agiu depois. */
+export const recusarSaida = (saida: string, em: number, mostrar: boolean) =>
+  transacao('readwrite', true, (l, devolver) => {
+    lerFronteira(l, (f) => {
+      if (f && f.em !== em) return devolver(false);
+      if (f) gravarFronteira(l, { em, saindo: false });
+      if (!mostrar) return;
+      lerDono(l, (dono) => {
+        if (dono?.saida === saida) l.dono.put({ ...dono, saida: null } satisfies Dono, 'dono');
+      });
     });
   });
+
+/**
+ * A saída pedida em `em` valeu: apaga tudo e anota o fim dela. Se alguém entrou noutra aba depois do pedido, só sai o que
+ * esta saída escondeu, e o que já é de quem entrou fica.
+ */
+export const apagarNaSaida = (saida: string, em: number) =>
+  transacao(
+    'readwrite',
+    undefined,
+    (l) => {
+      lerFronteira(l, (f) =>
+        lerDono(l, (dono) => {
+          if (f && f.em > em && !f.saindo) {
+            if (dono?.saida === saida) esvaziar(l);
+            return;
+          }
+          esvaziar(l);
+          gravarFronteira(l, { em: Date.now(), saindo: false });
+        }),
+      );
+    },
+    true,
+  );
+
+/** O servidor aceitou uma entrada em `em`. Uma gravação atrasada não troca a anotação de outra aba, mais nova. */
+function anotarEntrada(l: Lojas, em: number) {
+  lerFronteira(l, (f) => {
+    if (!f || f.em <= em) gravarFronteira(l, { em, saindo: false });
+  });
+}
+
+/** O servidor aceitou uma entrada da conta que já está na tela: nada se esconde. */
+export const gravarEntrada = (em: number) => transacao('readwrite', undefined, (l) => anotarEntrada(l, em), true);
 
 /** Alguém entrou, e não se sabe quem. A marca de quem tocou em Sair fica: sem sessão, ela apaga tudo, e a dúvida não. */
-export const marcarDuvida = () =>
-  transacao('readwrite', undefined, (l) => {
-    lerDono(l, (dono) => {
-      if (dono?.saida === null) l.dono.put({ ...dono, saida: DUVIDA } satisfies Dono, 'dono');
-    });
-  });
-
-export const apagarTudo = () => transacao('readwrite', undefined, esvaziar);
+export const marcarDuvida = (em: number) =>
+  transacao(
+    'readwrite',
+    undefined,
+    (l) => {
+      anotarEntrada(l, em);
+      lerDono(l, (dono) => {
+        if (dono?.saida === null) l.dono.put({ ...dono, saida: DUVIDA } satisfies Dono, 'dono');
+      });
+    },
+    true,
+  );
 
 /** A conta trocou de nome. Não diz nada sobre a sessão: a marca fica, e o que é de outra conta também. */
 export const renomear = (conta: string, nome: string) =>
@@ -314,23 +416,36 @@ export const renomear = (conta: string, nome: string) =>
   });
 
 /** A sessão é desta conta: o que é de outra sai, e a marca também. */
-export const reconhecer = (conta: string, nome: string) =>
-  transacao('readwrite', undefined, (l) => {
-    lerDono(l, (dono) => {
-      if (!dono) return;
-      if (dono.conta !== conta) esvaziar(l);
-      else if (dono.saida !== null || dono.nome !== nome)
-        l.dono.put({ conta, nome, saida: null } satisfies Dono, 'dono');
-    });
+export const reconhecer = (conta: string, nome: string, pedidaEm: number) =>
+  transacao<Recusa>('readwrite', null, (l, devolver) => {
+    lerFronteira(l, (f) =>
+      lerDono(l, (dono) => {
+        const deOutra = dono !== null && dono.conta !== conta;
+        const recusa = recusar(pedidaEm, f, deOutra ? 'outra-conta' : 'mesma-conta');
+        if (recusa !== null) return devolver(recusa);
+        if (f?.saindo) gravarFronteira(l, { ...f, saindo: false });
+        if (deOutra) esvaziar(l);
+        else if (dono && (dono.saida !== null || dono.nome !== nome))
+          l.dono.put({ conta, nome, saida: null } satisfies Dono, 'dono');
+      }),
+    );
   });
 
 /** Não há sessão: se a pessoa tinha tocado em Sair, tudo sai. Sem isso, a sessão só venceu, e tudo fica. */
-export const reconhecerSemSessao = (saiu: boolean) =>
-  transacao('readwrite', undefined, (l) => {
-    lerDono(l, (dono) => {
-      if (saiu || (dono && dono.saida !== null && dono.saida !== DUVIDA)) esvaziar(l);
-      else if (dono?.saida === DUVIDA) l.dono.put({ ...dono, saida: null } satisfies Dono, 'dono');
-    });
+export const reconhecerSemSessao = (saiu: boolean, pedidaEm: number) =>
+  transacao<Recusa>('readwrite', null, (l, devolver) => {
+    lerFronteira(l, (f) =>
+      lerDono(l, (dono) => {
+        const recusa = recusar(pedidaEm, f, 'sem-sessao');
+        if (recusa !== null) return devolver(recusa);
+        const saida = dono?.saida ?? null;
+        if (saiu || f?.saindo || (saida !== null && saida !== DUVIDA)) {
+          esvaziar(l);
+          // É aqui que a saída termina: uma lista pedida antes de ela valer ainda pode estar a caminho.
+          gravarFronteira(l, { em: Date.now(), saindo: false });
+        } else if (dono && saida === DUVIDA) l.dono.put({ ...dono, saida: null } satisfies Dono, 'dono');
+      }),
+    );
   });
 
 /** "Guardar neste iPhone". Desligar apaga tudo junto. */

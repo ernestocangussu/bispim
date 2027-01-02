@@ -21,8 +21,8 @@ export interface MedidaDaPagina {
 export interface PaginaDesenhada {
   canvas: HTMLCanvasElement;
   /**
-   * Faltou uma imagem ou fonte que não chegou; o resto está desenhado. Só da segunda página em diante. A resposta vem
-   * depois do desenho, e nunca rejeita: sem conseguir conferir, é `true`.
+   * Faltou uma imagem ou fonte que não chegou; o resto está desenhado. A resposta vem depois do desenho, e nunca rejeita:
+   * sem conseguir conferir, é `true`.
    */
   incompleta: Promise<boolean>;
 }
@@ -31,7 +31,7 @@ export interface DocumentoPdf {
   /** Uma por página, na ordem. */
   medidas: MedidaDaPagina[];
   /** A primeira página, desenhada ao abrir. Só na primeira vez; depois, null. */
-  tomarPrimeira: () => HTMLCanvasElement | null;
+  tomarPrimeira: () => PaginaDesenhada | null;
   /**
    * Desenha a página `n` (a partir de 1). Cancelado, rejeita. Da segunda em diante, rejeita também se passar 20 s sem
    * avançar, fora a espera por uma peça, que tem o limite dela: sem a peça, a página sai incompleta.
@@ -195,7 +195,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   const pdfjs = await carregarLeitor();
   sinal.throwIfAborted();
   const porta = await iniciarWorker(sinal);
-  let primeira: HTMLCanvasElement | null = null;
+  let primeira: PaginaDesenhada | null = null;
   const fim = new AbortController();
   let faltouNaLeitura = false;
   // Antes de o pdf.js ouvir o worker: ouvindo depois, a leitura que falhou terminaria antes de o motivo ser visto.
@@ -231,7 +231,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
     ler(new Uint8Array(await conteudo.arrayBuffer()), opcoes).promise;
 
   function fechar() {
-    if (primeira) soltarCanvas(primeira);
+    if (primeira) soltarCanvas(primeira.canvas);
     primeira = null;
     fim.abort();
     // O pdf.js encerra o documento conversando com o worker. Um arquivo que o prende não segura a memória.
@@ -257,6 +257,8 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
   // onde não teriam limite de tempo.
   let faltouPeca = false;
   let faltouFonte = false;
+  /** As letras da primeira página ficam prontas ao abrir: a que faltou depois é de outra. */
+  let faltouFonteNaPrimeira = false;
   /** As páginas sendo desenhadas. O limite delas fica parado enquanto uma peça é buscada, e recomeça quando ela termina. */
   const desenhando = new Set<() => void>();
   /** As que já vieram, para não buscar de novo. */
@@ -363,8 +365,14 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
 
   async function conferir(pagina: Pdfjs.PDFPageProxy, n: number): Promise<boolean> {
     try {
-      if (n === 1 || !faltouPeca) return false;
-      const ver = () => ficouIncompleta(pagina, faltouFonte, semDecodificadores !== null);
+      if (!abrindo.signal.aborted) {
+        // Ao abrir, só a primeira página é desenhada: a peça que faltou é dela. Ler a página de novo pediria o decodificador.
+        faltouFonteNaPrimeira = faltouFonte;
+        return faltouPeca;
+      }
+      if (!faltouPeca) return false;
+      const semFonte = n === 1 ? faltouFonteNaPrimeira : faltouFonte;
+      const ver = () => ficouIncompleta(pagina, semFonte, semDecodificadores !== null);
       if (await comPrazo(ESPERA_SEM_PROGRESSO_MS, ver, fim.signal)) return true;
       return semDecodificadores !== null && (await faltouMolde(n));
     } catch {
@@ -428,7 +436,7 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
         () => pecasAChegar > 0,
       );
 
-    primeira = (await Promise.race([desenhar(1, larguraCss, sinal), interrompido])).canvas;
+    primeira = await Promise.race([desenhar(1, larguraCss, sinal), interrompido]);
     // Todas antes de mostrar: cada página já nasce com o seu lugar, e a rolagem não pula.
     const lidas = await Promise.race([
       Promise.all(
@@ -454,9 +462,9 @@ export async function abrirPdf(conteudo: Blob, larguraCss: number, sinal: AbortS
     return {
       medidas: lidas.map((m) => m ?? padrao),
       tomarPrimeira: () => {
-        const canvas = primeira;
+        const pagina = primeira;
         primeira = null;
-        return canvas;
+        return pagina;
       },
       desenhar: (n, largura, s) => (n === 1 ? desenhar(n, largura, s) : desenharComLimite(n, largura, s)),
       fechar,

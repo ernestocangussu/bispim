@@ -175,19 +175,27 @@ test('C10: falha de rede, 5xx, página de Wi-Fi e 503 só do anexo não apagam n
   await comCasa(context, baseURL!, async (x) => {
     await (await guardarTudo(x)).close();
     const antes = await conteudo(x.parada);
-    const casos: [string, [RegExp, Rede][]][] = [
-      ['a rede cai', [[/./, 'cai']]],
-      ['500 em toda a API', [[API, 500]]],
-      ['503 nas viagens', [[VIAGENS, 503]]],
-      ['500 nas reservas', [[RESERVAS, 500]]],
-      ['a lista de viagens cai no meio', [[VIAGENS, 'meio']]],
-      ['as reservas caem no meio', [[RESERVAS, 'meio']]],
-      ['página de Wi-Fi no lugar da API', [[API, 'portal']]],
+    // P706: o último item é o pedido que falha na leitura de fundo, a que poderia apagar; a da tela faz um pedido igual antes
+    // dela. Sem a conta (null), não há leitura de fundo.
+    const casos: [string, [RegExp, Rede][], RegExp | null][] = [
+      ['a rede cai', [[/./, 'cai']], null],
+      ['500 em toda a API', [[API, 500]], null],
+      ['503 nas viagens', [[VIAGENS, 503]], VIAGENS],
+      ['500 nas reservas', [[RESERVAS, 500]], RESERVAS],
+      ['a lista de viagens cai no meio', [[VIAGENS, 'meio']], VIAGENS],
+      ['as reservas caem no meio', [[RESERVAS, 'meio']], RESERVAS],
+      ['página de Wi-Fi no lugar da API', [[API, 'portal']], null],
     ];
-    for (const [nome, regras] of casos) {
+    for (const [nome, regras, fundo] of casos) {
       x.c.rede(...regras);
+      const de = x.c.pedidos.length;
       const page = await abrirApp(x);
-      await passou(4500);
+      if (fundo) {
+        await expect
+          .poll(() => x.c.contar(fundo, de), { message: `${nome}: a leitura de fundo saiu`, timeout: 15_000 })
+          .toBeGreaterThan(1);
+        await passou(1000);
+      } else await passou(4500);
       expect(await conteudo(x.parada), nome).toEqual(antes);
       await page.close();
     }
@@ -544,15 +552,32 @@ test.describe('O leitor de PDF (P669 a P671)', () => {
   }) => {
     soNoIphone();
     await comCasa(context, baseURL!, async (x) => {
+      // P705: os anexos ficam guardados antes, sem o leitor. Os pedidos presos dele ocupam todas as conexões do navegador com
+      // este servidor, e um download na mesma hora mudaria a contagem.
+      x.c.rede([LEITOR, 'cai']);
+      await (await guardarTudo(x)).close();
       x.c.rede([LEITOR, 'presa']);
+      const de = x.c.pedidos.length;
       const page = await abrirApp(x);
-      await expect.poll(() => x.c.contar(LEITOR), { timeout: 15_000 }).toBeGreaterThan(0);
-      await passou(500);
-      const antes = x.c.contar(LEITOR);
+      await expect.poll(() => x.c.contar(LEITOR, de), { timeout: 15_000 }).toBeGreaterThan(0);
+      // Mede com a contagem parada, e não depois de um tempo fixo.
+      let antes = -1;
+      let desde = Date.now();
+      await expect
+        .poll(
+          () => {
+            const n = x.c.contar(LEITOR, de);
+            if (n !== antes) [antes, desde] = [n, Date.now()];
+            return Date.now() - desde;
+          },
+          { message: 'a contagem parou', intervals: [100], timeout: 15_000 },
+        )
+        .toBeGreaterThan(1500);
       expect(antes, 'um grupo de até 8').toBeLessThanOrEqual(8);
       for (let i = 0; i < 5; i++) await irEVoltar(page, () => page.waitForTimeout(100));
       await passou(4000);
-      expect(x.c.contar(LEITOR), 'nenhum pedido a mais').toBe(antes);
+      expect(x.c.contar(LEITOR, de), 'nenhum pedido a mais').toBe(antes);
+      expect(x.c.contar(ANEXO, de), 'nem de anexo').toBe(0);
       x.c.rede();
       x.c.soltar();
       await leitorInteiro(x.parada);
