@@ -52,7 +52,7 @@ export class Casa {
   /** Regra da rede: a primeira que casa vale; sem nenhuma, boa. */
   regras: [RegExp, Rede][] = [];
   origem = '';
-  private presos: (() => void)[] = [];
+  private presos: { chave: string; seguir: () => void }[] = [];
   private servidor: http.Server;
 
   constructor(private destino: string) {
@@ -74,9 +74,18 @@ export class Casa {
   cortar(): void {
     this.rede([/./, 'cai']);
   }
-  /** Responde tudo o que estava preso, com o estado de agora; o que era `atrasada`, com a resposta já pronta. */
-  soltar(): void {
-    this.presos.splice(0).forEach((f) => f());
+  /**
+   * Responde tudo o que estava preso, com o estado de agora; o que era `atrasada`, com a resposta já pronta. Com `casa`, só os
+   * pedidos que casam: os outros continuam presos.
+   */
+  soltar(casa = /./): void {
+    const saem = this.presos.filter((p) => casa.test(p.chave));
+    this.presos = this.presos.filter((p) => !saem.includes(p));
+    saem.forEach((p) => p.seguir());
+  }
+  /** Quantos pedidos esperam `soltar`. */
+  contarPresos(casa: RegExp): number {
+    return this.presos.filter((p) => casa.test(p.chave)).length;
   }
   contar(casa: RegExp, desde = 0): number {
     return this.pedidos.slice(desde).filter((p) => casa.test(p.chave)).length;
@@ -106,15 +115,16 @@ export class Casa {
       const bytes = r.corpo ?? (r.json === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(r.json)));
       const cab = r.cabecalhos ?? { 'content-type': 'application/json', 'cache-control': 'no-store' };
       if (rede === 'atrasada')
-        return void this.presos.push(
-          () => void res.writeHead(r.status, { ...cab, 'content-length': bytes.length }).end(bytes),
-        );
+        return void this.presos.push({
+          chave,
+          seguir: () => void res.writeHead(r.status, { ...cab, 'content-length': bytes.length }).end(bytes),
+        });
       if (rede === 'curta') return void res.writeHead(r.status, cab).end(bytes.subarray(0, bytes.length / 2));
       res.writeHead(r.status, r.status === 204 ? cab : { ...cab, 'content-length': bytes.length });
       if (rede !== 'meio') return void res.end(bytes);
       res.write(bytes.subarray(0, bytes.length / 2), () => setTimeout(() => req.socket.destroy(), 50));
     };
-    if (rede === 'presa') this.presos.push(seguir);
+    if (rede === 'presa') this.presos.push({ chave, seguir });
     else seguir();
   }
 

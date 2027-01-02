@@ -522,6 +522,94 @@ test.describe('C12: outra conta', () => {
         .toMatchObject({ conta: 'ana', nome: NOVO, saida: null });
     });
   });
+
+  // P709. Nas duas ordens, o servidor encerra a sessão, e o iPhone não fica sabendo.
+  for (const [nome, saida] of [
+    ['a resposta de Sair se perde e a da troca de nome chega em seguida', 'perdida'],
+    ['a resposta da troca de nome chega com a de Sair ainda a caminho, e o app fecha antes dela', 'atrasada'],
+  ] as const)
+    test(`C11 (P709): ${nome}: ao reabrir sem internet, nada da Ana`, async ({ context, baseURL }) => {
+      await comCasa(context, baseURL!, async (x) => {
+        await anotarTrocaDeNome(x);
+        const page = await guardarTudo(x);
+        await trocarNomeSemResposta(x, page);
+        // O resto da rede some: o app não tem como saber se a sessão acabou.
+        x.c.rede([SAIR, saida], [/./, 'cai']);
+        await page.getByTestId('sair').click();
+        await expect.poll(() => x.c.contar(SAIR)).toBe(1);
+        expect(x.m.eu, 'premissa: o servidor encerrou a sessão').toBeNull();
+        const marca = async () => (await banco(x.parada)).dono?.saida ?? null;
+        await expect.poll(marca, 'premissa: a saída está marcada').not.toBeNull();
+        await passou(1500);
+        expect(await trocaLida(page), 'premissa: a resposta do nome continua presa').toBe(0);
+
+        const sairPreso = saida === 'atrasada' ? 1 : 0;
+        x.c.soltar(TROCAR_NOME);
+        await expect.poll(() => trocaLida(page), 'o app, ainda aberto, leu a resposta do nome').toBe(1);
+        await passou(1500);
+        expect(x.c.contarPresos(SAIR), 'premissa: a resposta de Sair não saiu junto').toBe(sairPreso);
+        // Só vai na mensagem de erro: o que a spec promete é o que aparece ao reabrir.
+        const depois = (await marca()) === null ? 'sumiu' : 'continua';
+        await page.close();
+        await nadaSemInternet(x, `reabrir; a marca de saída ${depois} depois da resposta do nome`);
+      });
+    });
+
+  test('C12 (P707): duas abas: a Bia entra na segunda, e a resposta da troca de nome da Ana chega à primeira: os guardados da Bia continuam, com o nome dela, e abrem sem internet', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const daBia = x.m.reserva(x.m.viagemPorId('ilha')!, x.bia, {
+        id: 'barco',
+        tipo: 'evento',
+        titulo: 'Barco da Bia',
+        inicio: { local: '2027-01-12T09:00', fuso: 'America/Sao_Paulo' },
+      });
+      const anexo = x.m.anexo(daBia, x.bia, 'barco.jpg', x.bytes.mapa).id;
+      x.c.quemEntra = () => x.bia;
+      await anotarTrocaDeNome(x);
+      const daAna = await guardarTudo(x);
+      await trocarNomeSemResposta(x, daAna);
+
+      const segunda = await abrirApp(x);
+      await expect(segunda.getByTestId('titulo-viagem')).toBeVisible();
+      await tocarEmSair(segunda);
+      await segunda.getByTestId('entrar').click();
+      await expect(segunda.getByTestId('status')).toHaveText('Conectado como Bia Exemplo');
+      await guardados(x.parada, [anexo]);
+      const estado = async () => {
+        const b = await banco(x.parada);
+        return `${b.dono?.conta}: ${b.dono?.nome}; arquivos: ${Object.keys(b.anexos).join() || 'nenhum'}`;
+      };
+      const certo = `bia: Bia Exemplo; arquivos: ${anexo}`;
+      await expect.poll(estado, 'premissa: tudo da Bia guardado').toBe(certo);
+      await expect(daAna.getByTestId('status'), 'premissa: a primeira aba mostra a Ana').toHaveText(
+        'Conectado como Ana Exemplo',
+      );
+      expect(await trocaLida(daAna), 'premissa: a resposta continua presa').toBe(0);
+
+      const de = x.c.pedidos.length;
+      x.c.soltar();
+      await expect.poll(() => trocaLida(daAna), 'a primeira aba leu a resposta').toBe(1);
+      // Relido por 3 s: os guardados podem sumir e ser baixados de novo em seguida.
+      const estados = new Set<string>();
+      for (const fim = Date.now() + 3000; Date.now() < fim; await passou(50)) estados.add(await estado());
+      // `soft`: as exigências são conferidas, mesmo que a primeira falhe.
+      expect.soft([...estados], 'guardados, desde a resposta').toEqual([certo]);
+      expect.soft(x.c.contar(ANEXO, de), 'nada é baixado de novo').toBe(0);
+
+      await Promise.all([daAna.close(), segunda.close()]);
+      await semInternet(x);
+      const outra = await abrirApp(x);
+      await verGuardados(outra);
+      await expect(outra.getByTestId('tela-guardados'), 'sem internet').toContainText('Bia Exemplo');
+      await outra.getByTestId(`guardado-anexo-${anexo}`).click();
+      const foto = outra.getByTestId('visor-anexo').locator('img');
+      await expect(foto).toBeVisible();
+      expect(await foto.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
