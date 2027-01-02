@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { aumentar } from './f05-largura-apoio';
 import { alturasDosControles, conferirDentroDaTela } from './f14-tela-apoio';
 import { comAnexos, JPG, pagina, paginaDesenhada, pdf, visor, visorAberto } from './f16-anexos-apoio';
@@ -9,7 +9,7 @@ import { botaoCompartilhar, erroAoCompartilhar, responder, simularMenu } from '.
 import { expect, test } from './helpers';
 
 // F20, PR 3b (C33): a barra do anexo aberto, com "Salvar ou compartilhar", em 393 e 440 px (iphone-pro e iphone-pro-max), claro e
-// escuro, letra a 100% e a 125%, com nome de arquivo longo. O que o botão faz: f20-compartilhar.spec.ts.
+// escuro, letra a 100% e a 125%, com nome de arquivo longo; e o lugar dos botões com nome curto. O que o botão faz: f20-compartilhar.spec.ts.
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
 test.beforeEach(({ browserName: _ }, info) => {
@@ -105,3 +105,22 @@ for (const tema of ['light', 'dark'] as const)
       }
     });
   }
+
+test('C33: nome curto: compartilhar fica ao lado do Fechar, no canto direito da barra', async ({ page }) => {
+  await simularMenu(page.context());
+  const { botao } = await comAnexos(page, { 'a.pdf': pdf() });
+  await botao('a.pdf').click();
+  await paginaDesenhada(page, 1);
+  await esperarParada(page);
+  const caixa = async (alvo: Locator) => (await alvo.boundingBox())!;
+  const salvar = await caixa(botaoCompartilhar(page));
+  const sair = await caixa(page.getByTestId('fechar-visor'));
+  const tela = await page.evaluate(() => document.documentElement.clientWidth);
+  const medidas = JSON.stringify({ tela, salvar, sair });
+  expect(tela - (sair.x + sair.width), `Fechar no canto direito: ${medidas}`).toBeLessThanOrEqual(24);
+  const vao = sair.x - (salvar.x + salvar.width);
+  expect(vao, `compartilhar à esquerda do Fechar: ${medidas}`).toBeGreaterThanOrEqual(-1);
+  expect(vao, `compartilhar junto do Fechar: ${medidas}`).toBeLessThanOrEqual(24);
+  const meio = (c: typeof sair) => c.y + c.height / 2;
+  expect(Math.abs(meio(salvar) - meio(sair)), `na mesma linha: ${medidas}`).toBeLessThanOrEqual(2);
+});

@@ -3,6 +3,7 @@ import { BAIXAR, type MundoF03 } from './f03-tela-apoio';
 import { controleDaCsp, vigiarCsp } from './f14-apoio';
 import { ERRO_404, SEM_CONEXAO, SEM_REDE, VIAGENS, type Resp } from './f14-tela-apoio';
 import {
+  abreHeic,
   abrirDetalhe,
   COM_LEITOR,
   comAnexos,
@@ -313,18 +314,7 @@ test.describe('C21: abrir', () => {
 
   test('HEIC: abre, se o navegador souber; se não, a mensagem, e a tela continua utilizável', async ({ page }) => {
     const { botao } = await comAnexos(page, { 'foto.heic': HEIC, 'mapa.png': PNG });
-    const sabe = await page.evaluate(
-      async (bytes) => {
-        const i = new Image();
-        i.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/heic' }));
-        return i.decode().then(
-          () => i.naturalWidth === 64,
-          () => false,
-        );
-      },
-      [...HEIC],
-    );
-    test.info().annotations.push({ type: 'HEIC', description: sabe ? 'o navegador abre' : 'o navegador não abre' });
+    const sabe = await abreHeic(page);
     await botao('foto.heic').click();
     if (sabe) {
       await expect(visor(page).locator('img')).toBeVisible();

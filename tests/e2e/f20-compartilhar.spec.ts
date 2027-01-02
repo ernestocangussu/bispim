@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { sha256 } from './f03-tela-apoio';
-import { comAnexos, detalhe, HEIC, JPG, paginaDesenhada, pdf, visor, visorAberto } from './f16-anexos-apoio';
+import { abreHeic, comAnexos, detalhe, HEIC, JPG, paginaDesenhada, pdf, visor, visorAberto } from './f16-anexos-apoio';
 import { descoberto } from './f16-apoio';
 import { contarPedidosApi, esperarParada } from './f16-navegar';
 import {
@@ -97,12 +97,11 @@ test.describe('no anexo da reserva', () => {
     test(`C22: anexo da reserva, ${internet ? 'com' : 'sem'} internet, PDF e foto: um toque abre o menu com o arquivo, o nome e o tipo do anexo, sem pedir nada à rede`, async ({
       page,
       context,
-      browserName,
     }) => {
-      // HEIC, a foto do próprio iPhone, só abre no motor do Safari.
-      const fotos: [string, string, Buffer][] = [['mapa.jpg', 'image/jpeg', JPG]];
-      if (browserName === 'webkit') fotos.push(['foto.heic', 'image/heic', HEIC]);
       const { erros, abrir } = await montar(page, 'aceita', { ...ARQUIVOS, 'foto.heic': HEIC });
+      // HEIC, a foto do próprio iPhone, entra onde o navegador a abre; onde não abre, a anotação do teste diz.
+      const fotos: [string, string, Buffer][] = [['mapa.jpg', 'image/jpeg', JPG]];
+      if (await abreHeic(page)) fotos.push(['foto.heic', 'image/heic', HEIC]);
       const pedidos = anotarPedidos(page);
       for (const [nome, tipo, bytes] of [[PDF, 'application/pdf', ARQUIVOS[PDF]!] as const, ...fotos]) {
         await abrir(nome);
@@ -130,7 +129,7 @@ test.describe('no anexo da reserva', () => {
     expect(erros).toEqual([]);
   });
 
-  test('C22: outra falha mostra "Não foi possível compartilhar" por cima do anexo; some ao fechar, e o botão continua valendo', async ({
+  test('C22: outra falha mostra "Não foi possível compartilhar" por cima do anexo; some no novo toque e ao fechar, e o botão continua valendo', async ({
     page,
   }) => {
     const { erros, abrir } = await montar(page);
@@ -143,6 +142,7 @@ test.describe('no anexo da reserva', () => {
     await responder(page, 'escolheu');
     await botaoCompartilhar(page).click();
     await menus(page, 2);
+    await expect(erroAoCompartilhar(page), 'some no novo toque, com o anexo aberto').toHaveCount(0);
     await fechar(page);
     await expect(erroAoCompartilhar(page)).toHaveCount(0);
 
