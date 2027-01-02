@@ -23,6 +23,7 @@ import {
   proibidos,
   SAIR,
   semInternet,
+  TROCAR_NOME,
   tudoSemInternet,
   verGuardados,
   VIAGENS,
@@ -231,14 +232,9 @@ test.describe('C11: Sair', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('C12: outra conta', () => {
-  /** Ana com tudo guardado e a sessão encerrada; a entrada está aberta, e a Bia vai entrar. */
-  async function biaVaiEntrar(x: Montagem, caminho = '/'): Promise<Page> {
-    await (await guardarTudo(x)).close();
-    x.m.entrarComo(null);
-    x.c.quemEntra = () => x.bia;
-    // O vigia começa a anotar quando o servidor aceita a entrada: até ali, a tela é a de quem saiu, com os guardados da Ana.
-    await vigiar(x.ctx, DE_ANA);
-    await x.ctx.addInitScript(() => {
+  /** O vigia esquece o que viu até o servidor aceitar a entrada: até ali, a tela ainda é a da conta anterior. */
+  const anotarDesdeAEntrada = (x: Montagem) =>
+    x.ctx.addInitScript(() => {
       const w = window as unknown as { __proibidos: string[] };
       const original = window.fetch;
       window.fetch = async (...a: Parameters<typeof fetch>) => {
@@ -250,6 +246,15 @@ test.describe('C12: outra conta', () => {
         return r;
       };
     });
+
+  /** Ana com tudo guardado e a sessão encerrada; a entrada está aberta, e a Bia vai entrar. */
+  async function biaVaiEntrar(x: Montagem, caminho = '/'): Promise<Page> {
+    await (await guardarTudo(x)).close();
+    x.m.entrarComo(null);
+    x.c.quemEntra = () => x.bia;
+    // O vigia começa a anotar quando o servidor aceita a entrada: até ali, a tela é a de quem saiu, com os guardados da Ana.
+    await vigiar(x.ctx, DE_ANA);
+    await anotarDesdeAEntrada(x);
     const page = await abrirApp(x, caminho);
     await expect(page.getByTestId('abrir-guardados')).toBeVisible();
     expect(await proibidos(page), 'controle: o vigia vê o nome da Ana na entrada').toContain('Ana Exemplo');
@@ -401,6 +406,120 @@ test.describe('C12: outra conta', () => {
       await irEVoltar(aberta, () => passou(200));
       await expect(aberta.locator('body')).not.toContainText(DE_ANA, { timeout: 15_000 });
       await expect(aberta.getByTestId('tela-guardados')).toHaveCount(0);
+    });
+  });
+
+  // P700: a resposta da troca de nome da Ana, atrasada.
+  const NOVO = 'Ana Renomeada';
+
+  /** Anota na página quando o app termina de ler a resposta da troca de nome. Instalar antes de abrir o app. */
+  const anotarTrocaDeNome = (x: Montagem) =>
+    x.ctx.addInitScript(() => {
+      const w = window as unknown as { __trocaLida: number };
+      w.__trocaLida = 0;
+      const original = window.fetch;
+      window.fetch = async (...a: Parameters<typeof fetch>) => {
+        const r = await original(...a);
+        const metodo = a[1]?.method ?? (a[0] instanceof Request ? a[0].method : 'GET');
+        if (metodo.toUpperCase() !== 'PATCH' || new URL(r.url).pathname !== '/api/me' || !r.ok) return r;
+        for (const ler of ['json', 'text'] as const) {
+          const lerDeVerdade = r[ler].bind(r) as () => Promise<unknown>;
+          Object.defineProperty(r, ler, {
+            value: async () => {
+              const corpo = await lerDeVerdade();
+              // Dois quadros: o app já recebeu o corpo e a tela já foi pintada com ele.
+              requestAnimationFrame(() => requestAnimationFrame(() => w.__trocaLida++));
+              return corpo;
+            },
+          });
+        }
+        return r;
+      };
+    });
+  const trocaLida = (page: Page) => page.evaluate(() => (window as unknown as { __trocaLida: number }).__trocaLida);
+
+  /** A Ana troca o nome em "Sua conta"; o servidor aceita, e a resposta fica presa. */
+  async function trocarNomeSemResposta(x: Montagem, page: Page): Promise<void> {
+    await expect(page.getByTestId('status')).toHaveText('Conectado como Ana Exemplo');
+    x.c.rede([TROCAR_NOME, 'atrasada']);
+    await abrirConta(page);
+    await page.getByTestId('editar-meu-nome').click();
+    await page.getByTestId('campo-meu-nome').fill(NOVO);
+    await page.getByTestId('salvar-meu-nome').click();
+    await expect.poll(() => x.c.contar(TROCAR_NOME), 'o pedido chegou').toBe(1);
+    await expect.poll(() => x.ana.nome, 'o servidor aceitou').toBe(NOVO);
+    expect(await trocaLida(page), 'a resposta está presa').toBe(0);
+  }
+
+  test('C12 (P700): a resposta da troca de nome da Ana chega depois de a Bia entrar: o nome da Bia fica, na tela e nos guardados', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      const daBia = x.m.reserva(x.m.viagemPorId('ilha')!, x.bia, {
+        id: 'barco',
+        tipo: 'evento',
+        titulo: 'Barco da Bia',
+        inicio: { local: '2027-01-12T09:00', fuso: 'America/Sao_Paulo' },
+      });
+      const anexo = x.m.anexo(daBia, x.bia, 'barco.pdf', x.bytes.cartao).id;
+      x.c.quemEntra = () => x.bia;
+      await vigiar(x.ctx, new RegExp(`${DE_ANA.source}|${NOVO}`));
+      await anotarDesdeAEntrada(x);
+      await anotarTrocaDeNome(x);
+      const page = await guardarTudo(x);
+      await trocarNomeSemResposta(x, page);
+      expect(await proibidos(page), 'controle: o vigia vê o nome da Ana').toContain('Ana Exemplo');
+
+      await page.getByTestId('sair').click();
+      await page.getByTestId('entrar').click();
+      await expect(page.getByTestId('status')).toHaveText('Conectado como Bia Exemplo');
+      await guardados(x.parada, [anexo]);
+      const dono = async () => {
+        const d = (await banco(x.parada)).dono;
+        return `${d?.conta}: ${d?.nome}`;
+      };
+      await expect.poll(dono).toBe('bia: Bia Exemplo');
+      expect(await proibidos(page), 'antes da resposta').toEqual([]);
+      expect(await trocaLida(page), 'a resposta continua presa').toBe(0);
+
+      x.c.soltar();
+      await expect.poll(() => trocaLida(page), 'o app leu a resposta').toBe(1);
+      // O banco é relido várias vezes: o nome errado pode ser gravado um pouco depois, ou ser corrigido em seguida.
+      const donos = new Set<string>();
+      for (let i = 0; i < 40; i++) {
+        donos.add(await dono());
+        await page.evaluate(() => new Promise((ok) => requestAnimationFrame(ok)));
+      }
+      // `soft`: as três exigências são conferidas, mesmo que a primeira falhe.
+      expect.soft(await proibidos(page), 'na tela, desde a entrada da Bia').toEqual([]);
+      await expect.soft(page.getByTestId('status')).toHaveText('Conectado como Bia Exemplo');
+      expect.soft([...donos], 'dono dos guardados, desde a resposta').toEqual(['bia: Bia Exemplo']);
+
+      await page.close();
+      await semInternet(x);
+      const outra = await abrirApp(x);
+      await verGuardados(outra);
+      await expect(outra.getByTestId('guardado-reserva-barco')).toBeVisible();
+      await expect.soft(outra.getByTestId('tela-guardados'), 'sem internet').toContainText('Bia Exemplo');
+      await expect.soft(outra.locator('body'), 'sem internet').not.toContainText(NOVO);
+    });
+  });
+
+  test('C12 (P700): a resposta da troca de nome chega com a Ana ainda na conta: o nome novo aparece na tela e no dono dos guardados', async ({
+    context,
+    baseURL,
+  }) => {
+    await comCasa(context, baseURL!, async (x) => {
+      await anotarTrocaDeNome(x);
+      const page = await guardarTudo(x);
+      await trocarNomeSemResposta(x, page);
+      x.c.soltar();
+      await expect.poll(() => trocaLida(page), 'o app leu a resposta').toBe(1);
+      await expect(page.getByTestId('status')).toHaveText(`Conectado como ${NOVO}`);
+      await expect
+        .poll(async () => (await banco(x.parada)).dono, 'dono dos guardados')
+        .toMatchObject({ conta: 'ana', nome: NOVO, saida: null });
     });
   });
 });

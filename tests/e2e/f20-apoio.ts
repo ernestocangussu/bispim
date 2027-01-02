@@ -14,9 +14,10 @@ import { expect, test as base } from './helpers';
 
 /**
  * `meio`: a conexão cai depois de metade dos bytes. `curta`: a resposta acaba sem erro, com metade. `perdida`: o servidor
- * aplica e a resposta não chega. `portal`: 200 com uma página, como a de entrada de um Wi-Fi.
+ * aplica e a resposta não chega. `atrasada`: o servidor aplica na hora e a resposta espera `soltar`; em `presa`, o pedido inteiro
+ * espera. `portal`: 200 com uma página, como a de entrada de um Wi-Fi.
  */
-export type Rede = 'boa' | 'cai' | 'presa' | 'meio' | 'curta' | 'perdida' | 'portal' | number;
+export type Rede = 'boa' | 'cai' | 'presa' | 'meio' | 'curta' | 'perdida' | 'atrasada' | 'portal' | number;
 
 export interface Pedido {
   chave: string;
@@ -28,6 +29,8 @@ export const VIAGENS = /^GET \/api\/viagens$/;
 export const VIAGEM = /^GET \/api\/viagens\/[^/]+$/;
 export const RESERVAS = /^GET \/api\/viagens\/[^/]+\/reservas$/;
 export const ANEXO = /^GET \/api\/viagens\/[^/]+\/reservas\/[^/]+\/anexos\/[^/]+$/;
+/** A pessoa troca o próprio nome. */
+export const TROCAR_NOME = /^PATCH \/api\/me$/;
 export const SAIR = /^POST \/api\/auth\/sign-out$/;
 /** O servidor confere o passkey novo: criar conta e recuperar conta. */
 export const CADASTRO = /^POST \/api\/auth\/passkey\/verify-registration$/;
@@ -71,7 +74,7 @@ export class Casa {
   cortar(): void {
     this.rede([/./, 'cai']);
   }
-  /** Responde, com o estado de agora, tudo o que estava preso. */
+  /** Responde tudo o que estava preso, com o estado de agora; o que era `atrasada`, com a resposta já pronta. */
   soltar(): void {
     this.presos.splice(0).forEach((f) => f());
   }
@@ -102,6 +105,10 @@ export class Casa {
       if (rede === 'perdida' || !r) return void req.socket.destroy();
       const bytes = r.corpo ?? (r.json === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(r.json)));
       const cab = r.cabecalhos ?? { 'content-type': 'application/json', 'cache-control': 'no-store' };
+      if (rede === 'atrasada')
+        return void this.presos.push(
+          () => void res.writeHead(r.status, { ...cab, 'content-length': bytes.length }).end(bytes),
+        );
       if (rede === 'curta') return void res.writeHead(r.status, cab).end(bytes.subarray(0, bytes.length / 2));
       res.writeHead(r.status, r.status === 204 ? cab : { ...cab, 'content-length': bytes.length });
       if (rede !== 'meio') return void res.end(bytes);
