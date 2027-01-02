@@ -134,16 +134,16 @@ function entregarArquivo(evento, caminho) {
   if (versaoDoLeitor && pedido.cache === 'reload') return;
 
   const responder = async () => {
+    // Só o cache deste arquivo, e nunca `caches.match`, que espera por todos: no Chromium, fechar a página no meio de uma
+    // gravação pode prender o cache do leitor até o navegador fechar, e o app inteiro ficava em branco (P708).
+    const cache = await caches.open(versaoDoLeitor ? CACHE_LEITOR + versaoDoLeitor : CACHE).catch(() => undefined);
     // Depois de uma falha, o app pede o leitor com `?1`, `?2`... no endereço: é o mesmo arquivo.
-    const guardado = await caches.match(pedido, { ignoreSearch: versaoDoLeitor !== undefined });
+    const guardado = await cache?.match(pedido, { ignoreSearch: versaoDoLeitor !== undefined });
     if (guardado) return guardado;
     const resposta = await fetch(pedido);
-    if (ehArquivo(resposta)) {
+    if (cache && ehArquivo(resposta)) {
       const copia = resposta.clone();
-      const guardar = versaoDoLeitor
-        ? caches.open(CACHE_LEITOR + versaoDoLeitor).then((cache) => cache.put(caminho, copia))
-        : caches.open(CACHE).then((cache) => cache.put(pedido, copia));
-      evento.waitUntil(guardar.catch(() => {}));
+      evento.waitUntil(cache.put(versaoDoLeitor ? caminho : pedido, copia).catch(() => {}));
     }
     return resposta;
   };
