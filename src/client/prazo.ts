@@ -2,6 +2,8 @@
 
 /** Uma leitura inteira, com o corpo. Cobre cinco juntas numa rede muito ruim e a espera do servidor por outro serviço. */
 export const ESPERA_DA_LEITURA_MS = 15_000;
+/** O pedido de Sair. Depois disso, vale como resposta perdida; a carência (guardados.ts) conta com este limite. */
+export const ESPERA_DA_SAIDA_MS = 20_000;
 /** O tempo de um trecho: o servidor espera até 12 s pelo serviço de rotas. */
 export const ESPERA_DO_TRECHO_MS = 20_000;
 /** Num anexo, sem chegar nenhum byte. O total não tem limite: um arquivo grande numa rede lenta demora mesmo. */

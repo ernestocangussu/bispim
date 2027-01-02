@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { textos } from '../shared/textos';
 import { Camada } from './camadas';
-import { soltarCanvas, type DocumentoPdf, type MedidaDaPagina } from './leitorPdf';
+import { soltarCanvas, type DocumentoPdf, type MedidaDaPagina, type PaginaDesenhada } from './leitorPdf';
 
 const ta = textos.reservas.anexos;
 
@@ -75,26 +75,23 @@ function Pagina({ documento, n, medida, largura }: PaginaProps) {
     const el = lugar.current!;
     const controle = new AbortController();
     let atual: HTMLCanvasElement | null = null;
-    const mostrar = (canvas: HTMLCanvasElement) => {
+    const mostrar = ({ canvas, incompleta }: PaginaDesenhada) => {
       if (atual) soltarCanvas(atual);
       atual = canvas;
       el.prepend(canvas);
+      // O aviso de antes fica até a resposta, para não sair e voltar. Fora de vista ou redesenhada, ela não vale mais.
+      setEstado((antes) => (antes === 'falhou' ? 'inteira' : antes));
+      void incompleta.then((falta) => {
+        if (!controle.signal.aborted) setEstado(falta ? 'incompleta' : 'inteira');
+      });
     };
     const pronta = n === 1 ? documento.tomarPrimeira() : null;
     if (pronta) mostrar(pronta);
     else
       documento.desenhar(n, largura, controle.signal).then(
-        ({ canvas, incompleta }) => {
-          if (controle.signal.aborted) {
-            soltarCanvas(canvas);
-            return;
-          }
-          mostrar(canvas);
-          // O aviso de antes fica até a resposta, para não sair e voltar. Fora de vista ou redesenhada, ela não vale mais.
-          setEstado((antes) => (antes === 'falhou' ? 'inteira' : antes));
-          void incompleta.then((falta) => {
-            if (!controle.signal.aborted) setEstado(falta ? 'incompleta' : 'inteira');
-          });
+        (desenhada) => {
+          if (controle.signal.aborted) soltarCanvas(desenhada.canvas);
+          else mostrar(desenhada);
         },
         () => {
           if (!controle.signal.aborted) setEstado('falhou');

@@ -30,6 +30,8 @@ import {
   esconderNaDuvida,
   saidaIncerta,
   nomeTrocado,
+  renovarSaida,
+  seguirNaDuvida,
   sessaoLida,
   terminarSaida,
 } from './guardar-anexos';
@@ -53,8 +55,11 @@ import { Botao, Campo, focoPerdido, MensagensContext } from './ui';
 
 type Estado =
   | { tipo: 'carregando' }
-  /** `lido`: o que o servidor respondeu sobre a sessão, se depois disso a pessoa trocou o nome. */
-  | { tipo: 'pronto'; usuario: Usuario | null; lido?: Usuario }
+  /**
+   * `lido`: o que o servidor respondeu sobre a sessão, se depois disso a pessoa trocou o nome. `pedidaEm`: quando a sessão foi
+   * perguntada (ms); null: quem disse que ela acabou foi outro pedido.
+   */
+  | { tipo: 'pronto'; usuario: Usuario | null; lido?: Usuario; pedidaEm: number | null }
   /**
    * Não se sabe se há sessão: a leitura falhou. `depois`: o que falta fazer com a conta lida, se antes da falha uma ação
    * (entrar, criar conta, recuperar) deu certo; null: foi ao abrir o app.
@@ -74,6 +79,8 @@ const ESPERA_DEPOIS_DA_FALHA_MS = 10_000;
 interface SessaoLida {
   usuario: Usuario | null;
   emDia: boolean;
+  /** Quando foi perguntada (ms). null: ninguém perguntou. */
+  pedidaEm: number | null;
 }
 
 /** Leituras da sessão que podem se cruzar. `emDia` false: uma pedida depois já respondeu, e é ela que vale. */
@@ -82,10 +89,11 @@ function leitorDaSessao() {
   let ultimaBoa = 0;
   return async (limiteMs?: number): Promise<SessaoLida> => {
     const numero = ++pedidas;
+    const pedidaEm = Date.now();
     const usuario = await buscarUsuario(limiteMs);
     const emDia = numero > ultimaBoa;
     if (emDia) ultimaBoa = numero;
-    return { usuario, emDia };
+    return { usuario, emDia, pedidaEm };
   };
 }
 
@@ -218,7 +226,7 @@ export function App() {
     ouvirSessao({
       aoPerder: () => {
         if (saindo.current) return;
-        setEstado({ tipo: 'pronto', usuario: null });
+        setEstado({ tipo: 'pronto', usuario: null, pedidaEm: null });
         mensagens.erro(textos.errosApi.sem_sessao);
       },
       aoMudarConta: () => {
@@ -226,10 +234,10 @@ export function App() {
         if (saindo.current || relendo) return;
         relendo = true;
         lerSessao().then(
-          ({ usuario: atual, emDia }) => {
+          ({ usuario: atual, emDia, pedidaEm }) => {
             relendo = false;
             if (!valendo || saindo.current || !emDia) return;
-            setEstado({ tipo: 'pronto', usuario: atual });
+            setEstado({ tipo: 'pronto', usuario: atual, pedidaEm });
             mensagens.erro(atual ? textos.errosApi.conta_mudou : textos.errosApi.sem_sessao);
           },
           () => {
@@ -264,9 +272,10 @@ export function App() {
 
   useEffect(() => {
     let ativo = true;
+    const pedidaEm = Date.now();
     buscarUsuario()
       .then((usuario) => {
-        if (ativo) setEstado({ tipo: 'pronto', usuario });
+        if (ativo) setEstado({ tipo: 'pronto', usuario, pedidaEm });
       })
       .catch((e: unknown) => {
         if (!ativo) return;
@@ -302,11 +311,11 @@ export function App() {
   const sessaoVista = useRef<Usuario | null>(null);
   useEffect(() => {
     if (estado.tipo === 'pronto') {
-      const { usuario, lido } = estado;
+      const { usuario, lido, pedidaEm } = estado;
       if (usuario && lido && lido === sessaoVista.current) void nomeTrocado(usuario.id, usuario.nome);
-      else void sessaoLida(usuario);
+      else void sessaoLida(usuario, pedidaEm);
       sessaoVista.current = lido ?? usuario;
-    } else if (estado.tipo === 'sem-resposta' && estado.depois) void esconderNaDuvida();
+    } else if (estado.tipo === 'sem-resposta' && estado.depois) void seguirNaDuvida();
   }, [estado]);
 
   /** "Tentar de novo" em `sem-resposta`: só relê a sessão e segue de onde parou, sem repetir o passkey. */
@@ -316,10 +325,10 @@ export function App() {
     setErro(null);
     setOcupado(true);
     try {
-      const { usuario, emDia } = await lerSessao();
+      const { usuario, emDia, pedidaEm } = await lerSessao();
       if (!emDia) return;
       if (depois) largarEnderecoDeOutra(usuario);
-      setEstado({ tipo: 'pronto', usuario });
+      setEstado({ tipo: 'pronto', usuario, pedidaEm });
       depois?.(usuario);
     } catch (e) {
       setErro(mensagemDe(e));
@@ -353,7 +362,7 @@ export function App() {
       try {
         lida = jaLida ?? (await lerSessao());
       } catch (e) {
-        if (semReleitura === 'sair') lida = { usuario: null, emDia: true };
+        if (semReleitura === 'sair') lida = { usuario: null, emDia: true, pedidaEm: null };
         else if (semReleitura === 'ficar' || contaNaTela.current !== null) return true;
         else {
           setEstado({ tipo: 'sem-resposta', depois: aoConcluir ?? (() => {}) });
@@ -361,10 +370,10 @@ export function App() {
           return false;
         }
       }
-      const { usuario, emDia } = lida;
+      const { usuario, emDia, pedidaEm } = lida;
       if (emDia) {
         largarEnderecoDeOutra(usuario);
-        setEstado({ tipo: 'pronto', usuario });
+        setEstado({ tipo: 'pronto', usuario, pedidaEm });
       }
       aoConcluir?.(usuario);
       return true;
@@ -376,11 +385,11 @@ export function App() {
         setRelendo(true);
         const lida = await lerSessao(ESPERA_DEPOIS_DA_FALHA_MS).catch(() => null);
         if (lida?.emDia) {
-          const { usuario } = lida;
+          const { usuario, pedidaEm } = lida;
           largarEnderecoDeOutra(usuario, mensagemDe(e));
           // Com a folha fechada durante a releitura, a mensagem pode ter saído da tela: a conta não troca calada.
           if (contaNaTela.current !== null && contaNaTela.current !== usuario?.id) mensagens.erro(mensagemDe(e));
-          setEstado({ tipo: 'pronto', usuario });
+          setEstado({ tipo: 'pronto', usuario, pedidaEm });
         }
       }
       return false;
@@ -483,7 +492,7 @@ export function App() {
   function trocarNome(conta: string, novo: string) {
     setEstado((atual) =>
       atual.tipo === 'pronto' && atual.usuario?.id === conta
-        ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo }, lido: atual.lido ?? atual.usuario }
+        ? { ...atual, usuario: { ...atual.usuario, nome: novo }, lido: atual.lido ?? atual.usuario }
         : atual,
     );
   }
@@ -501,6 +510,7 @@ export function App() {
       // Com a sessão ainda aberta: a lista diz o que já tinha entrado. Se a saída falhar, a pessoa vê os que não foram.
       await cancelarEnvios();
       let lida: SessaoLida | undefined;
+      await renovarSaida(saida);
       const semRede = navigator.onLine === false;
       try {
         await sair();
@@ -509,18 +519,19 @@ export function App() {
           // Sem rede, o pedido nem saiu. Nas outras falhas a sessão não é relida (I14, K6): se as viagens desta conta ainda
           // vêm, ela continua. Também no computador: ele não guarda nada, mas pode dividir o navegador com a tela do iPhone.
           if (semRede) void desfazerSaida(saida);
-          else if (!usuarioId) void saidaIncerta(saida);
+          else if (!usuarioId) void saidaIncerta(saida, false);
           else
             listarViagens(usuarioId).then(
               () => void desfazerSaida(saida),
-              () => void saidaIncerta(saida),
+              () => void saidaIncerta(saida, false),
             );
           throw e;
         }
-        // A saída pode ter valido: quem diz é a sessão. Se ela continua, ou não se sabe, a conta fica, com o erro.
+        // A saída pode ter valido: quem diz é a sessão. Se ela continua, ou não se sabe, a conta fica, com o erro. Mesmo se ela
+        // continua, o servidor ainda pode encerrá-la: os guardados esperam.
         lida = await lerSessao().catch(() => undefined);
         if (!lida?.emDia || lida.usuario?.id === usuarioId) {
-          void (lida?.emDia ? desfazerSaida(saida) : saidaIncerta(saida));
+          void saidaIncerta(saida, true);
           throw e;
         }
       }
@@ -583,8 +594,8 @@ export function App() {
                   aoIgnorar={() => setSemEntrada(chaveConvite)}
                   aoRecusar={() => aoRecusarConvite(chaveConvite)}
                   aoMudarConta={largarConvite}
-                  aoMudarSessao={(atual) => {
-                    setEstado({ tipo: 'pronto', usuario: atual });
+                  aoMudarSessao={(atual, pedidaEm) => {
+                    setEstado({ tipo: 'pronto', usuario: atual, pedidaEm });
                     setErro(atual ? textos.participar.sessaoMudou : textos.errosApi.sem_sessao);
                   }}
                   aoFechar={aoFecharConvite}

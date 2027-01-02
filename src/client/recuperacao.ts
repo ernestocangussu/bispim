@@ -84,9 +84,9 @@ export async function buscarSituacao(): Promise<Situacao> {
 
 /**
  * Gera um código para a conta que a tela mostra. Se a sessão não for recente, pede o passkey e tenta de novo
- * com a mesma conta: se o passkey for de outra, o servidor recusa.
+ * com a mesma conta: se o passkey for de outra, o servidor recusa. `aoAceitar`: o passkey abriu uma sessão nova.
  */
-export async function gerarCodigo(usuarioId: string): Promise<string> {
+export async function gerarCodigo(usuarioId: string, aoAceitar: AoAceitar = async () => {}): Promise<string> {
   const sessao = guardarSessaoNaTela();
   const pedir = async () => {
     const resposta = await postJson(`${API}/codigo`, { usuarioId });
@@ -98,7 +98,7 @@ export async function gerarCodigo(usuarioId: string): Promise<string> {
   if (resposta.status === 403 && (await erroDe(resposta)) === 'confirme_passkey') {
     try {
       // Com a sessão aberta, o servidor só aceita o passkey da mesma conta, e o pedido seguinte confere de quem ela é.
-      await entrar(async () => {});
+      await entrar(aoAceitar);
     } catch (erro) {
       if (erro instanceof ErroJaConectado) throw new ErroConta(textos.erros.passkeyDeOutraConta);
       throw erro;

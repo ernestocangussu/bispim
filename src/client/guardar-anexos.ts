@@ -3,22 +3,26 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { baixarAnexo, ErroApi, listarReservas, listarViagens, type Reserva, type ResumoViagem } from './api';
 import {
-  apagarTudo,
+  apagarNaSaida,
   apagarVencidas,
   gravarAnexo,
   gravarChave,
+  gravarEntrada,
   gravarLeitura,
   lerBanco,
   lerBytes,
-  marcar,
   marcarDuvida,
+  marcarSaida,
   reconhecer,
   reconhecerSemSessao,
+  recusarSaida,
   renomear,
   type Falta,
+  type Recusa,
 } from './banco-guardados';
+import { buscarUsuario } from './conta';
 import { hojeLocal } from './datas';
-import { reduzir, viagensAGuardar, type ViagemGuardada } from './guardados';
+import { reduzir, valeDepoisDe, viagensAGuardar, type ViagemGuardada } from './guardados';
 import { leitorPronto } from './leitor-guardado';
 
 /** Depois da primeira leitura: a primeira tela tem a rede só para ela. */
@@ -208,6 +212,7 @@ export function guardarAnexosSozinho(conta: string, nome: () => string): () => v
   async function ler(tudo: boolean, quais: Set<string>, sinal: AbortSignal): Promise<Falta[] | null> {
     const { dono, desligado } = await lerBanco();
     if (desligado) return null;
+    const pedidaEm = Date.now();
     const hoje = hojeLocal();
     const viagens: ResumoViagem[] | null = tudo ? viagensAGuardar(await listarViagens(conta), hoje) : null;
     const lidas = new Map<string, Reserva[]>();
@@ -222,9 +227,16 @@ export function guardarAnexosSozinho(conta: string, nome: () => string): () => v
       }
     }
     if (sinal.aborted) return null;
-    const falta = await gravarLeitura({ conta, nome: nome(), visto: dono, viagens, lidas, agora: Date.now() });
-    if (tudo && falta) lidaEm = Date.now();
-    return falta;
+    const agora = Date.now();
+    const gravou = await gravarLeitura({ conta, nome: nome(), visto: dono, viagens, lidas, pedidaEm, agora });
+    if (!gravou) return null;
+    if ('recusada' in gravou) {
+      incompleta = true;
+      conferirDepoisDe(gravou.recusada);
+      return null;
+    }
+    if (tudo) lidaEm = Date.now();
+    return gravou.falta;
   }
 
   /** `seguir`: o próximo arquivo ainda pode dar certo. */
@@ -377,7 +389,18 @@ const deuCertoLogo = (gravacao: Promise<unknown>): Promise<boolean> =>
     new Promise<boolean>((ok) => setTimeout(() => ok(false), ESPERA_DA_MARCA_MS)),
   ]);
 
-let marcou = false;
+/** O último toque em Sair nesta página. */
+interface Saida {
+  /** A marca dele no banco. */
+  marca: string;
+  em: number;
+  marcou: boolean;
+  /** Um Sair de antes ficou sem resposta, e ainda pode encerrar a sessão: a recusa deste não mostra nada na hora. */
+  outraPerdida: boolean;
+  /** O pedido ainda não terminou: quem diz o que fazer com os guardados é ele. */
+  emCurso: boolean;
+}
+let saida: Saida | null = null;
 /** Cada toque em Sair. Uma conferência da saída anterior não mexe na seguinte. */
 let saidas = 0;
 
@@ -385,34 +408,86 @@ let saidas = 0;
 export async function comecarSaida(): Promise<number> {
   const numero = ++saidas;
   saindo = true;
+  const esta: Saida = {
+    marca: crypto.randomUUID(),
+    em: Date.now(),
+    marcou: false,
+    outraPerdida: false,
+    emCurso: true,
+  };
+  saida = esta;
+  clearTimeout(proximaConferencia);
   esconder();
   controle.abort();
-  marcou = await deuCertoLogo(marcar(crypto.randomUUID()));
+  esta.marcou = await deuCertoLogo(
+    marcarSaida(esta.marca, esta.em).then((perdida) => {
+      esta.outraPerdida = perdida;
+    }),
+  );
   canal?.postMessage('mudou');
   return numero;
 }
 
+/** Logo antes do pedido de Sair, que pode ter esperado pelos envios: é daqui que se conta. Nunca rejeita. */
+export async function renovarSaida(numero: number): Promise<void> {
+  if (numero !== saidas || !saida) return;
+  saida.em = Date.now();
+  const gravou = deuCertoLogo(marcarSaida(saida.marca, saida.em));
+  // O banco que não respondeu ao toque não segura a saída outra vez.
+  if (saida.marcou) await gravou;
+}
+
 /** A saída falhou, e a sessão continua: tudo volta. */
 export async function desfazerSaida(numero: number): Promise<void> {
-  if (numero !== saidas || !saindo) return;
-  await marcar(null).catch(() => {});
+  if (numero !== saidas || !saida?.emCurso) return;
+  const esta = saida;
+  if (esta.outraPerdida) return saidaIncerta(numero, true);
+  const voltou = await recusarSaida(esta.marca, esta.em, true).catch(() => true);
   if (numero !== saidas) return;
+  esta.emCurso = false;
   saindo = false;
+  if (!voltou) conferirDepoisDe(Date.now());
   await mudou();
   atual?.pedir();
 }
 
-/** Não se sabe se a saída valeu: continua escondido até o servidor responder a esta conta, ou dizer que não há sessão. */
-export async function saidaIncerta(numero: number): Promise<void> {
+/**
+ * Não se sabe se a saída valeu: continua escondido até o servidor responder a esta conta, ou dizer que não há sessão. O app
+ * pergunta sozinho. `semResposta`: o pedido pode ter chegado, e o servidor ainda pode encerrar a sessão; senão, ele recusou.
+ */
+export async function saidaIncerta(numero: number, semResposta: boolean): Promise<void> {
+  if (numero !== saidas || !saida?.emCurso) return;
+  const esta = saida;
+  const espera = semResposta || esta.outraPerdida;
+  if (!espera) await recusarSaida(esta.marca, esta.em, false).catch(() => {});
+  if (numero !== saidas) return;
+  esta.emCurso = false;
   // Sem a marca no banco, só esta variável esconde.
-  if (numero !== saidas || !marcou) return;
-  saindo = false;
+  if (esta.marcou) saindo = false;
+  conferirDepoisDe(
+    espera ? valeDepoisDe({ em: esta.em, saindo: true }, 'mesma-conta') : Date.now() + ESPERA_DEPOIS_DA_FALHA_MS,
+  );
   await reler();
 }
 
 /** A saída valeu. Se apagar falhar, a marca continua escondendo, e a próxima abertura do app apaga. */
 export async function terminarSaida(): Promise<void> {
-  await deuCertoLogo(apagarTudo());
+  if (!saida) return;
+  const esta = saida;
+  const apagou = await deuCertoLogo(apagarNaSaida(esta.marca, esta.em));
+  esta.emCurso = false;
+  if (apagou) saindo = false;
+  canal?.postMessage('mudou');
+}
+
+/** Quando o servidor aceitou a última entrada nesta página. */
+let entrouEm: number | null = null;
+
+async function esconderAEntrada(em: number): Promise<void> {
+  entradas++;
+  emDuvida = true;
+  esconder();
+  await deuCertoLogo(marcarDuvida(em));
   canal?.postMessage('mudou');
 }
 
@@ -420,12 +495,17 @@ export async function terminarSaida(): Promise<void> {
  * Alguém acabou de entrar, e o servidor ainda não disse quem: pode ser outra conta. Esconde já, e a promessa termina com a
  * marca gravada, ou sem poder gravá-la. Nada é apagado: se é a mesma conta, `sessaoLida` mostra tudo de novo. Nunca rejeita.
  */
-export async function esconderNaDuvida(): Promise<void> {
-  entradas++;
-  emDuvida = true;
-  esconder();
-  await deuCertoLogo(marcarDuvida());
-  canal?.postMessage('mudou');
+export function esconderNaDuvida(): Promise<void> {
+  entrouEm = Date.now();
+  return esconderAEntrada(entrouEm);
+}
+
+/** A conta de quem entrou não respondeu: a marca é posta de novo, com a hora da entrada, e não a de agora. Nunca rejeita. */
+export const seguirNaDuvida = () => esconderAEntrada(entrouEm ?? Date.now());
+
+/** A conta da tela usou o passkey de novo, e a sessão é nova: as respostas de antes não valem mais. Nunca rejeita. */
+export async function anotarEntrada(): Promise<void> {
+  await deuCertoLogo(gravarEntrada(Date.now()));
 }
 
 /** O servidor aceitou o nome novo desta conta: só o nome muda. */
@@ -434,15 +514,91 @@ export async function nomeTrocado(conta: string, nome: string): Promise<void> {
   await mudou();
 }
 
-/** O servidor disse de quem é a sessão, ou que não há uma. */
-export async function sessaoLida(usuario: { id: string; nome: string } | null): Promise<void> {
+type Sessao = { id: string; nome: string } | null;
+
+/** Devolve a recusa do banco. */
+async function aplicarSessao(usuario: Sessao, pedidaEm: number): Promise<Recusa> {
   const numero = entradas;
+  let recusa: Recusa = null;
   try {
-    await (usuario ? reconhecer(usuario.id, usuario.nome) : reconhecerSemSessao(saindo));
-    saindo = false;
+    recusa = await (usuario ? reconhecer(usuario.id, usuario.nome, pedidaEm) : reconhecerSemSessao(saindo, pedidaEm));
+    // Com uma saída em curso, continua escondido.
+    if (recusa === null && !saida?.emCurso) saindo = false;
   } catch {
-    // Com uma saída em curso, continua escondido; sem ela, a conta é conferida ao mostrar.
+    // Sem o banco, não há o que mostrar; a conta é conferida ao mostrar.
   }
-  if (numero === entradas) emDuvida = false;
+  if (recusa === null) {
+    tentativas = 0;
+    if (numero === entradas) emDuvida = false;
+  }
   await mudou();
+  return recusa;
 }
+
+/**
+ * O servidor disse de quem é a sessão, ou que não há uma. `pedidaEm`: quando isso foi perguntado; null: não se sabe (o 401 de
+ * outro pedido), e nada muda. Se a resposta não vale e algo está escondido, o app pergunta de novo.
+ */
+export async function sessaoLida(usuario: Sessao, pedidaEm: number | null): Promise<void> {
+  const recusa = pedidaEm === null ? Date.now() : await aplicarSessao(usuario, pedidaEm);
+  if (recusa !== null && (saindo || emDuvida || estado.marcado)) conferirDepoisDe(recusa);
+}
+
+// ---- Perguntar de novo de quem é a sessão ----
+
+const ESPERA_DEPOIS_DA_FALHA_MS = 5000;
+const ESPERA_MIN_MS = 200;
+const ESPERA_MAX_MS = 60_000;
+
+let proximaConferencia: ReturnType<typeof setTimeout> | undefined;
+/** Seguidas, sem uma resposta que valesse. */
+let tentativas = 0;
+/** A última pergunta ficou sem resposta. */
+let caiu = false;
+
+/** Pergunta logo depois de `instante`. Só a última marcada vale. */
+function conferirDepoisDe(instante: number) {
+  const minima = Math.min(ESPERA_MIN_MS * 2 ** tentativas, ESPERA_MAX_MS);
+  // `instante` longe demais só com o relógio mudado no meio: a pergunta seguinte acerta a conta.
+  const espera = Math.min(Math.max(instante + 50 - Date.now(), minima), ESPERA_MAX_MS);
+  clearTimeout(proximaConferencia);
+  proximaConferencia = setTimeout(() => void conferir(), espera);
+}
+
+async function conferir(): Promise<void> {
+  // Ele mesmo marca a próxima, se precisar.
+  if (saida?.emCurso) return;
+  const numero = saidas;
+  const pedidaEm = Date.now();
+  let usuario: Sessao;
+  try {
+    usuario = await buscarUsuario();
+  } catch {
+    if (numero !== saidas) return;
+    caiu = true;
+    tentativas++;
+    conferirDepoisDe(Date.now() + ESPERA_DEPOIS_DA_FALHA_MS);
+    return;
+  }
+  if (numero !== saidas) return;
+  caiu = false;
+  const recusa = await aplicarSessao(usuario, pedidaEm);
+  if (numero !== saidas) return;
+  if (recusa !== null) {
+    tentativas++;
+    conferirDepoisDe(recusa);
+    return;
+  }
+  // O que ficou sem gravar enquanto não se sabia.
+  if (usuario && atual?.conta === usuario.id) atual.pedir();
+}
+
+/** A rede ou a pessoa voltou: não espera o resto do tempo. */
+function aoVoltarARede() {
+  if (!caiu || document.visibilityState !== 'visible') return;
+  caiu = false;
+  tentativas = 0;
+  conferirDepoisDe(Date.now());
+}
+window.addEventListener('online', aoVoltarARede);
+document.addEventListener('visibilitychange', aoVoltarARede);

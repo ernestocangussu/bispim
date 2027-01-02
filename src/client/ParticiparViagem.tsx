@@ -23,7 +23,8 @@ interface Props {
    */
   aoMudarConta: () => void;
   /** A sessão do navegador já é de outra conta, ou acabou. */
-  aoMudarSessao: (usuario: Usuario | null) => void;
+  /** `pedidaEm`: quando a sessão foi perguntada. */
+  aoMudarSessao: (usuario: Usuario | null, pedidaEm: number) => void;
   aoFechar: () => void;
 }
 
@@ -79,10 +80,11 @@ export function ParticiparViagem(props: Props) {
   const participar = useCallback(async () => {
     try {
       // Outra aba pode ter trocado a conta: quem entra é a pessoa que a tela mostra.
+      const pedidaEm = Date.now();
       const atual = await buscarUsuario();
       if (!vivo.current) return;
       if (atual?.id !== usuario.id) {
-        acoes.current.aoMudarSessao(atual);
+        acoes.current.aoMudarSessao(atual, pedidaEm);
         return;
       }
       const { viagemId } = await aceitarConvite(usuario.id, token);

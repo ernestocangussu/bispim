@@ -8,7 +8,7 @@ import {
 } from '@simplewebauthn/browser';
 import { montarContexto } from '../shared/convite';
 import { textos } from '../shared/textos';
-import { comPrazo, ESPERA_DA_LEITURA_MS } from './prazo';
+import { comPrazo, ESPERA_DA_LEITURA_MS, ESPERA_DA_SAIDA_MS, PrazoVencido } from './prazo';
 import { comecarLeitura } from './rede';
 
 export interface Usuario {
@@ -201,10 +201,16 @@ export async function entrar(aoAceitar: AoAceitar): Promise<void> {
 
 /** Encerra a sessão. Rejeita com `ErroSemResposta` se não dá para saber se ela acabou. */
 export async function sair(): Promise<void> {
-  const resposta = await postJson(`${AUTH}/sign-out`, {});
+  const veio: { resposta?: Response } = {};
   try {
-    await json(resposta);
+    await comPrazo(ESPERA_DA_SAIDA_MS, async (signal) => {
+      veio.resposta = await chamar(`${AUTH}/sign-out`, { ...corpoJson({}), signal });
+      await json(veio.resposta);
+    });
   } catch (e) {
-    throw resposta.ok ? new ErroSemResposta(textos.erros.generico) : e;
+    if (veio.resposta?.ok) throw new ErroSemResposta(textos.erros.generico);
+    if (!(e instanceof PrazoVencido)) throw e;
+    // O servidor recusou, e só o motivo não chegou; ou nada chegou.
+    throw veio.resposta ? new ErroConta(textos.erros.generico) : new ErroSemResposta(textos.erros.semConexao);
   }
 }
