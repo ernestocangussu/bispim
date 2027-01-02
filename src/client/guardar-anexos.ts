@@ -14,6 +14,7 @@ import {
   marcarDuvida,
   reconhecer,
   reconhecerSemSessao,
+  renomear,
   type Falta,
 } from './banco-guardados';
 import { hojeLocal } from './datas';
@@ -425,6 +426,12 @@ export async function esconderNaDuvida(): Promise<void> {
   esconder();
   await deuCertoLogo(marcarDuvida());
   canal?.postMessage('mudou');
+}
+
+/** O servidor aceitou o nome novo desta conta: só o nome muda. */
+export async function nomeTrocado(conta: string, nome: string): Promise<void> {
+  await renomear(conta, nome).catch(() => {});
+  await mudou();
 }
 
 /** O servidor disse de quem é a sessão, ou que não há uma. */

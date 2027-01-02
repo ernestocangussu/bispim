@@ -29,6 +29,7 @@ import {
   desfazerSaida,
   esconderNaDuvida,
   saidaIncerta,
+  nomeTrocado,
   sessaoLida,
   terminarSaida,
 } from './guardar-anexos';
@@ -52,7 +53,8 @@ import { Botao, Campo, focoPerdido, MensagensContext } from './ui';
 
 type Estado =
   | { tipo: 'carregando' }
-  | { tipo: 'pronto'; usuario: Usuario | null }
+  /** `lido`: o que o servidor respondeu sobre a sessão, se depois disso a pessoa trocou o nome. */
+  | { tipo: 'pronto'; usuario: Usuario | null; lido?: Usuario }
   /**
    * Não se sabe se há sessão: a leitura falhou. `depois`: o que falta fazer com a conta lida, se antes da falha uma ação
    * (entrar, criar conta, recuperar) deu certo; null: foi ao abrir o app.
@@ -295,10 +297,16 @@ export function App() {
   }
 
   // Os guardados no iPhone seguem a sessão que o servidor disse. Sem resposta depois de alguém entrar, continuam escondidos;
-  // a marca é posta de novo, caso não tenha sido gravada quando a entrada foi aceita.
+  // a marca é posta de novo, caso não tenha sido gravada quando a entrada foi aceita. A resposta de uma troca de nome não diz
+  // de quem é a sessão agora: a pessoa pode ter tocado em Sair, ou outra ter entrado noutra aba (P709, P707).
+  const sessaoVista = useRef<Usuario | null>(null);
   useEffect(() => {
-    if (estado.tipo === 'pronto') void sessaoLida(estado.usuario);
-    else if (estado.tipo === 'sem-resposta' && estado.depois) void esconderNaDuvida();
+    if (estado.tipo === 'pronto') {
+      const { usuario, lido } = estado;
+      if (usuario && lido && lido === sessaoVista.current) void nomeTrocado(usuario.id, usuario.nome);
+      else void sessaoLida(usuario);
+      sessaoVista.current = lido ?? usuario;
+    } else if (estado.tipo === 'sem-resposta' && estado.depois) void esconderNaDuvida();
   }, [estado]);
 
   /** "Tentar de novo" em `sem-resposta`: só relê a sessão e segue de onde parou, sem repetir o passkey. */
@@ -475,7 +483,7 @@ export function App() {
   function trocarNome(conta: string, novo: string) {
     setEstado((atual) =>
       atual.tipo === 'pronto' && atual.usuario?.id === conta
-        ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo } }
+        ? { tipo: 'pronto', usuario: { ...atual.usuario, nome: novo }, lido: atual.lido ?? atual.usuario }
         : atual,
     );
   }

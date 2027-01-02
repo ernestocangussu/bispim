@@ -305,6 +305,14 @@ export const marcarDuvida = () =>
 
 export const apagarTudo = () => transacao('readwrite', undefined, esvaziar);
 
+/** A conta trocou de nome. Não diz nada sobre a sessão: a marca fica, e o que é de outra conta também. */
+export const renomear = (conta: string, nome: string) =>
+  transacao('readwrite', undefined, (l) => {
+    lerDono(l, (dono) => {
+      if (dono?.conta === conta) l.dono.put({ ...dono, nome } satisfies Dono, 'dono');
+    });
+  });
+
 /** A sessão é desta conta: o que é de outra sai, e a marca também. */
 export const reconhecer = (conta: string, nome: string) =>
   transacao('readwrite', undefined, (l) => {
